@@ -3,6 +3,7 @@
 pub mod context;
 pub mod graph;
 pub mod memory;
+pub mod retrieval;
 pub mod user;
 
 pub use context::{ContextLayer, ContextSegment, ContextVirtualizationEngine, VirtualizedContext};
@@ -11,4 +12,7 @@ pub use graph::{
     KnowledgeEdge, KnowledgeGraph, KnowledgeNode, KnowledgeTier, ResourceAdaptiveKnowledgeEngine,
 };
 pub use memory::{MemoryEntry, MemoryKind, MemoryStore};
+pub use retrieval::{
+    hash_embed_text, reciprocal_rank_fusion, InMemoryFullTextStore, InMemoryVectorStore,
+};
 pub use user::{UserKnowledgeItem, UserKnowledgeProfile};

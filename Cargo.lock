@@ -1103,11 +1103,13 @@ dependencies = [
 name = "warkam-knowledge"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "hex",
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
  "uuid",
  "warkam-core",
 ]

@@ -2,7 +2,14 @@
 
 ## [0.1.0] - 2026-12-22
 
-### Added
+### Added (Refinements — `feature/v0.2-refinements`)
+- Implemented permission-bounded MCP JSON-RPC 2.0 stdio server (`warkam-capabilities::McpServer` + `warkam mcp-serve` CLI command) with unit tests verifying `initialize`, `tools/list`, authorized `tools/call`, and path-escape rejection.
+- Implemented pure-Rust `InMemoryFullTextStore` (`FullTextStoreBackend`), `InMemoryVectorStore` (`VectorStoreBackend`), deterministic lexical `hash_embed_text`, and `reciprocal_rank_fusion` hybrid retrieval in `warkam-knowledge`.
+- Verified full 13-crate type-check for `aarch64-linux-android` (`exit 0`).
+- Added reusable `scripts/windows-gnu-ld-lld.{py,cmd}` helper and strict `scripts/validate_workflows.py` workflow/SHA-pin validator.
+- Fixed embedded web UI grid overflow (`minmax(0, ...)` + `overflow-wrap: anywhere`) and initial theme-toggle double-click in `crates/warkam-cli/assets/index.html`.
+
+### Added (Initial Foundation)
 - Initialized 13-crate pure-Rust modular-monolith workspace (`warkam-core`, `warkam-security`, `warkam-state`, `warkam-resources`, `warkam-knowledge`, `warkam-inference`, `warkam-capabilities`, `warkam-environment`, `warkam-cognition`, `warkam-observer`, `warkam-evolution`, `warkam-kernel`, `warkam-cli`).
 - Defined `UniversalTaskContract` (schema v1) and canonical registry of all 48 architectural subsystems with honest status classifications.
 - Implemented `ProtectedPolicyKernel`, `PermissionEngine`, `PathGuard`, `RiskEngine`, `PromptBoundaryGuard`, `EmergencyStop`, and tamper-evident SHA-256 hash-chained `AuditLedger`.

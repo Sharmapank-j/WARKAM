@@ -20,11 +20,11 @@ Every entry below reflects actual code present in the workspace as of `v0.1.0`. 
 | 12 | Intelligent Inference Router | `warkam-inference` | tested | Multi-factor scoring incl. privacy, offline, cost=0, VRAM, history |
 | 13 | Universal Capability Graph | `warkam-capabilities` | tested | 10 built-in typed versioned manifests + gap detection |
 | 14 | Capability Acquisition Engine | `warkam-capabilities` | experimental | 10-stage lifecycle state machine; automatic download/synthesis pending |
-| 15 | Universal Tool Engine | `warkam-capabilities` | tested | Sandboxed fs/sha256/math/json/text/env/flaky tools |
+| 15 | Universal Tool Engine | `warkam-capabilities` | tested | Sandboxed fs/sha256/math/json/text/env/flaky tools + MCP JSON-RPC 2.0 stdio server (`warkam mcp-serve`) |
 | 16 | Programmatic Execution Engine | `warkam-capabilities` | tested | Compiled sequential deterministic tool pipelines |
 | 17 | Context Virtualization Engine | `warkam-knowledge` | tested | 8-layer budget, dedup, compaction, cache prefix SHA-256 |
 | 18 | Hierarchical Memory Engine | `warkam-knowledge` | tested | 11 memory classes + inspect/correct/delete/export/retention |
-| 19 | Knowledge Intelligence Engine | `warkam-knowledge` | tested | Multi-graph taxonomy, provenance, dedup, contradiction detection |
+| 19 | Knowledge Intelligence Engine | `warkam-knowledge` | tested | Multi-graph taxonomy, provenance, dedup, contradiction detection + pure-Rust inverted index, cosine vector store & RRF hybrid fusion |
 | 20 | Resource-Adaptive Knowledge Engine | `warkam-knowledge` | tested | Hot/Warm/Cold tiers, lossy-flagged compression, archive reconstruct, integrity check |
 | 21 | Dynamic Knowledge Compiler | `warkam-knowledge` | tested | Compiles minimal task-specific view |
 | 22 | Elastic Intelligence Engine | `warkam-resources` | tested | Contraction under Critical pressure & recovery expansion |

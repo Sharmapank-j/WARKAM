@@ -31,7 +31,10 @@
 
 | Adapter | Status | Notes |
 | --- | --- | --- |
-| Atomic JSON + JSONL WAL | tested | Active zero-C-dep v0.1 store |
+| Atomic JSON + JSONL WAL | tested | Active zero-C-dep store |
+| Pure-Rust inverted index (`InMemoryFullTextStore`) | tested | Implements `FullTextStoreBackend` + TF-IDF scoring |
+| Pure-Rust cosine vector store (`InMemoryVectorStore`) | tested | Implements `VectorStoreBackend` + deterministic lexical `hash_embed_text` + RRF hybrid fusion (not neural embeddings) |
+| MCP stdio JSON-RPC 2.0 server (`warkam mcp-serve`) | tested | Routed strictly through `ToolExecutor` + `PermissionEngine` + `PathGuard` |
 | SQLite (`rusqlite`) | interface-only | Deferred native C build dependency |
 | PostgreSQL (`sqlx`) | unimplemented | Planned for multi-user deployments |
 | LanceDB / pgvector | interface-only | `VectorStoreBackend` trait defined |

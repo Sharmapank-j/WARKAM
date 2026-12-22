@@ -14,14 +14,21 @@
 When linking crates such as `windows-sys` or `getrandom` on `stable-x86_64-pc-windows-gnu`, `rust-mingw`'s bundled `dlltool.exe` fails without GNU `as.exe`, and GNU `ld.exe` 2.44 can corrupt `llvm-dlltool.exe` short import libraries (causing `0xc0000005` DEP violations at startup). Pair Android NDK `27.0.12077973`'s `llvm-dlltool.exe` with `ld.lld.exe`:
 
 ```powershell
-# Note: proc-macro DLLs require dllcrt2.o (-e DllMainCRTStartup) while executables require
-# crt2.o (-e mainCRTStartup). Use a tiny linker wrapper script around ld.lld.exe that checks
-# for `-shared` (including inside @response files) before invoking ld.lld.exe, then run:
+# Use the included Python wrapper script pairing Android NDK ld.lld.exe with rust-mingw
+# dllcrt2.o (for proc-macro DLLs) and crt2.o (for executables):
 $ndkBin = "$env:LOCALAPPDATA\Android\Sdk\ndk\27.0.12077973\toolchains\llvm\prebuilt\windows-x86_64\bin"
-$env:RUSTFLAGS = "-C dlltool=$ndkBin\llvm-dlltool.exe -C linker=<path-to-ld-lld-wrapper.cmd> -C linker-flavor=ld.lld"
+$env:RUSTFLAGS = "-C dlltool=$ndkBin\llvm-dlltool.exe -C linker=$PWD\scripts\windows-gnu-ld-lld.cmd -C linker-flavor=ld.lld"
 cargo +stable-x86_64-pc-windows-gnu test --workspace
 cargo +stable-x86_64-pc-windows-gnu run -p warkam-cli -- demo
 ```
+
+## Android Cross-Compilation Check
+
+```powershell
+cargo +stable-x86_64-pc-windows-gnu check --workspace --target aarch64-linux-android --locked
+```
+
+All 13 crates type-check cleanly for `aarch64-linux-android` (verified exit `0`).
 
 *(Note: `rust-toolchain.toml` specifies `channel = "stable"`, which resolves to `stable-x86_64-pc-windows-msvc` on Windows unless `+stable-x86_64-pc-windows-gnu` is passed explicitly.)*
 

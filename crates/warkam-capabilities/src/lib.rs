@@ -4,7 +4,7 @@ pub mod mcp;
 pub mod registry;
 pub mod tools;
 
-pub use mcp::{McpRequest, McpResponse};
+pub use mcp::{McpRequest, McpResponse, McpServer, MCP_PROTOCOL_VERSION};
 pub use registry::{
     AcquisitionRecord, AcquisitionStage, CapabilityAcquisitionEngine, CapabilityGraph,
     CapabilityManifest,

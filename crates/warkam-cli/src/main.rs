@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex;
+use warkam_capabilities::McpServer;
 use warkam_core::{
     canonical_subsystems, EpistemicStatus, OperatingMode, PermissionScope, Result, WarkamConfig,
     WarkamError, CURRENT_VERSION, GENERATION, PRODUCT_NAME, TARGET_MATURE_VERSION,
@@ -72,6 +73,13 @@ enum Commands {
     Demo {
         #[arg(long, default_value = ".warkam/demo_workspace")]
         workspace: PathBuf,
+    },
+    /// Run a permission-bounded MCP JSON-RPC 2.0 server over stdio.
+    McpServe {
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        #[arg(long)]
+        allow_write: bool,
     },
     /// Serve the local Axum HTTP API and minimalist WARKAM workspace UI.
     Serve {
@@ -271,6 +279,21 @@ async fn run_cli() -> Result<()> {
                     report.passed, report.total
                 )));
             }
+        }
+        Commands::McpServe {
+            workspace,
+            allow_write,
+        } => {
+            let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            let mut perms = vec![
+                PermissionScope::FsRead(workspace.clone()),
+                PermissionScope::EnvironmentDiscover,
+            ];
+            if allow_write {
+                perms.push(PermissionScope::FsWrite(workspace.clone()));
+            }
+            let server = McpServer::new(kernel.capabilities, kernel.tools, workspace, perms);
+            server.serve_stdio()?;
         }
         Commands::Serve { bind } => {
             let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
