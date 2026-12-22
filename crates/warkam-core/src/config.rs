@@ -1,0 +1,131 @@
+//! Runtime configuration, operating modes, and resource profiles.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// User-selectable operating mode. Default is always `AutoAdaptive`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OperatingMode {
+    #[default]
+    AutoAdaptive,
+    Quick,
+    Balanced,
+    DeepIntelligence,
+    MaximumQuality,
+    Research,
+    ResourceSaver,
+    Offline,
+}
+
+impl std::fmt::Display for OperatingMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            Self::AutoAdaptive => "auto_adaptive",
+            Self::Quick => "quick",
+            Self::Balanced => "balanced",
+            Self::DeepIntelligence => "deep_intelligence",
+            Self::MaximumQuality => "maximum_quality",
+            Self::Research => "research",
+            Self::ResourceSaver => "resource_saver",
+            Self::Offline => "offline",
+        };
+        f.write_str(s)
+    }
+}
+
+/// Hardware pressure profile used by Elastic Intelligence and Resource-Adaptive Knowledge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceProfile {
+    Critical,
+    Constrained,
+    Balanced,
+    HighCapacity,
+}
+
+impl std::fmt::Display for ResourceProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            Self::Critical => "critical",
+            Self::Constrained => "constrained",
+            Self::Balanced => "balanced",
+            Self::HighCapacity => "high_capacity",
+        };
+        f.write_str(s)
+    }
+}
+
+/// Top-level runtime configuration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WarkamConfig {
+    pub data_dir: PathBuf,
+    pub workspace_root: PathBuf,
+    pub mode: OperatingMode,
+    pub privacy_strict: bool,
+    pub offline_only: bool,
+    pub max_parallel_agents: usize,
+    pub max_retries: u32,
+    pub default_context_budget_bytes: usize,
+    pub default_cost_limit_usd: f64,
+    pub ollama_endpoint: String,
+    pub ollama_model: Option<String>,
+    pub openai_compat_endpoint: Option<String>,
+    pub openai_compat_model: Option<String>,
+    pub allow_privileged_actions: bool,
+}
+
+impl Default for WarkamConfig {
+    fn default() -> Self {
+        Self {
+            data_dir: PathBuf::from(".warkam"),
+            workspace_root: PathBuf::from("."),
+            mode: OperatingMode::AutoAdaptive,
+            privacy_strict: false,
+            offline_only: true,
+            max_parallel_agents: 2,
+            max_retries: 2,
+            default_context_budget_bytes: 16_384,
+            default_cost_limit_usd: 0.0,
+            ollama_endpoint: "http://127.0.0.1:11434".to_string(),
+            ollama_model: None,
+            openai_compat_endpoint: None,
+            openai_compat_model: None,
+            allow_privileged_actions: false,
+        }
+    }
+}
+
+/// Resource limits and consumption accounting for a single task.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskBudget {
+    pub max_inference_calls: u32,
+    pub inference_calls_used: u32,
+    pub max_tool_calls: u32,
+    pub tool_calls_used: u32,
+    pub max_context_bytes: usize,
+    pub max_cost_usd: f64,
+    pub cost_usd_used: f64,
+    pub max_wall_time_ms: u64,
+    pub wall_time_ms_used: u64,
+    pub max_retries: u32,
+    pub retries_used: u32,
+}
+
+impl Default for TaskBudget {
+    fn default() -> Self {
+        Self {
+            max_inference_calls: 12,
+            inference_calls_used: 0,
+            max_tool_calls: 32,
+            tool_calls_used: 0,
+            max_context_bytes: 16_384,
+            max_cost_usd: 0.0,
+            cost_usd_used: 0.0,
+            max_wall_time_ms: 120_000,
+            wall_time_ms_used: 0,
+            max_retries: 2,
+            retries_used: 0,
+        }
+    }
+}

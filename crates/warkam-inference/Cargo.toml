@@ -1,0 +1,18 @@
+[package]
+name = "warkam-inference"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Universal Model Gateway, Intelligent Inference Router, deterministic engine, Ollama/OpenAI HTTP adapters, and PocketNPU audit interface"
+
+[lints]
+workspace = true
+
+[dependencies]
+warkam-core.workspace = true
+warkam-resources.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+tokio.workspace = true

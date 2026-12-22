@@ -1,0 +1,18 @@
+[package]
+name = "warkam-environment"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Environment discovery, platform/device adapters, Privileged Execution Broker, UltraLink & ecosystem contracts"
+
+[lints]
+workspace = true
+
+[dependencies]
+warkam-core.workspace = true
+warkam-security.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+chrono.workspace = true

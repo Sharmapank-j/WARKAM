@@ -1,0 +1,17 @@
+[package]
+name = "warkam-cognition"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Dynamic agents, role synthesis, multidisciplinary fusion, reasoning router, execution DAG, creativity, research, multimodal, and personal intelligence"
+
+[lints]
+workspace = true
+
+[dependencies]
+warkam-core.workspace = true
+warkam-resources.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

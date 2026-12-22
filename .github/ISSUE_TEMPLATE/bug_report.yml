@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a verified bug or regression in WARKAM.
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Clear description of the bug and affected subsystem(s).
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Platform
+      options:
+        - Windows (x86_64-pc-windows-gnu)
+        - WSL2 (Ubuntu)
+        - Linux
+        - macOS
+        - Android (non-rooted)
+        - Android (rooted lab)
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps & Actual Output
+      description: Paste exact commands and real output (never fabricate logs).
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: WARKAM Version
+      placeholder: "v0.1.0"

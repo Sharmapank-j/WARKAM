@@ -1,0 +1,36 @@
+[package]
+name = "warkam-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "WARKAM CLI and local Axum HTTP API + embedded minimalist workspace UI"
+
+[[bin]]
+name = "warkam"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+warkam-core.workspace = true
+warkam-security.workspace = true
+warkam-state.workspace = true
+warkam-resources.workspace = true
+warkam-knowledge.workspace = true
+warkam-inference.workspace = true
+warkam-capabilities.workspace = true
+warkam-environment.workspace = true
+warkam-cognition.workspace = true
+warkam-observer.workspace = true
+warkam-evolution.workspace = true
+warkam-kernel.workspace = true
+tokio.workspace = true
+clap.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true

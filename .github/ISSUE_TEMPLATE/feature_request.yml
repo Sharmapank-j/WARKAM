@@ -1,0 +1,36 @@
+name: Feature Request
+description: Propose a new capability or refinement aligned with WARKAM V1 architecture.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective & User Value
+    validations:
+      required: true
+  - type: input
+    id: subsystem
+    attributes:
+      label: Architectural Subsystem(s) (1-48)
+      placeholder: "e.g., #14 Capability Acquisition Engine"
+  - type: dropdown
+    id: target_version
+    attributes:
+      label: Target Version
+      options:
+        - v0.2
+        - v0.3
+        - v0.4
+        - v0.5
+        - v0.6
+        - v0.7
+        - v0.8
+        - v0.9
+        - v1.0
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria & Verification Method
+    validations:
+      required: true

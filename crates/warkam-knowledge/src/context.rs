@@ -1,0 +1,110 @@
+//! Context Virtualization Engine (Subsystem 17): 8-layer hierarchy with budgeting and dedup.
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextLayer {
+    ProtectedPolicies = 0,
+    CurrentObjective = 1,
+    ActiveWorkingContext = 2,
+    ExternalEvidence = 3,
+    PersistentProjectKnowledge = 4,
+    UserKnowledge = 5,
+    CompressedExecutionHistory = 6,
+    ArchivedInformation = 7,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContextSegment {
+    pub layer: ContextLayer,
+    pub label: String,
+    pub content: String,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VirtualizedContext {
+    pub budget_bytes: usize,
+    pub used_bytes: usize,
+    pub included: Vec<ContextSegment>,
+    pub dropped_count: usize,
+    pub deduplicated_count: usize,
+    pub compacted_count: usize,
+    pub cache_prefix_sha256: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ContextVirtualizationEngine;
+
+impl ContextVirtualizationEngine {
+    /// Virtualizes segments into a strict byte budget: protected/objective layers first,
+    /// deduplicates exact payloads, compacts lower layers when tight, and computes a cache prefix hash.
+    pub fn build(mut segments: Vec<ContextSegment>, budget_bytes: usize) -> VirtualizedContext {
+        segments.sort_by_key(|s| (!s.pinned, s.layer));
+
+        let mut seen = HashSet::new();
+        let mut included = Vec::new();
+        let mut used_bytes = 0usize;
+        let mut dropped_count = 0usize;
+        let mut deduplicated_count = 0usize;
+        let mut compacted_count = 0usize;
+
+        for mut seg in segments {
+            let sig = seg.content.trim().to_string();
+            if !seen.insert(sig) {
+                deduplicated_count += 1;
+                continue;
+            }
+            let len = seg.content.len();
+            if used_bytes + len <= budget_bytes {
+                used_bytes += len;
+                included.push(seg);
+            } else if seg.pinned || seg.layer <= ContextLayer::CurrentObjective {
+                // Always retain core protected/objective layers (truncated only if larger than entire budget).
+                let allow = budget_bytes.saturating_sub(used_bytes);
+                if allow > 0 && seg.content.len() > allow {
+                    seg.content = seg.content.chars().take(allow).collect();
+                    compacted_count += 1;
+                }
+                used_bytes += seg.content.len();
+                included.push(seg);
+            } else {
+                let remaining = budget_bytes.saturating_sub(used_bytes);
+                if remaining >= 80 {
+                    let take = remaining.saturating_sub(16);
+                    let mut truncated: String = seg.content.chars().take(take).collect();
+                    truncated.push_str("...[compacted]");
+                    used_bytes += truncated.len();
+                    seg.content = truncated;
+                    compacted_count += 1;
+                    included.push(seg);
+                } else {
+                    dropped_count += 1;
+                }
+            }
+        }
+
+        // Compute stable prefix hash over ProtectedPolicies + CurrentObjective for KV/prompt cache reuse.
+        let mut hasher = Sha256::new();
+        for seg in &included {
+            if seg.layer <= ContextLayer::CurrentObjective {
+                hasher.update([seg.layer as u8]);
+                hasher.update(seg.content.as_bytes());
+            }
+        }
+        let cache_prefix_sha256 = hex::encode(hasher.finalize());
+
+        VirtualizedContext {
+            budget_bytes,
+            used_bytes,
+            included,
+            dropped_count,
+            deduplicated_count,
+            compacted_count,
+            cache_prefix_sha256,
+        }
+    }
+}

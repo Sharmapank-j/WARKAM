@@ -1,0 +1,13 @@
+<!-- Original minimalist WARKAM mark: unified intelligence, observation, adaptability, interconnected capabilities. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="WARKAM logo">
+  <title>WARKAM</title>
+  <defs>
+    <linearGradient id="wk-g" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F766E"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+  </defs>
+  <path d="M12 32C17.5 19.5 24.5 14 32 14C39.5 14 46.5 19.5 52 32C46.5 44.5 39.5 50 32 50C24.5 50 17.5 44.5 12 32Z" stroke="url(#wk-g)" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M19 25L25.5 39L32 27L38.5 39L45 25" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="3.4" fill="url(#wk-g)"/>
+</svg>

@@ -1,0 +1,251 @@
+//! Universal Model Gateway (11) and Intelligent Inference Router (12).
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Arc;
+use warkam_core::{ImplementationStatus, Result, WarkamError};
+use warkam_resources::ModelTier;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelCapabilityKind {
+    Language,
+    Reasoning,
+    Coding,
+    Specialist,
+    Vision,
+    Audio,
+    Video,
+    Embedding,
+    Reranking,
+    Generative,
+    Scientific,
+    Deterministic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderDescriptor {
+    pub id: String,
+    pub display_name: String,
+    pub status: ImplementationStatus,
+    pub local: bool,
+    pub requires_network: bool,
+    pub privacy_preserving: bool,
+    pub cost_per_1k_tokens_usd: f64,
+    pub estimated_vram_mb: u64,
+    pub estimated_latency_ms: u64,
+    pub relative_accuracy: f64,
+    pub energy_score: f64,
+    pub supported_capabilities: Vec<ModelCapabilityKind>,
+    pub model_name: String,
+    pub available: bool,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InferenceRequest {
+    pub objective: String,
+    pub prompt: String,
+    pub disciplines: Vec<String>,
+    pub required_capability: ModelCapabilityKind,
+    pub max_tokens: u32,
+    pub temperature: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InferenceResponse {
+    pub provider_id: String,
+    pub model_name: String,
+    pub output_text: String,
+    pub is_deterministic: bool,
+    pub latency_ms: u64,
+    pub estimated_cost_usd: f64,
+    pub notes: Vec<String>,
+}
+
+#[async_trait]
+pub trait InferenceAdapter: Send + Sync {
+    fn descriptor(&self) -> ProviderDescriptor;
+    async fn infer(&self, req: &InferenceRequest) -> Result<InferenceResponse>;
+}
+
+#[derive(Debug, Clone)]
+pub struct RoutingContext {
+    pub preferred_tier: ModelTier,
+    pub require_local_only: bool,
+    pub require_privacy: bool,
+    pub cost_limit_usd: f64,
+    pub available_vram_mb: Option<u64>,
+    pub preferred_provider: Option<String>,
+    pub required_capability: ModelCapabilityKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoutingDecision {
+    pub selected_provider_id: String,
+    pub selected_model: String,
+    pub score: f64,
+    pub rationale: String,
+}
+
+/// Multi-factor router optimizing capability, accuracy, latency, memory, energy, privacy, cost, and history.
+#[derive(Debug, Default)]
+pub struct IntelligentInferenceRouter {
+    historical_success_rates: HashMap<String, (u32, u32)>,
+}
+
+impl IntelligentInferenceRouter {
+    pub fn record_outcome(&mut self, provider_id: &str, succeeded: bool) {
+        let entry = self
+            .historical_success_rates
+            .entry(provider_id.to_string())
+            .or_insert((0, 0));
+        entry.1 += 1;
+        if succeeded {
+            entry.0 += 1;
+        }
+    }
+
+    pub fn route(
+        &self,
+        providers: &[ProviderDescriptor],
+        ctx: &RoutingContext,
+    ) -> Result<RoutingDecision> {
+        let mut best: Option<(f64, &ProviderDescriptor, String)> = None;
+
+        for p in providers {
+            if !p.available {
+                continue;
+            }
+            if ctx.require_local_only && !p.local {
+                continue;
+            }
+            if ctx.require_privacy && !p.privacy_preserving {
+                continue;
+            }
+            if p.cost_per_1k_tokens_usd > 0.0 && ctx.cost_limit_usd <= 0.0 {
+                continue;
+            }
+            if let Some(vram) = ctx.available_vram_mb {
+                if p.estimated_vram_mb > vram {
+                    continue;
+                }
+            }
+            if !p.supported_capabilities.contains(&ctx.required_capability)
+                && !p
+                    .supported_capabilities
+                    .contains(&ModelCapabilityKind::Language)
+                && !p
+                    .supported_capabilities
+                    .contains(&ModelCapabilityKind::Deterministic)
+            {
+                continue;
+            }
+
+            let mut score = p.relative_accuracy * 40.0;
+            score += p.energy_score * 15.0;
+            score += (1000.0 / (p.estimated_latency_ms.max(1) as f64)).min(15.0);
+            if p.cost_per_1k_tokens_usd == 0.0 {
+                score += 15.0;
+            }
+            if ctx.preferred_tier == ModelTier::Deterministic && p.id == "deterministic-local" {
+                score += 50.0;
+            }
+            if ctx.preferred_provider.as_deref() == Some(p.id.as_str()) {
+                score += 30.0;
+            }
+            if let Some((ok, total)) = self.historical_success_rates.get(&p.id) {
+                if *total > 0 {
+                    score += (*ok as f64 / *total as f64) * 10.0;
+                }
+            }
+
+            let rationale = format!(
+                "local={}, cost=${:.4}/1k, vram={}MB, est_latency={}ms, tier={:?}",
+                p.local,
+                p.cost_per_1k_tokens_usd,
+                p.estimated_vram_mb,
+                p.estimated_latency_ms,
+                ctx.preferred_tier
+            );
+
+            match &best {
+                Some((b_score, _, _)) if score <= *b_score => {}
+                _ => best = Some((score, p, rationale)),
+            }
+        }
+
+        let (score, p, rationale) = best.ok_or_else(|| WarkamError::InferenceError {
+            provider: "router".to_string(),
+            message: "no eligible inference provider matched constraints".to_string(),
+        })?;
+
+        Ok(RoutingDecision {
+            selected_provider_id: p.id.clone(),
+            selected_model: p.model_name.clone(),
+            score,
+            rationale,
+        })
+    }
+}
+
+/// Provider-independent gateway holding adapters and routing requests.
+pub struct UniversalModelGateway {
+    adapters: Vec<Arc<dyn InferenceAdapter>>,
+    pub router: IntelligentInferenceRouter,
+}
+
+impl std::fmt::Debug for UniversalModelGateway {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<String> = self.adapters.iter().map(|a| a.descriptor().id).collect();
+        f.debug_struct("UniversalModelGateway")
+            .field("adapters", &names)
+            .finish()
+    }
+}
+
+impl UniversalModelGateway {
+    pub fn new(adapters: Vec<Arc<dyn InferenceAdapter>>) -> Self {
+        Self {
+            adapters,
+            router: IntelligentInferenceRouter::default(),
+        }
+    }
+
+    pub fn list_providers(&self) -> Vec<ProviderDescriptor> {
+        self.adapters.iter().map(|a| a.descriptor()).collect()
+    }
+
+    pub fn route(&self, ctx: &RoutingContext) -> Result<RoutingDecision> {
+        let descriptors = self.list_providers();
+        self.router.route(&descriptors, ctx)
+    }
+
+    pub async fn infer_routed(
+        &mut self,
+        ctx: &RoutingContext,
+        req: &InferenceRequest,
+    ) -> Result<(RoutingDecision, InferenceResponse)> {
+        let decision = self.route(ctx)?;
+        let adapter = self
+            .adapters
+            .iter()
+            .find(|a| a.descriptor().id == decision.selected_provider_id)
+            .ok_or_else(|| {
+                WarkamError::NotFound(format!("provider {}", decision.selected_provider_id))
+            })?;
+        match adapter.infer(req).await {
+            Ok(resp) => {
+                self.router
+                    .record_outcome(&decision.selected_provider_id, true);
+                Ok((decision, resp))
+            }
+            Err(err) => {
+                self.router
+                    .record_outcome(&decision.selected_provider_id, false);
+                Err(err)
+            }
+        }
+    }
+}

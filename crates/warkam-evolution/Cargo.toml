@@ -1,0 +1,17 @@
+[package]
+name = "warkam-evolution"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Self-learning, experience reuse, verified skill evolution, meta-learning, controlled self-evolution lifecycle, and governance engine"
+
+[lints]
+workspace = true
+
+[dependencies]
+warkam-core.workspace = true
+warkam-security.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

@@ -1,0 +1,28 @@
+name: Architecture Proposal (ADR)
+description: Propose an architectural change or significant trade-off requiring an ADR.
+title: "adr: "
+labels: ["architecture"]
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context & Problem
+    validations:
+      required: true
+  - type: textarea
+    id: decision
+    attributes:
+      label: Proposed Decision
+    validations:
+      required: true
+  - type: textarea
+    id: security_impact
+    attributes:
+      label: Security, Protected Policy & Resource Impact
+      description: Confirm impact on ProtectedPolicyKernel, permissions, verifier gates, and 16 GB RAM / 6 GB VRAM baseline.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered & Trade-offs

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "forbid_unrestricted_root": true,
+  "forbid_disabling_safety_gates": true,
+  "forbid_disabling_verification_gates": true,
+  "forbid_autonomous_policy_modification": true,
+  "forbid_autonomous_permission_modification": true,
+  "forbid_autonomous_verifier_modification": true,
+  "enforce_workspace_isolation": true,
+  "protected_paths": [
+    "crates/warkam-security",
+    "crates/warkam-observer/src/verifier.rs",
+    "crates/warkam-evolution/src/governance.rs",
+    "policies/"
+  ]
+}

@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/warkam-core",
+    "crates/warkam-security",
+    "crates/warkam-state",
+    "crates/warkam-resources",
+    "crates/warkam-knowledge",
+    "crates/warkam-inference",
+    "crates/warkam-capabilities",
+    "crates/warkam-environment",
+    "crates/warkam-cognition",
+    "crates/warkam-observer",
+    "crates/warkam-evolution",
+    "crates/warkam-kernel",
+    "crates/warkam-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# Internal crates
+warkam-core = { path = "crates/warkam-core" }
+warkam-security = { path = "crates/warkam-security" }
+warkam-state = { path = "crates/warkam-state" }
+warkam-resources = { path = "crates/warkam-resources" }
+warkam-knowledge = { path = "crates/warkam-knowledge" }
+warkam-inference = { path = "crates/warkam-inference" }
+warkam-capabilities = { path = "crates/warkam-capabilities" }
+warkam-environment = { path = "crates/warkam-environment" }
+warkam-cognition = { path = "crates/warkam-cognition" }
+warkam-observer = { path = "crates/warkam-observer" }
+warkam-evolution = { path = "crates/warkam-evolution" }
+warkam-kernel = { path = "crates/warkam-kernel" }
+
+# Pure-Rust external dependencies (zero C-toolchain requirement on windows-gnu/musl/android)
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+uuid = { version = "1.11", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.10"
+hex = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+tokio = { version = "1.42", features = ["rt-multi-thread", "macros", "io-util", "net", "time", "fs", "sync", "process", "signal"] }
+async-trait = "0.1"
+clap = { version = "4.5", features = ["derive"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+unwrap_used = "warn"
+expect_used = "warn"

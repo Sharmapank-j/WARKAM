@@ -1,0 +1,80 @@
+# Build outputs & tool artifacts
+/target/
+**/target/
+*.pdb
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+!**/fixtures/**
+
+# WARKAM local runtime state, user memory & personal data
+/.warkam/
+/warkam_state/
+*.wal
+*.shm
+*.tmp
+*.bak
+memory.json
+user_knowledge.json
+personal.json
+experiences.json
+audit.jsonl
+events.jsonl
+evolution_proposals.json
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.lancedb/
+
+# Local model weights & ML caches (never commit!)
+*.gguf
+*.safetensors
+*.onnx
+*.tflite
+*.pt
+*.pth
+*.ckpt
+*.bin
+models/
+weights/
+
+# Secrets, keys, tokens & credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+credentials.*
+*secret*
+!SECURITY.md
+!docs/**/security*.md
+!*security*.yml
+
+# Sensitive domain / device data
+*patient*
+*rooted_creds*
+adbkey
+adbkey.pub
+
+# Node / Web / Python / Android / IDE
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.venv/
+.gradle/
+local.properties
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

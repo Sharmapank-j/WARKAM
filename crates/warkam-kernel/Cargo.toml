@@ -1,0 +1,30 @@
+[package]
+name = "warkam-kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Unified Intelligence Kernel, Adaptive Harness Compiler, Objective Intelligence, and Meta-Control Engine"
+
+[lints]
+workspace = true
+
+[dependencies]
+warkam-core.workspace = true
+warkam-security.workspace = true
+warkam-state.workspace = true
+warkam-resources.workspace = true
+warkam-knowledge.workspace = true
+warkam-inference.workspace = true
+warkam-capabilities.workspace = true
+warkam-environment.workspace = true
+warkam-cognition.workspace = true
+warkam-observer.workspace = true
+warkam-evolution.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

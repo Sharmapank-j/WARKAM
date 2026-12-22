@@ -1,0 +1,42 @@
+# Capability Matrix (v0.1.0)
+
+## Built-in Native Tools (`warkam-capabilities`)
+
+| Capability ID | Risk | Sandbox | Status |
+| --- | --- | --- | --- |
+| `fs.list` | Low | `PathGuard` + `PermissionScope::FsRead` | tested |
+| `fs.read` | Low | `PathGuard` + `PermissionScope::FsRead` | tested |
+| `fs.write` | Medium | `PathGuard` + `PermissionScope::FsWrite` | tested |
+| `fs.delete` | High | `PathGuard` + `PermissionScope::FsDelete` | tested |
+| `compute.sha256` | Low | Pure deterministic | tested |
+| `compute.eval_math` | Low | Pure recursive-descent (no shell/eval) | tested |
+| `json.inspect` | Low | Pure `serde_json` | tested |
+| `text.analyze` | Low | Pure deterministic | tested |
+| `env.probe_os` | Low | `PermissionScope::EnvironmentDiscover` | tested |
+| `sim.flaky_probe` | Low | Controlled recovery test probe | tested |
+
+## Inference Adapters (`warkam-inference`)
+
+| Provider | Local | Cloud Cost | Status | Notes |
+| --- | --- | --- | --- | --- |
+| `deterministic-local` | Yes | `$0.00` | tested | Always available offline; never misrepresented as an LLM |
+| `ollama-local` | Yes | `$0.00` | functional | Real HTTP/1.1 `/api/tags` + `/api/chat`; 0 models currently pulled on host |
+| `openai-compat` | Configurable | Disabled by default | functional | Real HTTP/1.1 `/v1/chat/completions` for llama-server/vLLM/LM Studio; TLS (`https://`) deferred |
+| `pocketnpu` | Planned | `$0.00` | interface-only | No public Android GGUF repo found; see [pocketnpu-audit.md](docs/architecture/pocketnpu-audit.md) |
+| `llama-cpp-native` | Planned | `$0.00` | interface-only | Native C++ FFI deferred (no cmake/clang on host) |
+| `mlc-llm` | Planned | `$0.00` | interface-only | Future mobile/GPU compiled model adapter |
+| `distributed-node` | Mesh | `$0.00` | interface-only | Pending UltraLink peer verification |
+
+## Storage & Retrieval Adapters
+
+| Adapter | Status | Notes |
+| --- | --- | --- |
+| Atomic JSON + JSONL WAL | tested | Active zero-C-dep v0.1 store |
+| SQLite (`rusqlite`) | interface-only | Deferred native C build dependency |
+| PostgreSQL (`sqlx`) | unimplemented | Planned for multi-user deployments |
+| LanceDB / pgvector | interface-only | `VectorStoreBackend` trait defined |
+| Tantivy | interface-only | `FullTextStoreBackend` trait defined |
+
+## Ecosystem Interoperability Contracts
+
+PocketNPU (`interface-only`), UltraLink (`interface-only`), Medimind (`interface-only`), Alice (`interface-only`), eduRave.ai (`interface-only`), PPTmakerAI (`interface-only`), Indica Anime (`interface-only`), God'sEye7 (`interface-only`), Android Launcher (`interface-only`), Future Rust OS (`unimplemented`). Each preserves an isolated data namespace and domain policy boundary.

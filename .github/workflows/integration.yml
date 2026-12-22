@@ -1,0 +1,46 @@
+name: Integration
+
+on:
+  pull_request:
+    branches: ["main", "develop"]
+  push:
+    branches: ["main", "develop"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  milestone-vertical-slice:
+    name: 7-Scenario Vertical Slice & Audit Chain
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run integration milestone test
+        run: cargo test -p warkam-kernel --test milestone --locked
+
+      - name: Run CLI demo and save report
+        run: |
+          mkdir -p ci-artifacts
+          cargo run -p warkam-cli --locked -- --data-dir ci-artifacts/state demo > ci-artifacts/milestone-report.json
+          cargo run -p warkam-cli --locked -- --data-dir ci-artifacts/state audit > ci-artifacts/audit-verification.json
+
+      - name: Upload verification artifacts (7-day retention)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: integration-reports
+          path: ci-artifacts/*.json
+          retention-days: 7
