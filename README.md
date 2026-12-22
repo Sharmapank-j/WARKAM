@@ -57,7 +57,9 @@ cargo run -p warkam-cli -- serve --bind 127.0.0.1:8787
 
 ## Repository Layout
 
-- `crates/` — 13-crate acyclic Rust workspace consolidating all 48 subsystems
+- `crates/` — **Backend** 13-crate acyclic Rust workspace consolidating all 48 subsystems (HTTP API isolated in `crates/warkam-cli/src/api.rs`, MCP stdio in `warkam-capabilities/src/mcp.rs`)
+- `frontend/` — **Frontend** standalone HTML/CSS/JS web client (`index.html`, `styles.css`, `app.js`, `README.md`) consuming `/api/*`
+- `scripts/` — Windows GNU `ld.lld` helper and dependency-free GitHub workflow validator
 - `assets/` — Original minimalist WARKAM SVG brand mark
 - `adapters/`, `plugins/`, `skills/`, `policies/`, `benchmarks/`, `examples/` — Extension & governance directories
 - `docs/` — ADRs, architecture evaluations, and development guides

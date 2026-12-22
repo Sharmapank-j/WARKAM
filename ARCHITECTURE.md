@@ -1,6 +1,15 @@
 # WARKAM Architecture (V1 / v0.1.0)
 
-## 1. Architectural Style: Modular Monolith
+## 1. Backend vs Frontend Separation & Modular Monolith
+
+WARKAM cleanly separates its **Rust backend runtime** from its **web frontend client** while keeping a single-binary distribution:
+
+| Layer | Location | Responsibilities |
+| --- | --- | --- |
+| **Backend Core (13 crates)** | `crates/` | All 48 architectural subsystems, `UniversalTaskContract`, security/policy kernel, durable state, telemetry, knowledge/hybrid retrieval, inference gateway, tools, MCP stdio (`warkam mcp-serve`), observer, evolution |
+| **Backend HTTP API** | `crates/warkam-cli/src/api.rs` | Axum JSON REST API (`/api/status`, `/api/hardware`, `/api/capabilities`, `/api/audit`, `/api/subsystems`, `/api/architecture`, `POST /api/tasks`) |
+| **Frontend Web Client** | `frontend/` | Standalone `index.html`, `styles.css`, `app.js`, and `README.md` (zero bundler; consumes `/api/*` exclusively and embeds cleanly via `include_str!`) |
+| **Brand Assets** | `assets/` | Original minimalist `warkam-logo.svg` |
 
 WARKAM consolidates all **48 required architectural subsystems** into a single **13-crate acyclic Rust workspace**. No premature microservices or per-engine processes are introduced. All subsystems share:
 

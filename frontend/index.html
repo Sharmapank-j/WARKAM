@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WARKAM — Universal Adaptive Intelligence Harness</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none" aria-label="WARKAM logo">
+        <defs>
+          <linearGradient id="wk-grad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#0F766E" />
+            <stop offset="1" stop-color="#2563EB" />
+          </linearGradient>
+        </defs>
+        <path d="M12 32C17.5 19.5 24.5 14 32 14C39.5 14 46.5 19.5 52 32C46.5 44.5 39.5 50 32 50C24.5 50 17.5 44.5 12 32Z" stroke="url(#wk-grad)" stroke-width="4" stroke-linejoin="round" />
+        <path d="M19 25L25.5 39L32 27L38.5 39L45 25" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="32" cy="32" r="3.6" fill="url(#wk-grad)" />
+      </svg>
+      <div>
+        <h1>WARKAM</h1>
+        <span>Universal Adaptive Intelligence &amp; Action Harness · V1 / v0.1.0</span>
+      </div>
+    </div>
+    <div class="controls">
+      <select id="mode" aria-label="Operating mode">
+        <option value="auto_adaptive" selected>Auto-adaptive</option>
+        <option value="quick">Quick</option>
+        <option value="balanced">Balanced</option>
+        <option value="deep_intelligence">Deep intelligence</option>
+        <option value="maximum_quality">Maximum quality</option>
+        <option value="research">Research</option>
+        <option value="resource_saver">Resource saver</option>
+        <option value="offline">Offline</option>
+      </select>
+      <button id="themeBtn" type="button">Toggle Theme</button>
+    </div>
+  </header>
+
+  <section class="arch-strip" aria-label="Backend and Frontend Architecture">
+    <div class="layer-card">
+      <div>
+        <strong>Frontend Layer (<code>frontend/</code>)</strong>
+        <span>Static HTML/CSS/JS client calling REST JSON endpoints; zero cloud telemetry.</span>
+      </div>
+      <span class="layer-tag frontend">FRONTEND</span>
+    </div>
+    <div class="layer-card">
+      <div>
+        <strong>Backend Layer (<code>crates/</code> + <code>api.rs</code>)</strong>
+        <span>13-crate Rust modular monolith, Axum HTTP API, MCP stdio, audit chain.</span>
+      </div>
+      <span id="apiStatus" class="pill warn">connecting</span>
+    </div>
+  </section>
+
+  <main>
+    <section>
+      <div class="card">
+        <h2>
+          <span>Universal Workspace</span>
+          <span class="layer-tag frontend">UI → POST /api/tasks</span>
+        </h2>
+        <textarea id="objective" placeholder="Enter any objective (reasoning, multidisciplinary synthesis, research, engineering)...">Design an implantable medical telemetry sensor balancing battery thermal limits and encryption security</textarea>
+        <div class="row">
+          <button class="primary" id="runBtn" type="button">Execute Objective</button>
+          <button id="refreshBtn" type="button">Refresh Telemetry</button>
+          <span id="runStatus" class="pill">idle</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Observer &amp; Proof-of-Completion</span>
+          <span class="layer-tag backend">BACKEND API</span>
+        </h2>
+        <nav>
+          <button type="button" data-panel="/api/status">Status</button>
+          <button type="button" data-panel="/api/hardware">Resources</button>
+          <button type="button" data-panel="/api/capabilities">Capabilities</button>
+          <button type="button" data-panel="/api/audit">Audit Chain</button>
+          <button type="button" data-panel="/api/subsystems">48 Subsystems</button>
+          <button type="button" data-panel="/api/architecture">Backend / Frontend Map</button>
+        </nav>
+        <pre id="output">Run an objective or select a backend API panel above.</pre>
+      </div>
+    </section>
+
+    <aside>
+      <div class="card">
+        <h2>Backend Snapshot</h2>
+        <div id="summary">Loading live telemetry...</div>
+      </div>
+      <div class="card">
+        <h2>Inference &amp; PocketNPU</h2>
+        <div id="providers">Loading providers...</div>
+      </div>
+      <div class="card">
+        <h2>Open External Inputs</h2>
+        <div id="blockers">Checking status...</div>
+      </div>
+    </aside>
+  </main>
+
+  <footer>
+    WARKAM local-first workspace · Backend API bound to <code>127.0.0.1:8787</code> · Zero paid cloud expenditure by default.
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

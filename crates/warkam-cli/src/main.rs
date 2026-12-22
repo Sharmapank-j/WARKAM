@@ -1,17 +1,10 @@
-//! `warkam` CLI and local Axum HTTP API server.
+//! `warkam` CLI entrypoint (delegates HTTP API + frontend serving to `mod api`).
 
-use axum::{
-    extract::State,
-    response::Html,
-    routing::{get, post},
-    Json, Router,
-};
+mod api;
+
 use clap::{Parser, Subcommand};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::Arc;
-use tokio::sync::Mutex;
 use warkam_capabilities::McpServer;
 use warkam_core::{
     canonical_subsystems, EpistemicStatus, OperatingMode, PermissionScope, Result, WarkamConfig,
@@ -24,8 +17,6 @@ use warkam_inference::pocketnpu_audit_report;
 use warkam_kernel::{PlannedToolCall, TaskRequest, WarkamKernel};
 use warkam_knowledge::MemoryKind;
 use warkam_resources::{ElasticIntelligenceEngine, HardwareTelemetryCollector};
-
-const INDEX_HTML: &str = include_str!("../assets/index.html");
 
 #[derive(Debug, Parser)]
 #[command(name = "warkam", version = CURRENT_VERSION, about = "WARKAM — Universal Adaptive Intelligence and Action Harness")]
@@ -81,7 +72,7 @@ enum Commands {
         #[arg(long)]
         allow_write: bool,
     },
-    /// Serve the local Axum HTTP API and minimalist WARKAM workspace UI.
+    /// Serve the backend Axum HTTP API and decoupled frontend/ workspace UI.
     Serve {
         #[arg(long, default_value = "127.0.0.1:8787")]
         bind: String,
@@ -103,7 +94,7 @@ enum MemoryAction {
     Export,
 }
 
-fn parse_mode(s: &str) -> OperatingMode {
+pub(crate) fn parse_mode(s: &str) -> OperatingMode {
     match s.to_lowercase().as_str() {
         "quick" => OperatingMode::Quick,
         "balanced" => OperatingMode::Balanced,
@@ -157,6 +148,8 @@ async fn run_cli() -> Result<()> {
                 "product": PRODUCT_NAME,
                 "generation": GENERATION,
                 "version": CURRENT_VERSION,
+                "backend": "rust-axum-modular-monolith (crates/)",
+                "frontend": "static-html-css-js (frontend/)",
                 "audit_chain_verified": true,
                 "audit_chain_entries": audit_len,
                 "capabilities_count": kernel.capabilities.list().len(),
@@ -297,93 +290,8 @@ async fn run_cli() -> Result<()> {
         }
         Commands::Serve { bind } => {
             let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
-            let shared = Arc::new(Mutex::new(kernel));
-            let app = Router::new()
-                .route("/", get(|| async { Html(INDEX_HTML) }))
-                .route("/api/status", get(api_status))
-                .route("/api/hardware", get(api_hardware))
-                .route("/api/capabilities", get(api_capabilities))
-                .route("/api/audit", get(api_audit))
-                .route(
-                    "/api/subsystems",
-                    get(|| async { Json(canonical_subsystems()) }),
-                )
-                .route("/api/tasks", post(api_run_task))
-                .with_state(shared);
-            let listener = tokio::net::TcpListener::bind(&bind)
-                .await
-                .map_err(|e| WarkamError::StorageError(format!("failed to bind {bind}: {e}")))?;
-            println!("WARKAM workspace listening on http://{bind}");
-            axum::serve(listener, app)
-                .await
-                .map_err(|e| WarkamError::StorageError(format!("server error: {e}")))?;
+            api::serve_http(kernel, &bind).await?;
         }
     }
     Ok(())
-}
-
-type SharedKernel = Arc<Mutex<WarkamKernel>>;
-
-async fn api_status(State(k): State<SharedKernel>) -> Json<Value> {
-    let kernel = k.lock().await;
-    let audit_len = kernel.audit.verify_chain().unwrap_or(0);
-    Json(json!({
-        "product": PRODUCT_NAME,
-        "generation": GENERATION,
-        "version": CURRENT_VERSION,
-        "audit_chain_entries": audit_len,
-        "capabilities_count": kernel.capabilities.list().len(),
-        "memory_count": kernel.memory.list(None).len(),
-        "experience_count": kernel.experiences.records.len(),
-        "providers": kernel.gateway.list_providers(),
-        "pocketnpu_audit": pocketnpu_audit_report(),
-    }))
-}
-
-async fn api_hardware() -> Json<Value> {
-    let collector = HardwareTelemetryCollector::new();
-    let snap = collector.collect(std::path::Path::new("."));
-    let plan = ElasticIntelligenceEngine::plan(
-        &snap,
-        OperatingMode::AutoAdaptive,
-        warkam_core::RiskLevel::Medium,
-        2,
-    );
-    Json(json!({"snapshot": snap, "elastic_plan": plan}))
-}
-
-async fn api_capabilities(State(k): State<SharedKernel>) -> Json<Value> {
-    let kernel = k.lock().await;
-    Json(json!(kernel.capabilities.list()))
-}
-
-async fn api_audit(State(k): State<SharedKernel>) -> Json<Value> {
-    let kernel = k.lock().await;
-    let verified = kernel.audit.verify_chain().is_ok();
-    let entries = kernel.audit.read_all().unwrap_or_default();
-    let tail: Vec<_> = entries.iter().rev().take(25).cloned().collect();
-    Json(json!({"chain_verified": verified, "total_entries": entries.len(), "recent": tail}))
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-struct RunTaskPayload {
-    objective: String,
-    mode: Option<String>,
-}
-
-async fn api_run_task(
-    State(k): State<SharedKernel>,
-    Json(payload): Json<RunTaskPayload>,
-) -> Json<Value> {
-    let mut kernel = k.lock().await;
-    let mut req = TaskRequest::simple(payload.objective, kernel.config.workspace_root.clone());
-    if let Some(m) = payload.mode {
-        req.mode = parse_mode(&m);
-    }
-    match kernel.execute_objective(req).await {
-        Ok(outcome) => {
-            Json(serde_json::to_value(outcome).unwrap_or_else(|_| json!({"error": "serialize"})))
-        }
-        Err(e) => Json(json!({"error": e.to_string()})),
-    }
 }
