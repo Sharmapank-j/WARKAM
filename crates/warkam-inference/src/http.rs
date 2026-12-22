@@ -73,17 +73,58 @@ pub async fn http_request(
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).await?;
         let raw = String::from_utf8_lossy(&buf).to_string();
-        let (head, resp_body) = raw.split_once("\r\n\r\n").unwrap_or((raw.as_str(), ""));
+        let (head, raw_body) = raw.split_once("\r\n\r\n").unwrap_or((raw.as_str(), ""));
         let status = head
             .lines()
             .next()
             .and_then(|l| l.split_whitespace().nth(1))
             .and_then(|s| s.parse::<u16>().ok())
             .unwrap_or(0);
-        Ok::<(u16, String), WarkamError>((status, resp_body.to_string()))
+        let is_chunked = head.lines().any(|l| {
+            let lower = l.to_lowercase();
+            lower.starts_with("transfer-encoding:") && lower.contains("chunked")
+        });
+        let resp_body = if is_chunked {
+            decode_chunked(raw_body)?
+        } else {
+            raw_body.to_string()
+        };
+        Ok::<(u16, String), WarkamError>((status, resp_body))
     };
 
     tokio::time::timeout(timeout, fut)
         .await
         .map_err(|_| WarkamError::Timeout(format!("HTTP request to {addr} timed out")))?
+}
+
+/// Decodes HTTP/1.1 `Transfer-Encoding: chunked` payloads cleanly.
+pub fn decode_chunked(mut input: &str) -> Result<String> {
+    let mut out = String::new();
+    while let Some((size_line, rest)) = input.split_once("\r\n") {
+        let hex_len = size_line.split(';').next().unwrap_or("").trim();
+        let len = usize::from_str_radix(hex_len, 16)
+            .map_err(|_| WarkamError::Validation(format!("invalid chunk size '{hex_len}'")))?;
+        if len == 0 {
+            break;
+        }
+        if rest.len() < len {
+            return Err(WarkamError::Validation(
+                "truncated chunked HTTP body".to_string(),
+            ));
+        }
+        out.push_str(&rest[..len]);
+        input = rest[len..].strip_prefix("\r\n").unwrap_or(&rest[len..]);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_chunked_body() {
+        let raw = "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+        assert_eq!(decode_chunked(raw).ok().as_deref(), Some("hello world"));
+    }
 }

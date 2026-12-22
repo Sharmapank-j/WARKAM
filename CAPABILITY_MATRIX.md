@@ -20,7 +20,7 @@
 | Provider | Local | Cloud Cost | Status | Notes |
 | --- | --- | --- | --- | --- |
 | `deterministic-local` | Yes | `$0.00` | tested | Always available offline; never misrepresented as an LLM |
-| `ollama-local` | Yes | `$0.00` | functional | Real HTTP/1.1 `/api/tags` + `/api/chat`; 0 models currently pulled on host |
+| `ollama-local` | Yes | `$0.00` | tested | Real HTTP/1.1 `/api/tags` + `/api/chat` (with chunked decoding, `num_predict`, 120s cold-load timeout); live-verified with `qwen2.5:1.5b` |
 | `openai-compat` | Configurable | Disabled by default | functional | Real HTTP/1.1 `/v1/chat/completions` for llama-server/vLLM/LM Studio; TLS (`https://`) deferred |
 | `pocketnpu` | Planned | `$0.00` | interface-only | No public Android GGUF repo found; see [pocketnpu-audit.md](docs/architecture/pocketnpu-audit.md) |
 | `llama-cpp-native` | Planned | `$0.00` | interface-only | Native C++ FFI deferred (no cmake/clang on host) |

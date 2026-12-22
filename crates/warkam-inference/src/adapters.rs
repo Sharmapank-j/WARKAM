@@ -165,6 +165,7 @@ impl InferenceAdapter for OllamaAdapter {
                 ModelCapabilityKind::Language,
                 ModelCapabilityKind::Reasoning,
                 ModelCapabilityKind::Coding,
+                ModelCapabilityKind::Scientific,
             ],
             model_name: if self.model_name.is_empty() {
                 "none-pulled".to_string()
@@ -172,9 +173,7 @@ impl InferenceAdapter for OllamaAdapter {
                 self.model_name.clone()
             },
             available: self.available,
-            notes:
-                "Real HTTP/1.1 adapter for local Ollama; marked unavailable until a model is pulled"
-                    .to_string(),
+            notes: "Real HTTP/1.1 adapter for local Ollama; auto-probes /api/tags and marks ready when models are pulled".to_string(),
         }
     }
 
@@ -184,6 +183,10 @@ impl InferenceAdapter for OllamaAdapter {
         let payload = json!({
             "model": self.model_name,
             "stream": false,
+            "options": {
+                "num_predict": req.max_tokens,
+                "temperature": req.temperature,
+            },
             "messages": [
                 {"role": "user", "content": req.prompt}
             ]
@@ -195,7 +198,7 @@ impl InferenceAdapter for OllamaAdapter {
             Some(&payload),
             None,
             self.offline_only,
-            30_000,
+            120_000,
         )
         .await?;
         if status != 200 {

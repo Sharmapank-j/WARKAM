@@ -151,6 +151,11 @@ impl IntelligentInferenceRouter {
             }
             if ctx.preferred_tier == ModelTier::Deterministic && p.id == "deterministic-local" {
                 score += 50.0;
+            } else if ctx.preferred_tier != ModelTier::Deterministic
+                && p.id != "deterministic-local"
+                && p.relative_accuracy >= 0.75
+            {
+                score += 25.0;
             }
             if ctx.preferred_provider.as_deref() == Some(p.id.as_str()) {
                 score += 30.0;
@@ -247,5 +252,84 @@ impl UniversalModelGateway {
                 Err(err)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn router_prefers_deterministic_for_low_tier_and_neural_for_small_local() {
+        let det = ProviderDescriptor {
+            id: "deterministic-local".into(),
+            display_name: "Det".into(),
+            status: ImplementationStatus::Tested,
+            local: true,
+            requires_network: false,
+            privacy_preserving: true,
+            cost_per_1k_tokens_usd: 0.0,
+            estimated_vram_mb: 0,
+            estimated_latency_ms: 2,
+            relative_accuracy: 0.65,
+            energy_score: 1.0,
+            supported_capabilities: vec![
+                ModelCapabilityKind::Deterministic,
+                ModelCapabilityKind::Language,
+            ],
+            model_name: "det".into(),
+            available: true,
+            notes: "".into(),
+        };
+        let ollama = ProviderDescriptor {
+            id: "ollama-local".into(),
+            display_name: "Ollama".into(),
+            status: ImplementationStatus::Functional,
+            local: true,
+            requires_network: false,
+            privacy_preserving: true,
+            cost_per_1k_tokens_usd: 0.0,
+            estimated_vram_mb: 2048,
+            estimated_latency_ms: 800,
+            relative_accuracy: 0.82,
+            energy_score: 0.72,
+            supported_capabilities: vec![
+                ModelCapabilityKind::Language,
+                ModelCapabilityKind::Reasoning,
+            ],
+            model_name: "qwen2.5:1.5b".into(),
+            available: true,
+            notes: "".into(),
+        };
+        let router = IntelligentInferenceRouter::default();
+        let d_ctx = RoutingContext {
+            preferred_tier: ModelTier::Deterministic,
+            require_local_only: true,
+            require_privacy: true,
+            cost_limit_usd: 0.0,
+            available_vram_mb: Some(5000),
+            preferred_provider: None,
+            required_capability: ModelCapabilityKind::Language,
+        };
+        assert_eq!(
+            router
+                .route(&[det.clone(), ollama.clone()], &d_ctx)
+                .map(|d| d.selected_provider_id)
+                .ok()
+                .as_deref(),
+            Some("deterministic-local")
+        );
+        let n_ctx = RoutingContext {
+            preferred_tier: ModelTier::SmallLocal,
+            ..d_ctx
+        };
+        assert_eq!(
+            router
+                .route(&[det, ollama], &n_ctx)
+                .map(|d| d.selected_provider_id)
+                .ok()
+                .as_deref(),
+            Some("ollama-local")
+        );
     }
 }

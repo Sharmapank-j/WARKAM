@@ -6,8 +6,10 @@
 - Implemented permission-bounded MCP JSON-RPC 2.0 stdio server (`warkam-capabilities::McpServer` + `warkam mcp-serve` CLI command) with unit tests verifying `initialize`, `tools/list`, authorized `tools/call`, and path-escape rejection.
 - Implemented pure-Rust `InMemoryFullTextStore` (`FullTextStoreBackend`), `InMemoryVectorStore` (`VectorStoreBackend`), deterministic lexical `hash_embed_text`, and `reciprocal_rank_fusion` hybrid retrieval in `warkam-knowledge`.
 - Verified full 13-crate type-check for `aarch64-linux-android` (`exit 0`).
-- Added reusable `scripts/windows-gnu-ld-lld.{py,cmd}` helper and strict `scripts/validate_workflows.py` workflow/SHA-pin validator.
-- Fixed embedded web UI grid overflow (`minmax(0, ...)` + `overflow-wrap: anywhere`) and initial theme-toggle double-click in `crates/warkam-cli/assets/index.html`.
+- Added `scripts/windows-gnu-ld-lld.{py,cmd}` helper and strict `scripts/validate_workflows.py` workflow/SHA-pin validator.
+- Separated backend Axum HTTP API (`crates/warkam-cli/src/api.rs`) and standalone `frontend/` (`index.html`, `styles.css`, `app.js`, `README.md`) with `/api/architecture` and Open External Inputs dashboard.
+- Added HTTP/1.1 chunked decoding, tuned `IntelligentInferenceRouter` so `SmallLocal`+ selects available local neural models while `Deterministic` stays deterministic-first, added `num_predict`/`temperature`/120s cold-load timeout to `OllamaAdapter`, pulled `qwen2.5:1.5b` (`986 MB`), and recorded live neural vs deterministic benchmark in `BENCHMARKS.md`.
+- Fixed embedded web UI grid overflow (`minmax(0, ...)` + `overflow-wrap: anywhere`) and initial theme-toggle double-click.
 
 ### Added (Initial Foundation)
 - Initialized 13-crate pure-Rust modular-monolith workspace (`warkam-core`, `warkam-security`, `warkam-state`, `warkam-resources`, `warkam-knowledge`, `warkam-inference`, `warkam-capabilities`, `warkam-environment`, `warkam-cognition`, `warkam-observer`, `warkam-evolution`, `warkam-kernel`, `warkam-cli`).

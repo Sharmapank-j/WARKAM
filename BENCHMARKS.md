@@ -2,10 +2,26 @@
 
 WARKAM strictly forbids fabricating benchmark results or claiming superiority without reproducible evidence.
 
-## Current Baseline Status (v0.1.0)
+## Live Local Inference Benchmark (2026-12-22)
 
-- **LLM Benchmark Runs (SWE-bench, GAIA, BFCL, WebArena, OSWorld, AndroidWorld, MedQA, MMLU-Pro, GPQA, MMMU):** *Not yet executed.* Local Ollama has `0` models pulled and cloud expenditure is disabled by default.
-- **v0.1 Local Runtime Verification:** The 7-scenario functional vertical slice (`warkam demo` / `cargo test -p warkam-kernel`) validates correctness, multidisciplinary fusion, isolated filesystem execution, constrained-resource adaptation, bounded retry recovery, unauthorized denial, and experience reuse.
+- **Host:** Intel Core i5-13450HX (16 logical cores), 16 GB RAM, NVIDIA GeForce RTX 3050 6GB Laptop GPU (`6144 MiB` total, `3763 MiB` free after run, `66 °C`), Windows 11.
+- **Model:** `qwen2.5:1.5b` (Ollama ID `65ec06548149`, `986 MB`, local `$0.00` cloud cost).
+- **Objective (identical across runs):** `"Design an implantable medical telemetry sensor balancing battery thermal limits, clinical safety, and encryption cybersecurity"`.
+- **Budget:** `max_tokens = 512`, `temperature = 0.2`, `offline_only = true`.
+
+| Run | Mode | Provider | Model | Total CLI Wall Time (ms) | Output Chars | Profile | Proof Status | Cloud Cost |
+| --- | --- | --- | --- | ---: | ---: | --- | --- | ---: |
+| Baseline | `--mode quick` | `deterministic-local` | `warkam-deterministic-v0.1` | 3119 | 394 | `balanced` | `verified_complete` | `$0.00` |
+| Ollama Run 1 | `--mode deep_intelligence` | `ollama-local` | `qwen2.5:1.5b` | 7909 | 2685 | `balanced` | `verified_complete` | `$0.00` |
+| Ollama Run 2 | `--mode deep_intelligence` | `ollama-local` | `qwen2.5:1.5b` | 7111 | 2826 | `balanced` | `verified_complete` | `$0.00` |
+
+*Measurement note:* Total CLI wall time includes process startup and the live Windows CIM + `nvidia-smi` hardware telemetry probe (~3 s). Subtracting the `deterministic-local` baseline gives an approximate ~4.0–4.8 s neural inference delta for ~2.7–2.8 KB of structured multidisciplinary text on the RTX 3050 6 GB. During an earlier `cargo test -p warkam-kernel --test milestone` run that included cold model loading, all 7 milestone scenarios passed in `101.13 s`.
+
+*Honest scope note:* This confirms end-to-end live local neural routing and latency on one multidisciplinary prompt; it is **not** a quality benchmark across standard datasets.
+
+## Standard Benchmark Suites
+
+- **SWE-bench, GAIA, BFCL, WebArena, OSWorld, AndroidWorld, MedQA, MMLU-Pro, GPQA, MMMU:** *Not yet executed.*
 
 ## Planned Reproducible Protocol
 
