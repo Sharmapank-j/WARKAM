@@ -16,7 +16,7 @@ Every entry below reflects actual code present in the workspace as of `v0.1.0`. 
 | 8 | Multidisciplinary Fusion | `warkam-cognition` | tested | Shared constraints & cross-domain tension integration |
 | 9 | Intelligent Reasoning Router | `warkam-cognition` | tested | Selects across all 14 `ReasoningStrategy` variants |
 | 10 | Adaptive Execution Graph | `warkam-cognition` | tested | Sequential DAG execution with revision & idempotency keys |
-| 11 | Universal Model Gateway | `warkam-inference` | tested | Deterministic, live-verified Ollama (`qwen2.5:1.5b`), experimental PocketNPU (`Sharmapank-j/pocketnpu` v0.1.1 HTTP/CLI), OpenAI HTTP/1.1 adapter (chunked decoding), stubs for native FFI/MLC/mesh |
+| 11 | Universal Model Gateway | `warkam-inference` | tested | Deterministic, live-verified Ollama (`qwen2.5:1.5b`), experimental PocketNPU (`Sharmapank-j/pocketnpu` v0.1.1 HTTP/CLI), OpenAI HTTP/1.1 adapter with byte-safe chunk decoding, stubs for native FFI/MLC/mesh |
 | 12 | Intelligent Inference Router | `warkam-inference` | tested | Tier-aware multi-factor scoring (`Deterministic` vs `SmallLocal`+), privacy, offline, cost=0, VRAM, history |
 | 13 | Universal Capability Graph | `warkam-capabilities` | tested | 10 built-in typed versioned manifests + gap detection |
 | 14 | Capability Acquisition Engine | `warkam-capabilities` | experimental | 10-stage lifecycle state machine; automatic download/synthesis pending |
@@ -36,7 +36,7 @@ Every entry below reflects actual code present in the workspace as of `v0.1.0`. 
 | 28 | Universal Multimodal Engine | `warkam-cognition` | interface-only | Typed `MultimodalArtifact` envelope in `warkam-core` |
 | 29 | Persistent Personal Intelligence | `warkam-cognition` | experimental | Persistent objectives & schedule registry (daemon loop pending) |
 | 30 | Universal Environment Engine | `warkam-environment` | tested | OS/arch/WSL2/Python/Node/Ollama/ADB discovery |
-| 31 | Universal Device Interaction Engine | `warkam-environment` | experimental | ADB device probe + Android capability evaluation matrix |
+| 31 | Universal Device Interaction Engine | `warkam-environment` | experimental | ADB device probe + Android capability evaluation matrix; separate out-of-track Lab APK runs local ARM64 CLI, while native integrations remain unimplemented |
 | 32 | Privileged Execution Broker | `warkam-environment` | tested | Allowlist + human approval + unconditional root ban + audit log |
 | 33 | Environment Capability Evolution | `warkam-environment` | interface-only | Planned dynamic adapter discovery |
 | 34 | Distributed Intelligence Engine | `warkam-environment` | interface-only | `UltraLinkContract` stub; no RAM/VRAM pooling claimed |

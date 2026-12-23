@@ -1,0 +1,74 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "org.warkam.lab"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "org.warkam.lab"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "0.1.0-lab"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    sourceSets {
+        main.jniLibs.srcDir(layout.buildDirectory.dir("generated/rustLibs"))
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
+}
+
+def repositoryRoot = rootProject.projectDir.parentFile.parentFile
+def rustLibrariesDirectory = layout.buildDirectory.dir("generated/rustLibs/arm64-v8a")
+
+tasks.register("buildRustCliForAndroid") {
+    doLast {
+        def ndkPath = providers.gradleProperty("androidNdkPath")
+            .orElse(providers.environmentVariable("ANDROID_NDK_HOME"))
+            .orElse(providers.environmentVariable("ANDROID_NDK_ROOT"))
+            .getOrNull()
+        if (ndkPath == null) {
+            throw new GradleException("Set -PandroidNdkPath or ANDROID_NDK_HOME to an installed Android NDK.")
+        }
+
+        def linker = new File(ndkPath, "toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android33-clang.cmd")
+        if (!linker.isFile()) {
+            throw new GradleException("Android ARM64 NDK linker not found: ${linker}")
+        }
+
+        exec {
+            workingDir repositoryRoot
+            commandLine "cargo", "+stable-x86_64-pc-windows-gnu", "build",
+                "-p", "warkam-cli", "--release", "--target", "aarch64-linux-android", "--locked"
+            environment "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", linker.absolutePath
+        }
+
+        def outputDirectory = rustLibrariesDirectory.get().asFile
+        outputDirectory.mkdirs()
+        copy {
+            from new File(repositoryRoot, "target/aarch64-linux-android/release/warkam")
+            into outputDirectory
+            rename { "libwarkam.so" }
+        }
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("buildRustCliForAndroid")
+}
