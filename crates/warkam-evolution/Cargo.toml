@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = false
 description = "Self-learning, experience reuse, verified skill evolution, meta-learning, controlled self-evolution lifecycle, and governance engine"
 
 [lints]

@@ -7,7 +7,7 @@ all-features = false
 version = 2
 yanked = "deny"
 ignore = [
-    # Informational unmaintained notice (not a CVE); planned migration to `jiff` or `time` in v0.2.
+    # Chrono is reported as unmaintained, not vulnerable; keep this exception advisory-specific.
     "RUSTSEC-2026-0543",
 ]
 
@@ -29,7 +29,6 @@ confidence-threshold = 0.8
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
