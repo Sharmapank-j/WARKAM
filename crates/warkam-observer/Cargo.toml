@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+publish = false
 description = "Universal Observer Engine, meta-observer, 7-dimension grading, hard safety/verification gates, and Proof-of-Completion Engine"
 
 [lints]
