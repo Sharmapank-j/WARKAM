@@ -22,7 +22,7 @@
 | `deterministic-local` | Yes | `$0.00` | tested | Always available offline; never misrepresented as an LLM |
 | `ollama-local` | Yes | `$0.00` | tested | Real HTTP/1.1 `/api/tags` + `/api/chat` (with chunked decoding, `num_predict`, 120s cold-load timeout); live-verified with `qwen2.5:1.5b` |
 | `openai-compat` | Configurable | Disabled by default | functional | Real HTTP/1.1 `/v1/chat/completions` for llama-server/vLLM/LM Studio; TLS (`https://`) deferred |
-| `pocketnpu` | Yes | `$0.00` | experimental | Audited `Sharmapank-j/pocketnpu` (`v0.1.1`, `Apache-2.0 OR MIT`); real HTTP `/health` + `/v1/chat/completions` & CLI `--json` adapter (CPU verified, exp. Vulkan prefill, QNN NPU probe-only); see [pocketnpu-audit.md](docs/architecture/pocketnpu-audit.md) |
+| `pocketnpu` | Yes | `$0.00` | experimental | Audited `Sharmapank-j/pocketnpu` (`v0.1.1`, `Apache-2.0 OR MIT`); real HTTP `/health` + `/v1/chat/completions` & CLI `--json` adapter; separate Android Lab APK adds a pinned local-model chooser/downloader and PocketNPU CLI path, with Q4_K_M CPU inference smoke-tested on POCO X4 Pro. Exp. Vulkan prefill, QNN NPU probe-only; see [pocketnpu-audit.md](docs/architecture/pocketnpu-audit.md) |
 | `llama-cpp-native` | Planned | `$0.00` | interface-only | Native C++ FFI deferred (no cmake/clang on host) |
 | `mlc-llm` | Planned | `$0.00` | interface-only | Future mobile/GPU compiled model adapter |
 | `distributed-node` | Mesh | `$0.00` | interface-only | Pending UltraLink peer verification |
