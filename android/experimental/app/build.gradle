@@ -1,3 +1,6 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
 plugins {
     id "com.android.application"
 }
@@ -10,8 +13,8 @@ android {
         applicationId "org.warkam.lab"
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName "0.1.0-lab"
+        versionCode 2
+        versionName "0.1.1-lab"
     }
 
     compileOptions {
@@ -25,6 +28,7 @@ android {
 
     sourceSets {
         main.jniLibs.srcDir(layout.buildDirectory.dir("generated/rustLibs"))
+        main.assets.srcDir(layout.buildDirectory.dir("generated/thirdPartyAssets"))
     }
 
     packaging {
@@ -36,6 +40,22 @@ android {
 
 def repositoryRoot = rootProject.projectDir.parentFile.parentFile
 def rustLibrariesDirectory = layout.buildDirectory.dir("generated/rustLibs/arm64-v8a")
+def thirdPartyAssetsDirectory = layout.buildDirectory.dir("generated/thirdPartyAssets")
+def pocketNpuArchiveName = "pocketnpu-engine-0.1.1-android-arm64-cli.zip"
+def pocketNpuArchiveUrl = "https://github.com/Sharmapank-j/pocketnpu/releases/download/v0.1.1/${pocketNpuArchiveName}"
+def pocketNpuArchiveSha256 = "8dfcc12f0fee9c8852e3b00e80dc43de70d5d4631cda95a1de37f5a6d163c6c0"
+
+def sha256File = { File file ->
+    def digest = MessageDigest.getInstance("SHA-256")
+    file.withInputStream { input ->
+        byte[] buffer = new byte[64 * 1024]
+        int read
+        while ((read = input.read(buffer)) != -1) {
+            digest.update(buffer, 0, read)
+        }
+    }
+    digest.digest().collect { String.format("%02x", it & 0xff) }.join()
+}
 
 tasks.register("buildRustCliForAndroid") {
     doLast {
@@ -69,6 +89,63 @@ tasks.register("buildRustCliForAndroid") {
     }
 }
 
+tasks.register("preparePocketNpuCli") {
+    doLast {
+        def downloadDirectory = layout.buildDirectory.dir("downloads").get().asFile
+        downloadDirectory.mkdirs()
+        def archive = new File(downloadDirectory, pocketNpuArchiveName)
+        if (!archive.isFile() || sha256File(archive) != pocketNpuArchiveSha256) {
+            def partial = new File(downloadDirectory, "${pocketNpuArchiveName}.part")
+            def connection = new URL(pocketNpuArchiveUrl).openConnection()
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 60_000
+            connection.inputStream.withCloseable { input ->
+                partial.withOutputStream { output -> output << input }
+            }
+            if (sha256File(partial) != pocketNpuArchiveSha256) {
+                partial.delete()
+                throw new GradleException("PocketNPU Android CLI checksum verification failed.")
+            }
+            if (archive.exists() && !archive.delete()) {
+                throw new GradleException("Could not replace the cached PocketNPU CLI archive.")
+            }
+            if (!partial.renameTo(archive)) {
+                throw new GradleException("Could not finalize the verified PocketNPU CLI archive.")
+            }
+        }
+
+        def outputDirectory = rustLibrariesDirectory.get().asFile
+        outputDirectory.mkdirs()
+        def licenseDirectory = new File(thirdPartyAssetsDirectory.get().asFile, "licenses/pocketnpu")
+        licenseDirectory.mkdirs()
+        def bundle = new ZipFile(archive)
+        try {
+            def executable = bundle.getEntry("pocketnpu")
+            if (executable == null) {
+                throw new GradleException("PocketNPU CLI archive did not contain its executable.")
+            }
+            def binary = new File(outputDirectory, "libpocketnpu.so")
+            bundle.getInputStream(executable).withCloseable { input ->
+                binary.withOutputStream { output -> output << input }
+            }
+            binary.setExecutable(true, false)
+
+            ["LICENSE-APACHE", "LICENSE-MIT", "NOTICE.txt"].each { name ->
+                def entry = bundle.getEntry(name)
+                if (entry == null) {
+                    throw new GradleException("PocketNPU CLI archive is missing ${name}.")
+                }
+                def license = new File(licenseDirectory, name)
+                bundle.getInputStream(entry).withCloseable { input ->
+                    license.withOutputStream { output -> output << input }
+                }
+            }
+        } finally {
+            bundle.close()
+        }
+    }
+}
+
 tasks.named("preBuild").configure {
-    dependsOn("buildRustCliForAndroid")
+    dependsOn("buildRustCliForAndroid", "preparePocketNpuCli")
 }

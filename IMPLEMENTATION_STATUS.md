@@ -36,7 +36,7 @@ Every entry below reflects actual code present in the workspace as of `v0.1.0`. 
 | 28 | Universal Multimodal Engine | `warkam-cognition` | interface-only | Typed `MultimodalArtifact` envelope in `warkam-core` |
 | 29 | Persistent Personal Intelligence | `warkam-cognition` | experimental | Persistent objectives & schedule registry (daemon loop pending) |
 | 30 | Universal Environment Engine | `warkam-environment` | tested | OS/arch/WSL2/Python/Node/Ollama/ADB discovery |
-| 31 | Universal Device Interaction Engine | `warkam-environment` | experimental | ADB device probe + Android capability evaluation matrix; separate out-of-track Lab APK runs local ARM64 CLI, while native integrations remain unimplemented |
+| 31 | Universal Device Interaction Engine | `warkam-environment` | experimental | ADB device probe + Android capability evaluation matrix; separate out-of-track Lab APK bundles the ARM64 CLI and PocketNPU runtime with a checksum-pinned Qwen2.5 model picker/downloader; Q4_K_M CPU inference smoke-tested on POCO X4 Pro; production native integrations remain unimplemented |
 | 32 | Privileged Execution Broker | `warkam-environment` | tested | Allowlist + human approval + unconditional root ban + audit log |
 | 33 | Environment Capability Evolution | `warkam-environment` | interface-only | Planned dynamic adapter discovery |
 | 34 | Distributed Intelligence Engine | `warkam-environment` | interface-only | `UltraLinkContract` stub; no RAM/VRAM pooling claimed |

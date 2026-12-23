@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.1] - Unreleased
+
+### Added
+- **Experimental Android on-device inference:** Add a model selector for pinned Qwen2.5 0.5B Instruct GGUF Q4_K_M/Q5_K_M/Q8_0 files, explicit HTTPS downloads with size/SHA-256 verification, live device RAM/storage display, and the PocketNPU ARM64 CLI. The Q4_K_M path was smoke-tested through the WARKAM CLI on POCO X4 Pro and selected `pocketnpu`; this does not establish performance or answer quality. Retain the deterministic offline harness path and disclose that model file size is not runtime memory use.
+- **CLI provider selection:** Add `warkam run --provider` to set the preferred inference provider for an objective.
+
 ## [0.1.0] - 2026-12-23
 
 ### Audit Fixes
