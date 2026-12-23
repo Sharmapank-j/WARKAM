@@ -6,6 +6,10 @@ all-features = false
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # Chrono is reported as unmaintained, not vulnerable; keep this exception advisory-specific.
+    "RUSTSEC-2026-0543",
+]
 
 [licenses]
 version = 2

@@ -113,6 +113,7 @@ impl IntelligentInferenceRouter {
         ctx: &RoutingContext,
     ) -> Result<RoutingDecision> {
         let mut best: Option<(f64, &ProviderDescriptor, String)> = None;
+        let mut preferred: Option<(f64, &ProviderDescriptor, String)> = None;
 
         for p in providers {
             if !p.available {
@@ -175,16 +176,29 @@ impl IntelligentInferenceRouter {
                 ctx.preferred_tier
             );
 
+            if ctx.preferred_provider.as_deref() == Some(p.id.as_str()) {
+                preferred = Some((score, p, rationale.clone()));
+            }
+
             match &best {
                 Some((b_score, _, _)) if score <= *b_score => {}
                 _ => best = Some((score, p, rationale)),
             }
         }
 
-        let (score, p, rationale) = best.ok_or_else(|| WarkamError::InferenceError {
-            provider: "router".to_string(),
-            message: "no eligible inference provider matched constraints".to_string(),
-        })?;
+        let (score, p, rationale) =
+            preferred
+                .or(best)
+                .ok_or_else(|| WarkamError::InferenceError {
+                    provider: "router".to_string(),
+                    message: "no eligible inference provider matched constraints".to_string(),
+                })?;
+        let rationale = match ctx.preferred_provider.as_deref() {
+            Some(requested) if requested != p.id => {
+                format!("preferred provider {requested} unavailable or ineligible; {rationale}")
+            }
+            _ => rationale,
+        };
 
         Ok(RoutingDecision {
             selected_provider_id: p.id.clone(),
@@ -318,6 +332,18 @@ mod tests {
                 .ok()
                 .as_deref(),
             Some("deterministic-local")
+        );
+        let selected_provider_ctx = RoutingContext {
+            preferred_provider: Some("ollama-local".into()),
+            ..d_ctx.clone()
+        };
+        assert_eq!(
+            router
+                .route(&[det.clone(), ollama.clone()], &selected_provider_ctx)
+                .map(|decision| decision.selected_provider_id)
+                .ok()
+                .as_deref(),
+            Some("ollama-local")
         );
         let n_ctx = RoutingContext {
             preferred_tier: ModelTier::SmallLocal,
