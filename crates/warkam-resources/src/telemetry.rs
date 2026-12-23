@@ -201,7 +201,7 @@ fn probe_npu() -> (bool, Option<String>) {
                 Some("linux /dev/accel device node present".to_string()),
             );
         }
-        return (false, Some("no /dev/accel NPU node detected".to_string()));
+        (false, Some("no /dev/accel NPU node detected".to_string()))
     }
     #[cfg(not(target_os = "linux"))]
     {
