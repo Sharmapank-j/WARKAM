@@ -381,6 +381,7 @@ impl WarkamKernel {
             request.granted_permissions.clone(),
             request.budget,
         );
+        task.inference_config.preferred_provider = request.preferred_provider.clone();
         task.current_state = TaskStatus::Initializing;
         self.state_store.save_task(&task)?;
         self.emit(ExecutionEvent::new(

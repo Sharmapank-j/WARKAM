@@ -70,6 +70,11 @@ enum Commands {
         tool: Option<String>,
         #[arg(long)]
         args_json: Option<String>,
+        #[arg(
+            long,
+            help = "Prefer an eligible inference provider (for example: pocketnpu)"
+        )]
+        provider: Option<String>,
     },
     /// Execute all 7 mandatory v0.1 milestone verification scenarios.
     Demo {
@@ -372,10 +377,12 @@ async fn run_cli() -> Result<()> {
             allow_write,
             tool,
             args_json,
+            provider,
         } => {
             let mut kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
             let mut req = TaskRequest::simple(objective, workspace.clone());
             req.mode = parse_mode(&mode);
+            req.preferred_provider = provider;
             if allow_write {
                 req.granted_permissions
                     .push(PermissionScope::FsWrite(workspace));
