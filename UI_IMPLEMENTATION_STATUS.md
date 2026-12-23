@@ -20,7 +20,7 @@ Legacy zero-bundler fallback remains in `frontend/` and is served automatically 
 | Browser | `browser` | Local iframe sandbox | interface-only | Loopback/local preview only; Playwright/CDP external browser automation unavailable without backend connector |
 | Devices | `devices` | `GET /api/env` | functional | Live OS/WSL2/Ollama/ADB discovery + Android eval matrix + UltraLink `interface-only` stub notice |
 | Resources | `resources` | `GET /api/hardware` | functional | Real CPU/RAM/GPU/VRAM/disk telemetry + RAKE elastic plan; battery/temperature/network show `unavailable` when host lacks sensor |
-| Models | `models` | `GET /api/status` | functional | Provider list + manual routing selector + verified PocketNPU `v0.1.1` 9-point audit matrix (QNN/NPU explicitly probe-only) |
+| Models | `models` | `GET /api/status` | functional | Provider-agnostic routing across peer engines (Deterministic, Ollama, OpenAI-compatible/vLLM/llama-server/LM Studio, PocketNPU, llama.cpp native, MLC LLM, Distributed); filter pills + env config hints (no spotlighted PocketNPU audit card) |
 | Capabilities | `capabilities` | `GET /api/capabilities` | functional | 10 typed manifests with risk, platforms, reliability counts, validators |
 | Automation | `automation` | `GET/POST /api/automation*` | experimental | Persists objectives & schedules; background cron daemon pending `v0.8` |
 | Evolution | `evolution` | `GET /api/evolution`, `POST /api/evolution/proposals` | experimental | Experiences, promoted skills, proposals; protected security targets return `403` live |

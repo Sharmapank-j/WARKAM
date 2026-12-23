@@ -419,49 +419,11 @@
     estopBtn.className = estopActive ? "btn primary" : "btn danger";
   }
 
-  function renderPocketNpuBox(audit) {
-    const box = document.getElementById("pocketnpuBox");
-    if (!audit) {
-      box.innerHTML = "";
-      return;
-    }
-    const flags = [
-      ["Repo + Apache/MIT", audit.public_repo_verified && audit.license_verified],
-      ["GGUF + Android", audit.gguf_support_verified && audit.android_support_verified],
-      ["CPU AVX2/DotProd", audit.cpu_backend_verified],
-      ["SSE + Embed", audit.streaming_verified && audit.embedding_verified],
-      ["GPU (Exp. Vulkan)", audit.gpu_backend_verified],
-      ["NPU (QNN Probe-Only)", audit.npu_backend_verified],
-    ];
-    box.innerHTML = `
-      <div class="subcard-title">PocketNPU Audit (v0.1.1)</div>
-      <div class="badge-grid">
-        ${flags
-          .map(
-            ([label, ok]) =>
-              `<span class="pill ${ok ? "ok" : "warn"}">${ok ? "✓" : "○"} ${esc(label)}</span>`
-          )
-          .join("")}
-      </div>
-    `;
-  }
-
   function renderInspector(url, data) {
     inspectorRaw.textContent = JSON.stringify(data, null, 2);
 
     if (url === "/api/status") {
-      const a = data.pocketnpu_audit || {};
-      const checks = [
-        ["Public Repo (Sharmapank-j/pocketnpu)", a.public_repo_verified],
-        ["GGUF Support (llama/qwen2/qwen3/mistral3)", a.gguf_support_verified],
-        ["Android Support (JNI/AAR/APK)", a.android_support_verified],
-        ["CPU Execution (AVX2/NEON DotProd)", a.cpu_backend_verified],
-        ["GPU End-to-End (Vulkan Prefill Exp.)", a.gpu_backend_verified],
-        ["NPU Kernels (Hexagon QNN/HTP)", a.npu_backend_verified],
-        ["Streaming (C ABI / SSE / JNI)", a.streaming_verified],
-        ["Embeddings (/v1/embeddings)", a.embedding_verified],
-        ["License (Apache-2.0 OR MIT)", a.license_verified],
-      ];
+      const providers = data.providers || [];
       inspectorView.innerHTML = `
         <div class="proof-banner">
           <div class="proof-meta">
@@ -472,18 +434,17 @@
         </div>
         <div class="table-scroll">
           <table class="data-table">
-            <thead><tr><th>PocketNPU Audit Verification Check</th><th>Verified</th></tr></thead>
+            <thead><tr><th>Inference Engine</th><th>Scope</th><th>Model</th><th>Status</th></tr></thead>
             <tbody>
-              ${checks
+              ${providers
                 .map(
-                  ([label, val]) =>
-                    `<tr><td>${esc(label)}</td><td><span class="pill ${val ? "ok" : "warn"}">${val ? "verified" : "probe-only / unverified"}</span></td></tr>`
+                  (p) =>
+                    `<tr><td>${esc(p.display_name)}</td><td>${p.local ? "local" : "remote"}</td><td>${esc(p.model_name)}</td><td><span class="pill ${p.available ? "ok" : statusClass(p.status)}">${esc(p.available ? "ready" : p.status)}</span></td></tr>`
                 )
                 .join("")}
             </tbody>
           </table>
         </div>
-        <div class="empty-state">${esc(a.notes || "")}</div>
       `;
       return;
     }
@@ -713,17 +674,7 @@
             </div>`;
         })
         .join("");
-      renderPocketNpuBox(s.pocketnpu_audit);
-
       const gaps = [];
-      const pnpu = (s.providers || []).find((p) => p.id === "pocketnpu");
-      if (s.pocketnpu_audit && !s.pocketnpu_audit.public_repo_verified) {
-        gaps.push(["PocketNPU", "warn", "awaiting repo path"]);
-      } else if (pnpu && pnpu.available) {
-        gaps.push(["PocketNPU Runtime", "ok", `connected (${pnpu.model_name})`]);
-      } else {
-        gaps.push(["PocketNPU NPU/QNN", "warn", "probe-only · HTTP/CLI ready"]);
-      }
       const ollama = (s.providers || []).find((p) => p.id === "ollama-local");
       if (ollama && ollama.available) {
         gaps.push(["Ollama Local", "ok", `ready (${ollama.model_name})`]);

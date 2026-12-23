@@ -43,7 +43,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: "browser", label: "Browser", group: "create", icon: Globe, description: "Sandboxed preview frame" },
   { id: "devices", label: "Devices", group: "system", icon: MonitorSmartphone, description: "Host OS, ADB Android & UltraLink stub" },
   { id: "resources", label: "Resources", group: "system", icon: Activity, description: "Live CPU, GPU, RAM, disk & elastic plan" },
-  { id: "models", label: "Models", group: "system", icon: Cpu, description: "Ollama, PocketNPU & routing policy" },
+  { id: "models", label: "Models", group: "system", icon: Cpu, description: "Inference engines & routing policy" },
   { id: "capabilities", label: "Capabilities", group: "system", icon: Boxes, description: "Typed manifests & MCP tools" },
   { id: "automation", label: "Automation", group: "system", icon: Clock, description: "Persistent objectives & schedules" },
   { id: "evolution", label: "Evolution", group: "system", icon: GitBranch, description: "Experiences, skills & guarded proposals" },

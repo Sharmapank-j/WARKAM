@@ -180,7 +180,7 @@
       <div class="page-header">
         <div>
           <h2>Settings, Inference &amp; System Diagnostics</h2>
-          <p>Safety controls, hardware telemetry, inference adapters (Ollama, PocketNPU), 48-subsystem inspection, and tamper-evident audit chain.</p>
+          <p>Safety controls, hardware telemetry, inference engines (Ollama, vLLM, llama.cpp, PocketNPU, OpenAI-compatible), 48-subsystem inspection, and tamper-evident audit chain.</p>
         </div>
         <div class="row" style="margin-top:0;">
           <button id="refreshBtn" class="btn" type="button">Refresh Telemetry</button>
@@ -222,7 +222,7 @@
               <span class="layer-tag backend">REST /api/*</span>
             </div>
             <nav class="subnav" aria-label="Diagnostics Panels">
-              <button type="button" class="pill-btn active" data-panel="/api/status">Status &amp; PocketNPU</button>
+              <button type="button" class="pill-btn active" data-panel="/api/status">Status &amp; Runtime</button>
               <button type="button" class="pill-btn" data-panel="/api/hardware">Hardware &amp; Elastic</button>
               <button type="button" class="pill-btn" data-panel="/api/capabilities">Capabilities</button>
               <button type="button" class="pill-btn" data-panel="/api/audit">Audit Chain</button>
@@ -261,11 +261,10 @@
 
           <div class="card">
             <div class="card-head">
-              <h3>Inference &amp; PocketNPU</h3>
+              <h3>Inference Providers</h3>
               <span class="layer-tag backend">GATEWAY</span>
             </div>
             <div id="providers">Loading providers...</div>
-            <div id="pocketnpuBox" class="subcard"></div>
           </div>
 
           <div class="card">

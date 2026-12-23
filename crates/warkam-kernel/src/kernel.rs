@@ -189,25 +189,25 @@ impl WarkamKernel {
         );
         let _pocketnpu_ready = pocketnpu.probe().await;
 
-        let mut adapters: Vec<Arc<dyn warkam_inference::InferenceAdapter>> = vec![
+        let openai_ep = config.openai_compat_endpoint.clone().unwrap_or_default();
+        let openai_model = config
+            .openai_compat_model
+            .clone()
+            .unwrap_or_else(|| "unconfigured".into());
+        let adapters: Vec<Arc<dyn warkam_inference::InferenceAdapter>> = vec![
             Arc::new(DeterministicEngine),
             Arc::new(ollama),
+            Arc::new(OpenAiCompatAdapter::new(
+                openai_ep,
+                openai_model,
+                Some("WARKAM_OPENAI_API_KEY".into()),
+                config.offline_only,
+            )),
             Arc::new(pocketnpu),
             Arc::new(LlamaCppNativeAdapter),
             Arc::new(MlcLlmAdapter),
             Arc::new(DistributedNodeAdapter),
         ];
-        if let Some(ep) = &config.openai_compat_endpoint {
-            adapters.push(Arc::new(OpenAiCompatAdapter::new(
-                ep.clone(),
-                config
-                    .openai_compat_model
-                    .clone()
-                    .unwrap_or_else(|| "local-model".into()),
-                Some("WARKAM_OPENAI_API_KEY".into()),
-                config.offline_only,
-            )));
-        }
         let gateway = UniversalModelGateway::new(adapters);
 
         let capabilities = CapabilityGraph::with_builtins();

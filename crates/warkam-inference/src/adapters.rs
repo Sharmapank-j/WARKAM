@@ -256,27 +256,44 @@ impl OpenAiCompatAdapter {
 #[async_trait]
 impl InferenceAdapter for OpenAiCompatAdapter {
     fn descriptor(&self) -> ProviderDescriptor {
+        let local = if self.configured { self.is_local } else { true };
         ProviderDescriptor {
             id: "openai-compat".to_string(),
-            display_name: "OpenAI-Compatible Endpoint".to_string(),
+            display_name: "OpenAI-Compatible Server".to_string(),
             status: ImplementationStatus::Functional,
-            local: self.is_local,
-            requires_network: !self.is_local,
-            privacy_preserving: self.is_local,
-            cost_per_1k_tokens_usd: if self.is_local { 0.0 } else { 0.002 },
-            estimated_vram_mb: if self.is_local { 2048 } else { 0 },
-            estimated_latency_ms: 900,
+            local,
+            requires_network: self.configured && !self.is_local,
+            privacy_preserving: local,
+            cost_per_1k_tokens_usd: if !self.configured || self.is_local {
+                0.0
+            } else {
+                0.002
+            },
+            estimated_vram_mb: if self.configured && self.is_local {
+                2048
+            } else {
+                0
+            },
+            estimated_latency_ms: if self.configured { 900 } else { 0 },
             relative_accuracy: 0.88,
-            energy_score: if self.is_local { 0.7 } else { 0.8 },
+            energy_score: if local { 0.7 } else { 0.8 },
             supported_capabilities: vec![
                 ModelCapabilityKind::Language,
                 ModelCapabilityKind::Reasoning,
                 ModelCapabilityKind::Coding,
                 ModelCapabilityKind::Scientific,
             ],
-            model_name: self.model_name.clone(),
+            model_name: if self.configured {
+                self.model_name.clone()
+            } else {
+                "unconfigured".to_string()
+            },
             available: self.configured && (!self.offline_only || self.is_local),
-            notes: "HTTP/1.1 adapter for llama.cpp server / vLLM / LM Studio; cloud costs disabled by default".to_string(),
+            notes: if self.configured {
+                "HTTP/1.1 adapter for vLLM, llama-server, LM Studio, or compatible APIs".to_string()
+            } else {
+                "Set WARKAM_OPENAI_COMPAT_ENDPOINT and WARKAM_OPENAI_COMPAT_MODEL to connect vLLM, llama-server, LM Studio, or remote APIs".to_string()
+            },
         }
     }
 
@@ -462,7 +479,7 @@ impl InferenceAdapter for PocketNpuAdapter {
         let local = self.cli_ready || self.is_local_endpoint();
         ProviderDescriptor {
             id: "pocketnpu".to_string(),
-            display_name: "PocketNPU Engine (CPU / Exp. Vulkan)".to_string(),
+            display_name: "PocketNPU Local Server".to_string(),
             status: ImplementationStatus::Experimental,
             local,
             requires_network: !local,
@@ -483,14 +500,14 @@ impl InferenceAdapter for PocketNpuAdapter {
             available: self.available,
             notes: if self.http_ready {
                 format!(
-                    "Connected to PocketNPU HTTP server (vulkan_prefill={}; CPU verified; QNN/NPU probe-only)",
+                    "Connected to PocketNPU HTTP server (vulkan_prefill={}; CPU execution, NPU probe-only)",
                     self.vulkan_prefill
                 )
             } else if self.cli_ready {
-                "Configured via local PocketNPU CLI + GGUF model (CPU verified; QNN/NPU probe-only)"
+                "Configured via local PocketNPU CLI + GGUF model (CPU execution, NPU probe-only)"
                     .to_string()
             } else {
-                "Audited v0.1.1 (Apache-2.0 OR MIT); start `pocketnpu serve --model <MODEL.gguf>` on 127.0.0.1:8080 or set WARKAM_POCKETNPU_BIN + WARKAM_POCKETNPU_MODEL".to_string()
+                "Experimental local GGUF engine; run `pocketnpu serve` on 127.0.0.1:8080 or set WARKAM_POCKETNPU_BIN + WARKAM_POCKETNPU_MODEL (NPU probe-only)".to_string()
             },
         }
     }
