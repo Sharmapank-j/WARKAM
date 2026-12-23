@@ -1,75 +1,197 @@
-# WARKAM (`warkam`)
+<p align="center">
+  <img src="assets/warkam-logo.svg" alt="WARKAM logo" width="56" height="56" />
+</p>
 
-**Universal Adaptive Intelligence and Action Harness**
+<h1 align="center">WARKAM (<code>warkam</code>)</h1>
 
-> *The Only AI Harness You Need. One Harness. Infinite Possibilities. Simple outside. Intelligent inside. Universality through adaptability.*
+<p align="center">
+  <strong>Universal Adaptive Intelligence and Action Harness</strong><br />
+  <em>One Harness. Infinite Possibilities. Simple outside. Intelligent inside. Universality through adaptability.</em>
+</p>
 
-WARKAM is an independent, Rust-first, observer-governed, resource-adaptive, multidisciplinary, self-learning, and self-evolving intelligence and action runtime. It is **not** merely a chatbot, coding agent, personal assistant, multi-agent framework, or workflow tool — those are individual capabilities of one unified kernel.
+<p align="center">
+  <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/ci.yml/badge.svg" /></a>
+  <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/security.yml"><img alt="Security" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/security.yml/badge.svg" /></a>
+  <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/docs.yml"><img alt="Docs" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/docs.yml/badge.svg" /></a>
+  <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/release.yml"><img alt="Release" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/release.yml/badge.svg" /></a>
+  <img alt="Version" src="https://img.shields.io/badge/version-v0.1.0-A5BAFF?style=flat" />
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.82%2B-orange?style=flat" />
+  <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-73CBA0?style=flat" />
+</p>
 
-- **Current Generation:** `V1`
-- **Current Version:** `v0.1.0` (Foundational Architecture + Working End-to-End Vertical Slice)
-- **Target Mature Release:** `v1.0.0` (same underlying architecture, progressively refined)
-- **Architecture:** Pure-Rust modular monolith (13 crates, zero C/C++ toolchain requirement on `x86_64-pc-windows-gnu`, `x86_64-unknown-linux-musl`, `aarch64-linux-android`)
-- **Deployment Default:** Local-first, offline-safe, zero paid cloud expenditure by default
+---
 
-## Quick Start
+WARKAM is an independent, Rust-first, observer-governed, resource-adaptive, multidisciplinary, self-learning, and controlled self-evolving intelligence and action runtime. It is **not** merely a chatbot, coding agent, personal assistant, multi-agent framework, or workflow automation tool — those emerge as capabilities of one unified kernel.
+
+- **Generation / Version:** `V1` · currently **`v0.1.0`** (target mature release: **`v1.0.0`**, same core architecture progressively refined)
+- **Architecture:** 13-crate acyclic pure-Rust modular monolith (`unsafe_code = "forbid"`, zero C/C++ build dependencies in core crates)
+- **Web Workspace:** React 18 + TypeScript + Vite + Tailwind CSS + Radix/shadcn + Zustand + TanStack Query + lazy Monaco & `xterm.js` (18 views, 3 adaptive layouts)
+- **Deployment Default:** Local-first, offline-safe, `$0.00` paid cloud spend by default
+
+---
+
+## Releases & App Packages
+
+Automated builds run on every `v*.*.*` tag via [`.github/workflows/release.yml`](.github/workflows/release.yml) and publish checksum-verified packages to [GitHub Releases](https://github.com/Sharmapank-j/WARKAM/releases):
+
+| Platform / Package | Artifact | Contents | Status |
+| --- | --- | --- | --- |
+| **Linux (x86_64)** | `warkam-<tag>-x86_64-unknown-linux-gnu.tar.gz` | `warkam` CLI + Axum HTTP server + built React/TS SPA (`web/dist/`) | Automated on tag |
+| **Windows (x86_64)** | `warkam-<tag>-x86_64-pc-windows-msvc.zip` | `warkam.exe` CLI + Axum HTTP server + built React/TS SPA (`web/dist/`) | Automated on tag |
+| **macOS (Apple Silicon)** | `warkam-<tag>-aarch64-apple-darwin.tar.gz` | `warkam` CLI + Axum HTTP server + built React/TS SPA (`web/dist/`) | Automated on tag |
+| **Web SPA Bundle Only** | `warkam-<tag>-web-dist.tar.gz` | Static `web/dist/` bundle | Automated on tag |
+| **Checksums** | `SHA256SUMS.txt` | SHA-256 digests for all release archives | Automated on tag |
+| **Desktop Shell (Tauri 2)** | `desktop/src-tauri/` | Config scaffold pointing to `../../web/dist` (excluded from root workspace) | `interface-only` (no installers yet) |
+| **Android / iOS Apps** | [mobile-ui-evaluation.md](docs/development/mobile-ui-evaluation.md) | Pure-Rust core type-checks for `aarch64-linux-android`; native Kotlin/SwiftUI apps planned `v0.6+` | `unimplemented` |
+
+### Run from a Release Archive
+
+Extract the archive for your OS, then run:
+
+```bash
+# Start local backend API + full React/TS workspace UI on http://127.0.0.1:8787
+./warkam serve --bind 127.0.0.1:8787
+```
 
 ```powershell
-# Inspect version and canonical 48 subsystems
+# Windows PowerShell
+.\warkam.exe serve --bind 127.0.0.1:8787
+```
+
+Verify archive integrity before running:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+```
+
+---
+
+## Quick Start (Build from Source)
+
+**Requirements:** Rust `1.82+` (`Cargo.lock` committed) and Node.js `22+` (optional, for the primary `web/` UI; legacy embedded `frontend/` serves automatically if `web/dist/` is absent).
+
+```powershell
+# 1. Build the React/TS workspace UI
+cd web
+npm ci
+npm run build
+cd ..
+
+# 2. Inspect version, hardware telemetry, and inference engines
 cargo run -p warkam-cli -- version
-
-# Inspect live host hardware telemetry (CPU, RAM, disk, GPU/VRAM, NPU probe) and elastic plan
 cargo run -p warkam-cli -- hardware
-
-# Inspect runtime status, inference providers, and PocketNPU audit
 cargo run -p warkam-cli -- status
 
-# Run all 7 mandatory v0.1 end-to-end milestone scenarios in an isolated workspace
+# 3. Run all 7 mandatory v0.1 end-to-end milestone scenarios
 cargo run -p warkam-cli -- demo
 
-# Execute any objective end-to-end through the unified kernel
+# 4. Execute an objective through the unified kernel
 cargo run -p warkam-cli -- run "Calculate 12 * (8 + 4) deterministically" --tool compute.eval_math --args-json '{"expr":"12 * (8 + 4)"}'
 
-# Verify tamper-evident SHA-256 audit chain
+# 5. Verify tamper-evident SHA-256 audit ledger
 cargo run -p warkam-cli -- audit
 
-# Start the local Axum HTTP API + minimalist WARKAM workspace UI
+# 6. Start Axum API + React/TS workspace UI
 cargo run -p warkam-cli -- serve --bind 127.0.0.1:8787
 ```
+
+On Windows hosts using `stable-x86_64-pc-windows-gnu` with Android NDK installed, see [docs/development/local-dev-guide.md](docs/development/local-dev-guide.md) for `llvm-dlltool.exe` + `ld.lld` linking flags.
+
+---
+
+## Inference Engine Independence
+
+WARKAM is a **model- and engine-agnostic harness**. Routing automatically chooses the best eligible engine per objective based on capability, accuracy, VRAM, latency, privacy, and cost, or lets you pin any connected engine from the **Models** panel or composer.
+
+| Engine / Adapter | ID | Status | How to Connect |
+| --- | --- | --- | --- |
+| WARKAM Deterministic Local | `deterministic-local` | `tested` | Always available offline (`$0.00`, zero VRAM; never misrepresented as a neural LLM) |
+| Ollama Local Server | `ollama-local` | `functional` | Auto-probes `WARKAM_OLLAMA_ENDPOINT` (default `http://127.0.0.1:11434`); optional `WARKAM_OLLAMA_MODEL` |
+| OpenAI-Compatible Server (vLLM, `llama-server`, LM Studio, APIs) | `openai-compat` | `functional` | Set `WARKAM_OPENAI_COMPAT_ENDPOINT`, `WARKAM_OPENAI_COMPAT_MODEL`, optional `WARKAM_OPENAI_API_KEY` |
+| PocketNPU Local Server | `pocketnpu` | `experimental` | Run `pocketnpu serve` (`WARKAM_POCKETNPU_ENDPOINT`, default `http://127.0.0.1:8080`) or set `WARKAM_POCKETNPU_BIN` + `WARKAM_POCKETNPU_MODEL` (CPU backend; NPU probe-only) |
+| `llama.cpp` Native FFI | `llama-cpp-native` | `interface-only` | Use `openai-compat` against `llama-server` today; native FFI requires C/C++ toolchain |
+| MLC LLM | `mlc-llm` | `interface-only` | Planned mobile/GPU compilation adapter |
+| Distributed Node (UltraLink) | `distributed-node` | `interface-only` | Pending authenticated peer discovery & protocol spec |
+
+Default `offline_only = true` permits loopback endpoints (`127.0.0.1` / `localhost`) and blocks external network egress unless explicitly enabled.
+
+---
+
+## Architecture Overview
+
+- **13 acyclic Rust crates (`crates/`):** `warkam-core`, `warkam-security`, `warkam-state`, `warkam-resources`, `warkam-knowledge`, `warkam-inference`, `warkam-capabilities`, `warkam-environment`, `warkam-cognition`, `warkam-observer`, `warkam-evolution`, `warkam-kernel`, `warkam-cli`.
+- **Canonical 48 subsystems & 85 logical responsibilities:** Mapped honestly in [master-85-component-matrix.md](docs/architecture/master-85-component-matrix.md) (`56 tested`, `19 experimental`, `7 interface-only`, `3 unimplemented` as of `v0.1.0`).
+- **Observer-governed execution:** Every objective initializes a task-specific observer with 7 configurable grading dimensions, mandatory safety/verification hard-gate overrides, loop detection, meta-observer assurance, and SHA-256 `ProofOfCompletion`.
+- **Adaptive Workspace UI (`web/`):** Clean conversational home screen (`Chat`), resizable artifact workspace (`Pro` with Monaco + Markdown + `xterm.js`), and intelligence telemetry layout (`Control`), plus 18 lazy-loaded navigation views across `dark` (Obsidian), `amoled`, `light`, and `system` themes.
+
+## Security & Governance
+
+- Zero `unsafe` Rust (`[workspace.lints.rust] unsafe_code = "forbid"`).
+- Immutable `ProtectedPolicyKernel` rejecting autonomous modification of security, permission, verifier, audit, and evolution-governance components (case-insensitive normalized matching; HTTP `403` enforced on `/api/evolution/proposals`).
+- `PermissionEngine`, `PathGuard` (traversal + symlink ancestor containment), `PromptBoundaryGuard`, `PrivilegedExecutionBroker` (unconditional unrestricted `root`/`su` ban), `EmergencyStop`, and SHA-256 hash-chained `AuditLedger`.
+- No API keys, `.env`, model weights (`*.gguf`), user memory stores, patient data, or rooted-device credentials in Git.
+- See [SECURITY.md](SECURITY.md) for full details.
+
+---
+
+## GitHub Actions Workflows
+
+All external GitHub Actions are pinned to 40-character commit SHAs with least-privilege `permissions: contents: read` at workflow level (write access is granted only to the final release-publishing job).
+
+| Workflow | Trigger | Purpose |
+| --- | --- | --- |
+| [`ci.yml`](.github/workflows/ci.yml) | PR & push (`main`, `develop`) | Rust `fmt`, `clippy -D warnings`, locked build/test + `web/` typecheck & Vite build |
+| [`security.yml`](.github/workflows/security.yml) | PR, push, weekly cron | `rustsec/audit-check` + `cargo-deny` advisory/license/ban/source policy |
+| [`integration.yml`](.github/workflows/integration.yml) | PR & push (`main`, `develop`) | 7-scenario vertical slice test + CLI `demo` + SHA-256 `audit` verification |
+| [`desktop.yml`](.github/workflows/desktop.yml) | `main` push & manual | Ubuntu / Windows / macOS Rust tests + Tauri config JSON + `web/` build check |
+| [`android.yml`](.github/workflows/android.yml) | Env PRs & manual | Pure-Rust `aarch64-linux-android` cross-target type-check |
+| [`release.yml`](.github/workflows/release.yml) | `v*.*.*` tags & manual | Multi-OS CLI+Server+Web SPA packaging, `SHA256SUMS.txt`, GitHub Release publishing |
+| [`observer-validation.yml`](.github/workflows/observer-validation.yml) | Observer/security PRs | Observer hard-gate, loop-detection & security tests |
+| [`resource-validation.yml`](.github/workflows/resource-validation.yml) | Resource/knowledge PRs | Elastic adaptation & lossless archive integrity tests |
+| [`evolution-validation.yml`](.github/workflows/evolution-validation.yml) | Evolution/policy PRs | Self-evolution governance & milestone regression tests |
+| [`docs.yml`](.github/workflows/docs.yml) | Docs/workflow PRs & push | Mandatory documentation check + `scripts/validate_workflows.py` |
+| [`benchmark.yml`](.github/workflows/benchmark.yml) | Manual dispatch | Placeholder gate pending reproducible CI model-weight setup |
+
+---
 
 ## Documentation Index
 
 | Document | Purpose |
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modular monolith design, crate DAG, and all 48 subsystems |
-| [ROADMAP.md](ROADMAP.md) | Progressive refinement path from `v0.1` to `v1.0` |
-| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | Honest maturity classification for every subsystem |
-| [CAPABILITY_MATRIX.md](CAPABILITY_MATRIX.md) | Tools, adapters, platforms, and ecosystem interoperability matrix |
-| [SECURITY.md](SECURITY.md) | Protected Policy Kernel, least privilege, broker rules, audit integrity |
+| [docs/architecture/master-85-component-matrix.md](docs/architecture/master-85-component-matrix.md) | Master spec coverage across all 85 logical responsibilities |
+| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | Honest maturity classification for every backend subsystem |
+| [UI_IMPLEMENTATION_STATUS.md](UI_IMPLEMENTATION_STATUS.md) | Honest status matrix for all 18 UI views, desktop & mobile shells |
+| [UI_DESIGN_SYSTEM.md](UI_DESIGN_SYSTEM.md) | Design tokens, themes, typography, layouts & accessibility |
+| [CAPABILITY_MATRIX.md](CAPABILITY_MATRIX.md) | Tools, adapters, platforms & ecosystem interoperability matrix |
+| [SECURITY.md](SECURITY.md) | Protected Policy Kernel, least privilege, broker rules & audit integrity |
 | [BENCHMARKS.md](BENCHMARKS.md) | Reproducible benchmarking methodology (no fabricated numbers) |
+| [ROADMAP.md](ROADMAP.md) | Progressive refinement path from `v0.1` to `v1.0` |
 | [CHANGELOG.md](CHANGELOG.md) | Release and milestone history |
-| [BLOCKERS.md](BLOCKERS.md) | Open technical blockers and external inputs needed (incl. PocketNPU) |
+| [BLOCKERS.md](BLOCKERS.md) | Open technical blockers and external inputs |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Engineering standards, verification loop, ADR conventions |
 | [docs/adr/](docs/adr/) | Architecture Decision Records |
-| [docs/architecture/pocketnpu-audit.md](docs/architecture/pocketnpu-audit.md) | Real PocketNPU repository & compatibility audit |
-| [docs/architecture/master-85-component-matrix.md](docs/architecture/master-85-component-matrix.md) | Master spec coverage across all 85 logical responsibilities |
-| [UI_DESIGN_SYSTEM.md](UI_DESIGN_SYSTEM.md) | Shared WARKAM design tokens, themes, typography, layouts & accessibility |
-| [UI_IMPLEMENTATION_STATUS.md](UI_IMPLEMENTATION_STATUS.md) | Honest status matrix for all 18 UI views, desktop & mobile shells |
-| [docs/development/mobile-ui-evaluation.md](docs/development/mobile-ui-evaluation.md) | Kotlin/Jetpack Compose & SwiftUI native mobile evaluation |
+| [docs/architecture/pocketnpu-audit.md](docs/architecture/pocketnpu-audit.md) | Technical compatibility audit for the optional PocketNPU adapter |
 | [docs/architecture/ultralink-contract.md](docs/architecture/ultralink-contract.md) | UltraLink distributed mesh integration contract |
-| [docs/development/local-dev-guide.md](docs/development/local-dev-guide.md) | Windows/WSL2/Android dev setup for Lenovo LOQ (RTX 3050 6 GB, 16 GB RAM) |
+| [docs/development/local-dev-guide.md](docs/development/local-dev-guide.md) | Windows / WSL2 / Android development setup guide |
+| [docs/development/mobile-ui-evaluation.md](docs/development/mobile-ui-evaluation.md) | Native Kotlin/Compose & SwiftUI evaluation |
 
 ## Repository Layout
 
-- `crates/` — **Backend** 13-crate acyclic Rust workspace consolidating all 48 subsystems (HTTP API isolated in `crates/warkam-cli/src/api.rs`, MCP stdio in `warkam-capabilities/src/mcp.rs`)
-- `web/` — **Primary Frontend** (React 18 + TypeScript + Vite + Tailwind CSS + Radix/shadcn + Zustand + TanStack Query + Lucide + lazy Monaco & `xterm.js`), served automatically from `web/dist/` by `warkam serve`
-- `desktop/` — Optional Tauri 2 desktop shell scaffold (`desktop/src-tauri/`)
-- `frontend/` — Legacy embedded zero-bundler HTML/CSS/JS fallback (used only when `web/dist/` is absent)
-- `scripts/` — Windows GNU `ld.lld` helper and dependency-free GitHub workflow validator
-- `assets/` — Original minimalist WARKAM SVG brand mark
-- `adapters/`, `plugins/`, `skills/`, `policies/`, `benchmarks/`, `examples/` — Extension & governance directories
-- `docs/` — ADRs, architecture evaluations, and development guides
+```text
+warkam/
+├── crates/           # 13-crate acyclic pure-Rust backend + Axum HTTP API + MCP stdio
+├── web/              # Primary React 18 + TS + Vite + Tailwind + Radix UI workspace
+├── desktop/          # Optional Tauri 2 desktop shell scaffold (interface-only)
+├── frontend/         # Legacy zero-bundler fallback (served only when web/dist/ is absent)
+├── assets/           # Original minimalist WARKAM SVG brand mark
+├── scripts/          # Windows GNU ld.lld helper & GitHub workflow validator
+├── adapters/ plugins/ skills/ policies/ benchmarks/ examples/
+├── docs/             # ADRs, architecture audits & development guides
+└── .github/          # 11 SHA-pinned workflows, CODEOWNERS, Dependabot & templates
+```
 
-## Verification Honesty
+## Status & License
 
-WARKAM never claims an action succeeded without independent execution evidence and never presents a deterministic fallback engine as a neural LLM. In `v0.1.0`, the always-available `deterministic-local` engine handles offline execution without cloud spend; real HTTP/1.1 adapters for local `Ollama` and OpenAI-compatible servers are implemented and ready as soon as a local model is loaded. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) and [BLOCKERS.md](BLOCKERS.md).
+- **Honest status (`v0.1.0`):** Working foundational runtime and UI — **not** production-ready yet. WebSocket/SSE streaming, server-side auth/RBAC, native Playwright connector, background cron daemon, Tauri sidecar lifecycle, native Android/iOS apps, and automated Playwright E2E regression tests are planned across `v0.5`–`v1.0`.
+- **License:** Apache-2.0 (see `[workspace.package]` in [Cargo.toml](Cargo.toml)).

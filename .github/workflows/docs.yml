@@ -5,7 +5,7 @@ on:
     paths:
       - "**.md"
       - "docs/**"
-      - ".github/workflows/docs.yml"
+      - ".github/workflows/**"
   push:
     branches: ["main", "develop"]
 
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   check-required-docs:
-    name: Validate Required Project Documentation
+    name: Validate Required Docs & Workflows
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -26,8 +26,13 @@ jobs:
 
       - name: Verify mandatory docs & ADRs exist
         run: |
-          for f in AGENTS.md README.md ARCHITECTURE.md ROADMAP.md SECURITY.md CONTRIBUTING.md CHANGELOG.md IMPLEMENTATION_STATUS.md CAPABILITY_MATRIX.md BENCHMARKS.md BLOCKERS.md Cargo.lock deny.toml; do
+          for f in AGENTS.md README.md ARCHITECTURE.md ROADMAP.md SECURITY.md CONTRIBUTING.md CHANGELOG.md IMPLEMENTATION_STATUS.md CAPABILITY_MATRIX.md BENCHMARKS.md BLOCKERS.md UI_DESIGN_SYSTEM.md UI_IMPLEMENTATION_STATUS.md Cargo.lock deny.toml; do
             test -s "$f" || { echo "Missing or empty: $f"; exit 1; }
           done
           ls docs/adr/*.md docs/architecture/*.md docs/development/*.md > /dev/null
+          test -s docs/architecture/master-85-component-matrix.md
+          test -s docs/development/mobile-ui-evaluation.md
           echo "All required documentation files are present and non-empty."
+
+      - name: Validate GitHub Actions workflows & templates
+        run: python3 scripts/validate_workflows.py

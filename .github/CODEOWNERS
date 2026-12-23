@@ -1,8 +1,7 @@
-# Replace @YOUR_GITHUB_USERNAME with your GitHub handle before pushing.
-# Protected security, verification, and governance paths require explicit owner review.
-* @YOUR_GITHUB_USERNAME
-/crates/warkam-security/ @YOUR_GITHUB_USERNAME
-/crates/warkam-observer/src/verifier.rs @YOUR_GITHUB_USERNAME
-/crates/warkam-evolution/src/governance.rs @YOUR_GITHUB_USERNAME
-/policies/ @YOUR_GITHUB_USERNAME
-/.github/workflows/ @YOUR_GITHUB_USERNAME
+# Protected security, verification, governance, and CI paths require explicit owner review.
+* @Sharmapank-j
+/crates/warkam-security/ @Sharmapank-j
+/crates/warkam-observer/src/verifier.rs @Sharmapank-j
+/crates/warkam-evolution/src/engine.rs @Sharmapank-j
+/policies/ @Sharmapank-j
+/.github/workflows/ @Sharmapank-j
