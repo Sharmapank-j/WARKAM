@@ -63,20 +63,21 @@ impl ContextVirtualizationEngine {
                 used_bytes += len;
                 included.push(seg);
             } else if seg.pinned || seg.layer <= ContextLayer::CurrentObjective {
-                // Always retain core protected/objective layers (truncated only if larger than entire budget).
+                // Always retain core protected/objective layers (byte-safe UTF-8 truncation).
                 let allow = budget_bytes.saturating_sub(used_bytes);
                 if allow > 0 && seg.content.len() > allow {
-                    seg.content = seg.content.chars().take(allow).collect();
+                    seg.content = truncate_to_utf8_bytes(&seg.content, allow).to_string();
                     compacted_count += 1;
                 }
                 used_bytes += seg.content.len();
                 included.push(seg);
             } else {
                 let remaining = budget_bytes.saturating_sub(used_bytes);
+                const SUFFIX: &str = "...[compacted]";
                 if remaining >= 80 {
-                    let take = remaining.saturating_sub(16);
-                    let mut truncated: String = seg.content.chars().take(take).collect();
-                    truncated.push_str("...[compacted]");
+                    let take = remaining.saturating_sub(SUFFIX.len());
+                    let mut truncated = truncate_to_utf8_bytes(&seg.content, take).to_string();
+                    truncated.push_str(SUFFIX);
                     used_bytes += truncated.len();
                     seg.content = truncated;
                     compacted_count += 1;
@@ -106,5 +107,42 @@ impl ContextVirtualizationEngine {
             compacted_count,
             cache_prefix_sha256,
         }
+    }
+}
+
+fn truncate_to_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut idx = max_bytes;
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    &s[..idx]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enforces_strict_byte_budget_on_multibyte_unicode() {
+        let segs = vec![
+            ContextSegment {
+                layer: ContextLayer::ProtectedPolicies,
+                label: "p".into(),
+                content: "policy".into(),
+                pinned: true,
+            },
+            ContextSegment {
+                layer: ContextLayer::UserKnowledge,
+                label: "u".into(),
+                content: "αβγδεζηθικλμνξοπρστυφχψω×°".repeat(12),
+                pinned: false,
+            },
+        ];
+        let v = ContextVirtualizationEngine::build(segs, 140);
+        assert!(v.used_bytes <= 140);
+        assert_eq!(v.compacted_count, 1);
     }
 }

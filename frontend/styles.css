@@ -139,6 +139,12 @@ button.primary {
   font-weight: 600;
 }
 
+button.danger {
+  border-color: var(--err);
+  color: var(--err);
+  font-weight: 600;
+}
+
 .arch-strip {
   max-width: 1220px;
   margin: 14px auto 0;
@@ -236,9 +242,15 @@ textarea {
   background: var(--surface-subtle);
 }
 
+input[type="text"] {
+  flex: 1;
+  min-width: 160px;
+  background: var(--surface-subtle);
+}
+
 .row {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   margin-top: 10px;
   flex-wrap: wrap;
   align-items: center;
@@ -246,13 +258,14 @@ textarea {
 
 nav {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 nav button {
   font-size: 12px;
+  padding: 5px 10px;
 }
 
 pre {
@@ -267,6 +280,43 @@ pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0;
+}
+
+.list-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.list-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  font-size: 12px;
+}
+
+.list-item .meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.list-item .actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.list-item button {
+  font-size: 11px;
+  padding: 4px 8px;
 }
 
 .stat {

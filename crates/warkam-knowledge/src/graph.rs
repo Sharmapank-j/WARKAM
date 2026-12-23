@@ -269,7 +269,7 @@ pub struct ResourceAdaptiveKnowledgeEngine;
 impl ResourceAdaptiveKnowledgeEngine {
     /// Distills a node while preserving pinned exact facts and marking compression as lossy.
     pub fn compress_node(node: &mut KnowledgeNode, max_chars: usize) {
-        if node.content.len() <= max_chars {
+        if node.content.chars().count() <= max_chars {
             node.compressed_summary = Some(node.content.clone());
             node.is_lossy_compressed = false;
             return;
@@ -282,8 +282,9 @@ impl ResourceAdaptiveKnowledgeEngine {
             }
             distilled.push_str(fact);
         }
-        if distilled.len() < max_chars {
-            let remaining = max_chars.saturating_sub(distilled.len() + 3);
+        let current_chars = distilled.chars().count();
+        if current_chars < max_chars {
+            let remaining = max_chars.saturating_sub(current_chars + 3);
             let lead: String = node.content.chars().take(remaining).collect();
             if !distilled.is_empty() {
                 distilled.push_str(" | ");

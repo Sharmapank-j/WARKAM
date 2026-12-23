@@ -7,9 +7,10 @@ use std::sync::Arc;
 use warkam_capabilities::{CapabilityAcquisitionEngine, CapabilityGraph, ToolExecutor};
 use warkam_cognition::{FusionBrief, MultidisciplinaryFusionEngine, PersonalIntelligenceStore};
 use warkam_core::{
-    CompletionStatus, EpistemicStatus, EventKind, EventSeverity, EvidenceRecord, ExecutionEvent,
-    NodeStatus, OperatingMode, PermissionScope, ProofOfCompletion, ResourceSnapshot, Result,
-    SessionId, TaskBudget, TaskStatus, UniversalTaskContract, WarkamConfig, WarkamError,
+    CompletionStatus, DataTrustLevel, EpistemicStatus, EventKind, EventSeverity, EvidenceRecord,
+    ExecutionEvent, FullTextStoreBackend, NodeStatus, OperatingMode, PermissionScope,
+    ProofOfCompletion, ResourceProfile, ResourceSnapshot, Result, SessionId, TaskBudget, TaskId,
+    TaskStatus, UniversalTaskContract, VectorStoreBackend, WarkamConfig, WarkamError,
 };
 use warkam_environment::{PrivilegedActionRequest, PrivilegedExecutionBroker};
 use warkam_evolution::{
@@ -21,15 +22,18 @@ use warkam_inference::{
     RoutingContext, UniversalModelGateway,
 };
 use warkam_knowledge::{
-    ContextLayer, ContextSegment, ContextVirtualizationEngine, DynamicKnowledgeCompiler, GraphKind,
-    KnowledgeGraph, KnowledgeTier, MemoryKind, MemoryStore, ResourceAdaptiveKnowledgeEngine,
-    UserKnowledgeProfile,
+    hash_embed_text, reciprocal_rank_fusion, ContextLayer, ContextSegment,
+    ContextVirtualizationEngine, DynamicKnowledgeCompiler, GraphKind, InMemoryFullTextStore,
+    InMemoryVectorStore, KnowledgeGraph, KnowledgeNode, KnowledgeTier, MemoryKind, MemoryStore,
+    ResourceAdaptiveKnowledgeEngine, UserKnowledgeProfile,
 };
 use warkam_observer::{
     MetaObserverAssessment, ObserverIntervention, TaskObserver, UniversalVerificationEngine,
 };
 use warkam_resources::{CognitiveBudgetOptimizer, HardwareTelemetryCollector, KnowledgeTierTarget};
-use warkam_security::{AuditLedger, EmergencyStop, PermissionEngine, ProtectedPolicyKernel};
+use warkam_security::{
+    AuditLedger, EmergencyStop, PermissionEngine, PromptBoundaryGuard, ProtectedPolicyKernel,
+};
 use warkam_state::{EventStore, TaskStateStore};
 
 use crate::compiler::{AdaptiveHarnessCompiler, ObjectiveIntelligence};
@@ -117,6 +121,8 @@ pub struct WarkamKernel {
     pub telemetry: HardwareTelemetryCollector,
     pub memory: MemoryStore,
     pub knowledge: KnowledgeGraph,
+    pub fulltext_index: InMemoryFullTextStore,
+    pub vector_index: InMemoryVectorStore,
     pub user_profile: UserKnowledgeProfile,
     pub gateway: UniversalModelGateway,
     pub capabilities: CapabilityGraph,
@@ -198,8 +204,10 @@ impl WarkamKernel {
         let acquisition = CapabilityAcquisitionEngine::default();
         let tools = ToolExecutor::new(permission_engine.clone());
         let broker = PrivilegedExecutionBroker::new(permission_engine.clone());
+        let fulltext_index = InMemoryFullTextStore::new();
+        let vector_index = InMemoryVectorStore::new(Some(64));
 
-        Ok(Self {
+        let kernel = Self {
             config,
             policy_kernel,
             emergency_stop,
@@ -210,6 +218,8 @@ impl WarkamKernel {
             telemetry,
             memory,
             knowledge,
+            fulltext_index,
+            vector_index,
             user_profile,
             gateway,
             capabilities,
@@ -221,7 +231,127 @@ impl WarkamKernel {
             skills: SkillRegistry::default(),
             meta_learning: MetaLearningTracker::default(),
             evolution,
-        })
+        };
+        kernel.reindex_hybrid_stores().await?;
+        Ok(kernel)
+    }
+
+    /// Indexes persisted knowledge nodes and memories into the pure-Rust full-text + vector stores.
+    pub async fn reindex_hybrid_stores(&self) -> Result<()> {
+        for node in &self.knowledge.nodes {
+            let text = format!("{} {} {}", node.subject, node.predicate, node.content);
+            let doc_id = format!("knw:{}", node.id.as_str());
+            self.fulltext_index.index_document(&doc_id, &text).await?;
+            self.vector_index
+                .upsert(
+                    &doc_id,
+                    &hash_embed_text(&text, 64),
+                    json!({"kind": "knowledge"}),
+                )
+                .await?;
+        }
+        for mem in self.memory.list(None) {
+            let text = format!("{} {}", mem.title, mem.content);
+            let doc_id = format!("mem:{}", mem.id.as_str());
+            self.fulltext_index.index_document(&doc_id, &text).await?;
+            self.vector_index
+                .upsert(
+                    &doc_id,
+                    &hash_embed_text(&text, 64),
+                    json!({"kind": "memory"}),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Adds a knowledge node with provenance and immediately updates hybrid retrieval indexes.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn add_knowledge_node(
+        &mut self,
+        subject: impl Into<String>,
+        predicate: impl Into<String>,
+        content: impl Into<String>,
+        pinned_facts: Vec<String>,
+        graph_kind: GraphKind,
+        disciplines: Vec<String>,
+        epistemic_status: EpistemicStatus,
+        source_provenance: impl Into<String>,
+        priority: u8,
+    ) -> Result<KnowledgeNode> {
+        let node = self.knowledge.add_node(
+            subject,
+            predicate,
+            content,
+            pinned_facts,
+            graph_kind,
+            disciplines,
+            epistemic_status,
+            source_provenance,
+            priority,
+        )?;
+        let text = format!("{} {} {}", node.subject, node.predicate, node.content);
+        let doc_id = format!("knw:{}", node.id.as_str());
+        self.fulltext_index.index_document(&doc_id, &text).await?;
+        self.vector_index
+            .upsert(
+                &doc_id,
+                &hash_embed_text(&text, 64),
+                json!({"kind": "knowledge"}),
+            )
+            .await?;
+        Ok(node)
+    }
+
+    /// Performs Reciprocal Rank Fusion hybrid search across indexed knowledge and memories.
+    pub async fn hybrid_search(&self, query: &str, top_k: usize) -> Result<Vec<(String, f32)>> {
+        let ft = self.fulltext_index.search(query, top_k * 2).await?;
+        let vec = self
+            .vector_index
+            .query(&hash_embed_text(query, 64), top_k * 2)
+            .await?;
+        Ok(reciprocal_rank_fusion(&ft, &vec, top_k))
+    }
+
+    /// Rolls a task back to its most recent checkpoint and records audit/event history.
+    pub fn rollback_task(&self, task_id: &TaskId) -> Result<UniversalTaskContract> {
+        let task = self.state_store.load_task(task_id)?;
+        let last_chk = task.checkpoints.last().ok_or_else(|| {
+            WarkamError::NotFound(format!("no checkpoints recorded for task {task_id}"))
+        })?;
+        let restored = self.state_store.rollback_to_checkpoint(&last_chk.id)?;
+        self.emit(ExecutionEvent::new(
+            Some(task_id.clone()),
+            EventSeverity::Warn,
+            EventKind::RollbackExecuted,
+            "warkam-state",
+            format!("Rolled back task {task_id} to checkpoint {}", last_chk.id),
+            json!({"checkpoint_id": last_chk.id}),
+        ));
+        self.audit.record(
+            Some(task_id.clone()),
+            "warkam-state",
+            "task.rollback",
+            "ok",
+            json!({"checkpoint_id": last_chk.id}),
+        )?;
+        Ok(restored)
+    }
+
+    /// Cancels an active/pending task persistently with audit logging.
+    pub fn cancel_task(&self, task_id: &TaskId) -> Result<UniversalTaskContract> {
+        let mut task = self.state_store.load_task(task_id)?;
+        task.current_state = TaskStatus::Cancelled;
+        task.touch();
+        self.state_store.save_task(&task)?;
+        self.audit.record(
+            Some(task_id.clone()),
+            "warkam-kernel",
+            "task.cancel",
+            "cancelled",
+            json!({}),
+        )?;
+        Ok(task)
     }
 
     fn emit(&self, event: ExecutionEvent) {
@@ -279,13 +409,26 @@ impl WarkamKernel {
             }),
         ));
 
-        // 3. Objective intelligence & gap check
-        let explicit_caps: Vec<String> = request
-            .planned_tools
+        // 3. Objective intelligence, auto-inferred safe tools & gap check
+        let mut effective_tools = request.planned_tools.clone();
+        let initial_explicit: Vec<String> = effective_tools
             .iter()
             .map(|t| t.capability_id.clone())
             .collect();
-        let profile = ObjectiveIntelligence::analyze(&request.objective, &explicit_caps);
+        let mut profile = ObjectiveIntelligence::analyze(&request.objective, &initial_explicit);
+        if effective_tools.is_empty() {
+            if let Some(expr) = &profile.inferred_math_expr {
+                effective_tools.push(PlannedToolCall {
+                    capability_id: "compute.eval_math".into(),
+                    label: "Auto-inferred deterministic arithmetic check".into(),
+                    args: json!({"expr": expr}),
+                });
+                profile = ObjectiveIntelligence::analyze(
+                    &request.objective,
+                    &["compute.eval_math".to_string()],
+                );
+            }
+        }
         let missing = self.capabilities.find_gaps(&profile.inferred_capabilities);
         for gap in &missing {
             self.acquisition
@@ -302,8 +445,7 @@ impl WarkamKernel {
 
         // 4. Adaptive Harness Compilation
         task.current_state = TaskStatus::Compiling;
-        let tool_pairs: Vec<(String, String)> = request
-            .planned_tools
+        let tool_pairs: Vec<(String, String)> = effective_tools
             .iter()
             .map(|p| (p.capability_id.clone(), p.label.clone()))
             .collect();
@@ -375,9 +517,16 @@ impl WarkamKernel {
             ));
         }
 
-        // 6. Resource-adaptive knowledge tiering + retrieval + context virtualization + experience reuse
+        // 6. Resource-adaptive knowledge tiering + hybrid retrieval + injection-guarded context virtualization + experience reuse
+        let effective_profile = if request.mode == OperatingMode::ResourceSaver
+            && snapshot.profile > ResourceProfile::Constrained
+        {
+            ResourceProfile::Constrained
+        } else {
+            snapshot.profile
+        };
         let tier_changes =
-            ResourceAdaptiveKnowledgeEngine::adapt_tiers(&mut self.knowledge, snapshot.profile)?;
+            ResourceAdaptiveKnowledgeEngine::adapt_tiers(&mut self.knowledge, effective_profile)?;
         if tier_changes > 0 {
             self.emit(ExecutionEvent::new(
                 Some(task.id.clone()),
@@ -386,7 +535,7 @@ impl WarkamKernel {
                 "warkam-knowledge",
                 format!(
                     "Adapted {tier_changes} knowledge node(s) for profile {}",
-                    snapshot.profile
+                    effective_profile
                 ),
                 json!({"target_tier": compiled.elastic_plan.knowledge_tier}),
             ));
@@ -422,7 +571,16 @@ impl WarkamKernel {
             .iter()
             .map(|n| n.id.clone())
             .collect();
-        let mem_hits = self.memory.retrieve(&task.objective, 5);
+        let mem_hits: Vec<_> = self
+            .memory
+            .retrieve(&task.objective, 5)
+            .into_iter()
+            .cloned()
+            .collect();
+        let hybrid_hits = self
+            .hybrid_search(&task.objective, 5)
+            .await
+            .unwrap_or_default();
 
         let reused_exp = self
             .experiences
@@ -443,7 +601,7 @@ impl WarkamKernel {
             ));
         }
 
-        let mut segments = vec![
+        let mut base_segments = vec![
             ContextSegment {
                 layer: ContextLayer::ProtectedPolicies,
                 label: "protected_policy_kernel".into(),
@@ -457,44 +615,75 @@ impl WarkamKernel {
                 pinned: true,
             },
         ];
+        if !hybrid_hits.is_empty() {
+            let summary: String = hybrid_hits
+                .iter()
+                .map(|(id, score)| format!("{id}({score:.3})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            base_segments.push(ContextSegment {
+                layer: ContextLayer::PersistentProjectKnowledge,
+                label: "hybrid_rrf_hits".into(),
+                content: format!("Hybrid RRF ranked matches: {summary}"),
+                pinned: false,
+            });
+        }
         for n in &knowledge_view.selected_nodes {
-            segments.push(ContextSegment {
+            let raw_text = n
+                .compressed_summary
+                .clone()
+                .unwrap_or_else(|| n.content.clone());
+            let trust = if n.epistemic_status == EpistemicStatus::VerifiedFact {
+                DataTrustLevel::VerifiedEvidence
+            } else {
+                DataTrustLevel::ExternalUntrusted
+            };
+            let guarded =
+                PromptBoundaryGuard::wrap_untrusted(&n.source_provenance, &raw_text, trust);
+            if guarded.injection_suspected {
+                self.emit(ExecutionEvent::new(
+                    Some(task.id.clone()),
+                    EventSeverity::Warn,
+                    EventKind::SecurityDenied,
+                    "warkam-security",
+                    format!(
+                        "Prompt-injection marker isolated inside knowledge node {}",
+                        n.id
+                    ),
+                    json!({"patterns": guarded.matched_patterns}),
+                ));
+            }
+            base_segments.push(ContextSegment {
                 layer: ContextLayer::PersistentProjectKnowledge,
                 label: n.subject.clone(),
-                content: n
-                    .compressed_summary
-                    .clone()
-                    .unwrap_or_else(|| n.content.clone()),
+                content: guarded.bounded_content,
                 pinned: !n.pinned_facts.is_empty(),
             });
         }
         for m in mem_hits {
-            segments.push(ContextSegment {
+            let trust = if m.epistemic_status == EpistemicStatus::VerifiedFact {
+                DataTrustLevel::VerifiedEvidence
+            } else {
+                DataTrustLevel::ExternalUntrusted
+            };
+            let guarded = PromptBoundaryGuard::wrap_untrusted(&m.source, &m.content, trust);
+            if guarded.injection_suspected {
+                self.emit(ExecutionEvent::new(
+                    Some(task.id.clone()),
+                    EventSeverity::Warn,
+                    EventKind::SecurityDenied,
+                    "warkam-security",
+                    format!("Prompt-injection marker isolated inside memory {}", m.id),
+                    json!({"patterns": guarded.matched_patterns}),
+                ));
+            }
+            base_segments.push(ContextSegment {
                 layer: ContextLayer::UserKnowledge,
                 label: m.title.clone(),
-                content: m.content.clone(),
+                content: guarded.bounded_content,
                 pinned: m.pinned,
             });
         }
-        let virt = ContextVirtualizationEngine::build(
-            segments,
-            compiled.elastic_plan.context_budget_bytes,
-        );
-        self.emit(ExecutionEvent::new(
-            Some(task.id.clone()),
-            EventSeverity::Info,
-            EventKind::ContextVirtualized,
-            "warkam-knowledge",
-            format!(
-                "Virtualized context {}/{} bytes (dropped={}, dedup={}, compacted={})",
-                virt.used_bytes,
-                virt.budget_bytes,
-                virt.dropped_count,
-                virt.deduplicated_count,
-                virt.compacted_count
-            ),
-            json!({"cache_prefix_sha256": virt.cache_prefix_sha256}),
-        ));
 
         // Checkpoint before executing actions
         self.state_store
@@ -509,14 +698,32 @@ impl WarkamKernel {
             }
         }
 
-        // 7. Authorized Tool Execution with Bounded Retries & Observer Supervision
+        // 7. Authorized Tool Execution with Bounded Retries, Idempotency & Observer Supervision
         let mut tool_outputs = Vec::new();
         let mut safety_gate_passed = true;
         let mut blocked_reason: Option<String> = None;
         let mut all_tools_ok = true;
 
-        for (idx, call) in request.planned_tools.iter().enumerate() {
+        for (idx, call) in effective_tools.iter().enumerate() {
             let node_id = format!("n_tool_{idx}");
+            let deps_met = task
+                .execution_graph
+                .nodes
+                .iter()
+                .find(|n| n.id == node_id)
+                .is_none_or(|n| {
+                    n.depends_on.iter().all(|dep| {
+                        task.execution_graph
+                            .nodes
+                            .iter()
+                            .any(|dn| dn.id == *dep && dn.status == NodeStatus::Succeeded)
+                    })
+                });
+            if !deps_met {
+                all_tools_ok = false;
+                blocked_reason = Some(format!("DAG dependencies unmet for node '{node_id}'"));
+                break;
+            }
             CognitiveBudgetOptimizer::check_tool_budget(&mut task.budget)?;
             let mut attempt = 0u32;
             let max_attempts = task.budget.max_retries + 1;
@@ -580,6 +787,8 @@ impl WarkamKernel {
                             ac.evidence_id = Some(ev_id);
                         }
                         tool_outputs.push(res.output);
+                        let idem_key = format!("{}:{node_id}", task.id.as_str());
+                        let _ = self.state_store.record_idempotency(idem_key, &res.summary);
                         self.emit(ExecutionEvent::new(
                             Some(task.id.clone()),
                             EventSeverity::Info,
@@ -742,10 +951,65 @@ impl WarkamKernel {
             None
         };
 
-        // 9. Model Routing & Inference Execution
+        // Virtualize context AFTER tool outputs & fusion so inference receives verified active facts.
+        for (idx, out) in tool_outputs.iter().enumerate() {
+            base_segments.push(ContextSegment {
+                layer: ContextLayer::ActiveWorkingContext,
+                label: format!("verified_tool_output_{idx}"),
+                content: serde_json::to_string(out).unwrap_or_default(),
+                pinned: true,
+            });
+        }
+        if let Some(brief) = &fusion_brief {
+            base_segments.push(ContextSegment {
+                layer: ContextLayer::ActiveWorkingContext,
+                label: "multidisciplinary_fusion".into(),
+                content: format!(
+                    "{} {}",
+                    brief.unified_methodology, brief.integrated_reasoning
+                ),
+                pinned: true,
+            });
+        }
+        let virt = ContextVirtualizationEngine::build(
+            base_segments,
+            compiled.elastic_plan.context_budget_bytes,
+        );
+        self.emit(ExecutionEvent::new(
+            Some(task.id.clone()),
+            EventSeverity::Info,
+            EventKind::ContextVirtualized,
+            "warkam-knowledge",
+            format!(
+                "Virtualized context {}/{} bytes (dropped={}, dedup={}, compacted={})",
+                virt.used_bytes,
+                virt.budget_bytes,
+                virt.dropped_count,
+                virt.deduplicated_count,
+                virt.compacted_count
+            ),
+            json!({"cache_prefix_sha256": virt.cache_prefix_sha256}),
+        ));
+
+        // 9. Model Routing & Inference Execution (prefer deterministic when sufficient)
         CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
+        let pure_verified_math = task
+            .required_capabilities
+            .contains(&"compute.eval_math".to_string())
+            && task.relevant_disciplines.len() == 1
+            && task.relevant_disciplines[0] == "mathematics"
+            && !tool_outputs.is_empty()
+            && !matches!(
+                request.mode,
+                OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality
+            );
+        let preferred_tier = if pure_verified_math {
+            warkam_resources::ModelTier::Deterministic
+        } else {
+            compiled.elastic_plan.preferred_model_tier
+        };
         let routing_ctx = RoutingContext {
-            preferred_tier: compiled.elastic_plan.preferred_model_tier,
+            preferred_tier,
             require_local_only: self.config.offline_only || request.mode == OperatingMode::Offline,
             require_privacy: self.config.privacy_strict,
             cost_limit_usd: task.budget.max_cost_usd,
@@ -757,14 +1021,17 @@ impl WarkamKernel {
                 ModelCapabilityKind::Language
             },
         };
+        let context_body = virt
+            .included
+            .iter()
+            .map(|s| format!("[{:?}] {}", s.layer, s.content))
+            .collect::<Vec<_>>()
+            .join("\n");
         let infer_req = InferenceRequest {
             objective: task.objective.clone(),
-            prompt: virt
-                .included
-                .iter()
-                .map(|s| format!("[{:?}] {}", s.layer, s.content))
-                .collect::<Vec<_>>()
-                .join("\n"),
+            prompt: format!(
+                "Ground your response strictly in any [ActiveWorkingContext] verified tool outputs below without contradicting exact computed values.\n{context_body}"
+            ),
             disciplines: task.relevant_disciplines.clone(),
             required_capability: routing_ctx.required_capability,
             max_tokens: 512,
@@ -909,8 +1176,7 @@ impl WarkamKernel {
                 "disciplines={:?}, provider={}",
                 task.relevant_disciplines, response.provider_id
             ),
-            tool_sequence: request
-                .planned_tools
+            tool_sequence: effective_tools
                 .iter()
                 .map(|t| t.capability_id.clone())
                 .collect(),

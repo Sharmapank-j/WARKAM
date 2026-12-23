@@ -2,6 +2,13 @@
 
 ## [0.1.0] - 2026-12-22
 
+### Added & Upgraded (Verified Codebase Audit & Upgrade Pass — `feature/v0.3-upgrades`)
+- **Security & PathGuard corrections:** Canonicalized deepest existing path ancestor in `PathGuard::contain` (catching symlink escapes on new file creation), normalized `..` segments in `ProtectedPolicyKernel::is_protected_target`, added `crates/warkam-evolution/src/engine.rs` to protected paths, and expanded unrestricted-root rejection patterns.
+- **Shared deterministic math evaluator:** Consolidated duplicated expression parsers into `warkam_core::eval_math_expression` (unary `+`/`-`, parentheses, modulo `%`, finite checks).
+- **UTF-8 byte-budget & compression safety:** Fixed `ContextVirtualizationEngine` and `ResourceAdaptiveKnowledgeEngine` to enforce strict UTF-8 byte boundaries so `used_bytes <= budget_bytes` holds for multi-byte Unicode.
+- **Kernel upgrades:** Wired `InMemoryFullTextStore` + `InMemoryVectorStore` + `reciprocal_rank_fusion` hybrid search into `WarkamKernel`, wired `PromptBoundaryGuard::wrap_untrusted` onto retrieved context segments, added automatic safe arithmetic tool extraction/execution, enforced DAG `depends_on` preconditions, honored `OperatingMode::ResourceSaver` for knowledge tiering, and added `rollback_task` / `cancel_task` helpers.
+- **Backend REST API & Frontend Console upgrades:** Added proper HTTP status codes (`400`/`403`/`404`/`423`), `/api/events`, `/api/env`, `/api/tasks*` (`inspect`/`rollback`/`cancel`), `/api/memory*` (`list`/`add`/`delete`), `/api/knowledge`, `/api/demo`, `/api/security/emergency-stop`, and `/logo.svg`, plus full interactive UI controls in `frontend/` and `warkam tasks` / `warkam knowledge` CLI subcommands.
+
 ### Added (Refinements — `feature/v0.2-refinements`)
 - Implemented permission-bounded MCP JSON-RPC 2.0 stdio server (`warkam-capabilities::McpServer` + `warkam mcp-serve` CLI command) with unit tests verifying `initialize`, `tools/list`, authorized `tools/call`, and path-escape rejection.
 - Implemented pure-Rust `InMemoryFullTextStore` (`FullTextStoreBackend`), `InMemoryVectorStore` (`VectorStoreBackend`), deterministic lexical `hash_embed_text`, and `reciprocal_rank_fusion` hybrid retrieval in `warkam-knowledge`.

@@ -9,17 +9,7 @@
 <body>
   <header>
     <div class="brand">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none" aria-label="WARKAM logo">
-        <defs>
-          <linearGradient id="wk-grad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-            <stop stop-color="#0F766E" />
-            <stop offset="1" stop-color="#2563EB" />
-          </linearGradient>
-        </defs>
-        <path d="M12 32C17.5 19.5 24.5 14 32 14C39.5 14 46.5 19.5 52 32C46.5 44.5 39.5 50 32 50C24.5 50 17.5 44.5 12 32Z" stroke="url(#wk-grad)" stroke-width="4" stroke-linejoin="round" />
-        <path d="M19 25L25.5 39L32 27L38.5 39L45 25" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
-        <circle cx="32" cy="32" r="3.6" fill="url(#wk-grad)" />
-      </svg>
+      <img src="/logo.svg" alt="WARKAM logo" width="32" height="32" />
       <div>
         <h1>WARKAM</h1>
         <span>Universal Adaptive Intelligence &amp; Action Harness · V1 / v0.1.0</span>
@@ -36,6 +26,7 @@
         <option value="resource_saver">Resource saver</option>
         <option value="offline">Offline</option>
       </select>
+      <button id="estopBtn" class="danger" type="button">Emergency Stop: OFF</button>
       <button id="themeBtn" type="button">Toggle Theme</button>
     </div>
   </header>
@@ -64,9 +55,10 @@
           <span>Universal Workspace</span>
           <span class="layer-tag frontend">UI → POST /api/tasks</span>
         </h2>
-        <textarea id="objective" placeholder="Enter any objective (reasoning, multidisciplinary synthesis, research, engineering)...">Design an implantable medical telemetry sensor balancing battery thermal limits and encryption security</textarea>
+        <textarea id="objective" placeholder="Enter any objective (reasoning, math calculation, multidisciplinary synthesis, research, engineering)...">Design an implantable medical telemetry sensor balancing battery thermal limits and encryption security</textarea>
         <div class="row">
           <button class="primary" id="runBtn" type="button">Execute Objective</button>
+          <button id="demoBtn" type="button">Run 7-Scenario Milestone</button>
           <button id="refreshBtn" type="button">Refresh Telemetry</button>
           <span id="runStatus" class="pill">idle</span>
         </div>
@@ -74,7 +66,7 @@
 
       <div class="card">
         <h2>
-          <span>Observer &amp; Proof-of-Completion</span>
+          <span>Observer, Hybrid Search &amp; Backend Inspector</span>
           <span class="layer-tag backend">BACKEND API</span>
         </h2>
         <nav>
@@ -82,10 +74,31 @@
           <button type="button" data-panel="/api/hardware">Resources</button>
           <button type="button" data-panel="/api/capabilities">Capabilities</button>
           <button type="button" data-panel="/api/audit">Audit Chain</button>
+          <button type="button" data-panel="/api/events">Events</button>
           <button type="button" data-panel="/api/subsystems">48 Subsystems</button>
+          <button type="button" data-panel="/api/env">Environment</button>
           <button type="button" data-panel="/api/architecture">Backend / Frontend Map</button>
         </nav>
+        <div class="row" style="margin-top:0; margin-bottom:10px;">
+          <input id="knwQuery" type="text" placeholder="Hybrid RRF search across knowledge & memory..." />
+          <button id="knwSearchBtn" type="button">Hybrid Search</button>
+        </div>
         <pre id="output">Run an objective or select a backend API panel above.</pre>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Durable Tasks &amp; Memory Controls</span>
+          <span class="layer-tag backend">STATE &amp; MEMORY</span>
+        </h2>
+        <div class="row" style="margin-top:0;">
+          <input id="memTitle" type="text" placeholder="Memory title" />
+          <input id="memContent" type="text" placeholder="Memory fact / preference / belief" />
+          <button id="addMemBtn" type="button">Add Memory</button>
+          <button id="loadStateBtn" type="button">Reload Tasks &amp; Memory</button>
+        </div>
+        <div id="tasksBox" class="list-box"></div>
+        <div id="memoryBox" class="list-box"></div>
       </div>
     </section>
 

@@ -4,9 +4,9 @@ This directory holds the decoupled **frontend web client** for WARKAM, completel
 
 ## Files
 
-- `index.html` — Semantic workspace markup (header, architecture split strip, workspace, inspector panels).
+- `index.html` — Semantic workspace markup (header, emergency stop toggle, architecture strip, objective & 7-scenario milestone runner, hybrid search, durable task & memory controls).
 - `styles.css` — Light/dark adaptive design tokens and responsive grid layout.
-- `app.js` — Strict vanilla ES client consuming the backend's JSON REST API (`/api/*`) with zero npm/bundler build overhead.
+- `app.js` — Strict vanilla ES client consuming the backend's JSON REST API (`/api/*`) with zero npm/bundler build overhead and HTML-escaped rendering.
 
 ## Backend API Contract
 
@@ -14,13 +14,12 @@ Served by `warkam serve` (`crates/warkam-cli/src/api.rs`):
 
 | Route | Layer | Description |
 | --- | --- | --- |
-| `GET /`, `GET /styles.css`, `GET /app.js` | Frontend static assets | Embedded into the single Rust binary via `include_str!` |
-| `GET /api/status` | Backend API | Version, audit-chain count, capabilities, memories, experiences, inference providers, PocketNPU audit |
-| `GET /api/hardware` | Backend API | Live CPU/RAM/GPU/VRAM/disk/NPU telemetry and `ElasticPlan` |
-| `GET /api/capabilities` | Backend API | Registered typed capability manifests |
-| `GET /api/audit` | Backend API | SHA-256 tamper-evident audit chain verification & recent entries |
-| `GET /api/subsystems` | Backend API | Canonical registry of all 48 subsystems |
-| `GET /api/architecture` | Backend API | Structured backend vs frontend layer map |
-| `POST /api/tasks` | Backend API | Executes an objective through `WarkamKernel` |
-
-Future React/TypeScript/Tauri desktop and mobile UIs can consume the exact same `/api/*` contract without modifying core kernel logic.
+| `GET /`, `/styles.css`, `/app.js`, `/logo.svg` | Frontend assets | Embedded into the single Rust binary via `include_str!` |
+| `GET /api/status`, `/api/hardware`, `/api/capabilities` | Backend API | Health, live telemetry/elastic plan, typed manifests |
+| `GET /api/audit`, `/api/events`, `/api/env` | Backend API | SHA-256 audit chain, event log, OS/ADB/ecosystem contracts |
+| `GET /api/subsystems`, `/api/architecture` | Backend API | Canonical 48 subsystems & backend/frontend split map |
+| `GET/POST /api/tasks`, `GET /api/tasks/{id}`, `POST /api/tasks/{id}/rollback`, `POST /api/tasks/{id}/cancel` | Backend API | Durable task execution, inspection, rollback & cancellation |
+| `GET/POST /api/memory`, `DELETE /api/memory/{id}` | Backend API | User memory controls (triggers hybrid reindexing) |
+| `GET /api/knowledge?q=...` | Backend API | Knowledge graph, integrity, contradictions & RRF hybrid search |
+| `POST /api/demo` | Backend API | Executes the 7-scenario milestone verification in an isolated temp workspace |
+| `GET/POST /api/security/emergency-stop` | Backend API | Live safety kill-switch inspection & toggle |

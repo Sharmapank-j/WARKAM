@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use warkam_core::{PermissionScope, Result, WarkamError};
+use warkam_core::{eval_math_expression, PermissionScope, Result, WarkamError};
 use warkam_security::{PathGuard, PermissionEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,7 +102,7 @@ impl ToolExecutor {
                 let expr = args.get("expr").and_then(Value::as_str).ok_or_else(|| {
                     WarkamError::Validation("eval_math requires 'expr'".to_string())
                 })?;
-                let result = eval_safe_arith(expr)?;
+                let result = eval_math_expression(expr)?;
                 json!({"expr": expr, "result": result})
             }
             "json.inspect" => {
@@ -208,85 +208,6 @@ impl ProgrammaticPipeline {
     }
 }
 
-fn eval_safe_arith(expr: &str) -> Result<f64> {
-    let bytes = expr.as_bytes();
-    let mut pos = 0usize;
-    fn skip(b: &[u8], p: &mut usize) {
-        while *p < b.len() && b[*p].is_ascii_whitespace() {
-            *p += 1;
-        }
-    }
-    fn parse_e(b: &[u8], p: &mut usize) -> Result<f64> {
-        let mut v = parse_t(b, p)?;
-        loop {
-            skip(b, p);
-            match b.get(*p) {
-                Some(b'+') => {
-                    *p += 1;
-                    v += parse_t(b, p)?;
-                }
-                Some(b'-') => {
-                    *p += 1;
-                    v -= parse_t(b, p)?;
-                }
-                _ => return Ok(v),
-            }
-        }
-    }
-    fn parse_t(b: &[u8], p: &mut usize) -> Result<f64> {
-        let mut v = parse_f(b, p)?;
-        loop {
-            skip(b, p);
-            match b.get(*p) {
-                Some(b'*') => {
-                    *p += 1;
-                    v *= parse_f(b, p)?;
-                }
-                Some(b'/') => {
-                    *p += 1;
-                    let r = parse_f(b, p)?;
-                    if r == 0.0 {
-                        return Err(WarkamError::Validation("division by zero".to_string()));
-                    }
-                    v /= r;
-                }
-                _ => return Ok(v),
-            }
-        }
-    }
-    fn parse_f(b: &[u8], p: &mut usize) -> Result<f64> {
-        skip(b, p);
-        if b.get(*p) == Some(&b'(') {
-            *p += 1;
-            let v = parse_e(b, p)?;
-            skip(b, p);
-            if b.get(*p) != Some(&b')') {
-                return Err(WarkamError::Validation("missing ')'".to_string()));
-            }
-            *p += 1;
-            return Ok(v);
-        }
-        let s = *p;
-        while *p < b.len()
-            && (b[*p].is_ascii_digit() || b[*p] == b'.' || (s == *p && b[*p] == b'-'))
-        {
-            *p += 1;
-        }
-        let tok = std::str::from_utf8(&b[s..*p])
-            .map_err(|_| WarkamError::Validation("invalid number utf8".to_string()))?;
-        tok.parse::<f64>()
-            .map_err(|_| WarkamError::Validation(format!("invalid number '{tok}'")))
-    }
-    let val = parse_e(bytes, &mut pos)?;
-    skip(bytes, &mut pos);
-    if pos != bytes.len() {
-        return Err(WarkamError::Validation(format!(
-            "unexpected token in '{expr}'"
-        )));
-    }
-    Ok(val)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,6 +244,17 @@ mod tests {
                 &granted
             )
             .is_err());
+
+        // Shared math parser supports unary minus & parentheses.
+        let math = exec
+            .execute(
+                "compute.eval_math",
+                &json!({"expr": "-(2 + 3) * 4"}),
+                &dir,
+                &granted,
+            )
+            .unwrap();
+        assert_eq!(math.output["result"], -20.0);
 
         let _ = fs::remove_dir_all(&dir);
     }

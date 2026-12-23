@@ -6,10 +6,10 @@ Every entry below reflects actual code present in the workspace as of `v0.1.0`. 
 
 | # | Subsystem | Crate | Status | Notes |
 | --- | --- | --- | --- | --- |
-| 1 | Unified Intelligence Kernel | `warkam-kernel` | tested | End-to-end 12-stage orchestration; 7 milestone scenarios |
+| 1 | Unified Intelligence Kernel | `warkam-kernel` | tested | End-to-end 12-stage orchestration, hybrid RRF search, prompt-injection isolation, rollback/cancel, 7 milestone scenarios |
 | 2 | Universal Observer Engine | `warkam-observer` | tested | Task observer, hierarchical sub-observer, 7 dimensions, hard gates, loop detection, meta-observer |
-| 3 | Meta-Control Engine | `warkam-kernel` | tested | Reconciles observer, budget, risk, and retry/recompilation |
-| 4 | Adaptive Harness Compiler | `warkam-kernel` | tested | Compiles & increments revision on retry |
+| 3 | Meta-Control Engine | `warkam-kernel` | tested | Reconciles observer, budget, risk, DAG preconditions, and retry/recompilation |
+| 4 | Adaptive Harness Compiler | `warkam-kernel` | tested | Compiles, extracts safe deterministic math calls, and increments revision on retry |
 | 5 | Objective and Expectation Intelligence | `warkam-kernel` | tested | Extracts explicit/implicit reqs, arbitrary disciplines, criteria |
 | 6 | Dynamic Agent Factory | `warkam-cognition` | tested | Create, fuse, suspend, resume, replace, retire |
 | 7 | Dynamic Role Synthesis | `warkam-cognition` | tested | Single, 2-in-1, N-in-1, parallel, cross-disciplinary |

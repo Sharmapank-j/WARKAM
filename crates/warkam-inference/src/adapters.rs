@@ -54,17 +54,10 @@ impl InferenceAdapter for DeterministicEngine {
             .strip_prefix("calculate ")
             .or_else(|| lower.strip_prefix("compute "))
         {
-            match eval_math_expression(expr.trim()) {
-                Ok(v) => format!(
-                    "Deterministic calculation result for `{}` = {}",
-                    expr.trim(),
-                    v
-                ),
-                Err(e) => format!(
-                    "Deterministic calculation error for `{}`: {}",
-                    expr.trim(),
-                    e
-                ),
+            let clean_expr = expr.trim().trim_end_matches(" deterministically").trim();
+            match eval_math_expression(clean_expr) {
+                Ok(v) => format!("Deterministic calculation result for `{clean_expr}` = {v}"),
+                Err(e) => format!("Deterministic calculation error for `{clean_expr}`: {e}"),
             }
         } else if req.disciplines.len() > 1 {
             format!(

@@ -19,6 +19,7 @@ pub struct ObjectiveProfile {
     pub requirements: Vec<Requirement>,
     pub acceptance_criteria: Vec<AcceptanceCriterion>,
     pub inferred_capabilities: Vec<String>,
+    pub inferred_math_expr: Option<String>,
 }
 
 /// Extracts explicit/implicit requirements, disciplines, domain policy, and verification criteria.
@@ -265,8 +266,9 @@ impl ObjectiveIntelligence {
             });
         }
 
+        let inferred_math_expr = extract_math_expression(objective);
         let mut inferred_capabilities = explicit_tool_caps.to_vec();
-        if (lower.contains("calculate") || lower.contains("compute"))
+        if inferred_math_expr.is_some()
             && !inferred_capabilities.contains(&"compute.eval_math".to_string())
         {
             inferred_capabilities.push("compute.eval_math".to_string());
@@ -280,8 +282,29 @@ impl ObjectiveIntelligence {
             requirements,
             acceptance_criteria,
             inferred_capabilities,
+            inferred_math_expr,
         }
     }
+}
+
+/// Extracts a valid arithmetic sub-expression when an objective begins with `calculate` or `compute`.
+pub fn extract_math_expression(objective: &str) -> Option<String> {
+    let lower = objective.trim().to_lowercase();
+    let rest = lower
+        .strip_prefix("calculate ")
+        .or_else(|| lower.strip_prefix("compute "))?
+        .trim();
+    let candidate: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || "+-*/%(). ".contains(*c))
+        .collect();
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() || !trimmed.chars().any(|c| "+-*/%".contains(c)) {
+        return None;
+    }
+    warkam_core::eval_math_expression(trimmed)
+        .ok()
+        .map(|_| trimmed.to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

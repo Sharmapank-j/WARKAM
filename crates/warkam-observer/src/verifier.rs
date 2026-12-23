@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use warkam_core::{
     CompletionStatus, DimensionScore, DomainPolicyKind, EpistemicStatus, EvidenceId,
-    GradingDimension, GradingReport, ObserverConfig, ObserverId, ProofOfCompletion, RiskLevel,
-    UniversalTaskContract,
+    GradingDimension, GradingReport, NodeStatus, ObserverConfig, ObserverId, ProofOfCompletion,
+    RiskLevel, UniversalTaskContract,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,7 +138,7 @@ impl TaskObserver {
                 .execution_graph
                 .nodes
                 .iter()
-                .filter(|n| format!("{:?}", n.status) == "Failed")
+                .filter(|n| n.status == NodeStatus::Failed)
                 .count();
             if failed == 0 {
                 0.95
@@ -442,5 +442,47 @@ mod tests {
             obs.observe_progress("s1", false, None),
             ObserverIntervention::Halt(_)
         ));
+    }
+
+    #[test]
+    fn meta_observer_catches_unjustified_pass_and_proof_states_distinguished() {
+        let mut task = UniversalTaskContract::new(
+            "test task",
+            SessionId::new(),
+            OperatingMode::AutoAdaptive,
+            ".",
+            vec![],
+            TaskBudget::default(),
+        );
+        task.acceptance_criteria.push(AcceptanceCriterion {
+            id: "c1".into(),
+            description: "c1".into(),
+            verification_method: "hash".into(),
+            verified: false,
+            evidence_id: None,
+        });
+        let obs = TaskObserver::for_task(ObserverConfig::default_for_risk(RiskLevel::Low));
+        let mut fake_report = obs.grade(&task, true, true, false, false);
+        fake_report.effective_pass = true;
+        let meta = obs.meta_evaluate(&task, &fake_report);
+        assert!(!meta.grade_justified);
+
+        assert_eq!(
+            UniversalVerificationEngine::issue_proof(&task, true, true, None).status,
+            CompletionStatus::AwaitingAuthorization
+        );
+        assert_eq!(
+            UniversalVerificationEngine::issue_proof(&task, false, false, Some("denied")).status,
+            CompletionStatus::Blocked
+        );
+        assert_eq!(
+            UniversalVerificationEngine::issue_proof(&task, true, false, None).status,
+            CompletionStatus::Unverified
+        );
+        task.blockers.push("failed".into());
+        assert_eq!(
+            UniversalVerificationEngine::issue_proof(&task, true, false, None).status,
+            CompletionStatus::Failed
+        );
     }
 }

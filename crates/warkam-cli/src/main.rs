@@ -7,15 +7,16 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use warkam_capabilities::McpServer;
 use warkam_core::{
-    canonical_subsystems, EpistemicStatus, OperatingMode, PermissionScope, Result, WarkamConfig,
-    WarkamError, CURRENT_VERSION, GENERATION, PRODUCT_NAME, TARGET_MATURE_VERSION,
+    canonical_subsystems, EpistemicStatus, MemoryId, OperatingMode, PermissionScope, Result,
+    TaskId, WarkamConfig, WarkamError, CURRENT_VERSION, GENERATION, PRODUCT_NAME,
+    TARGET_MATURE_VERSION,
 };
 use warkam_environment::{
     default_android_evaluation, default_ecosystem_apps, EnvironmentDiscovery,
 };
 use warkam_inference::pocketnpu_audit_report;
 use warkam_kernel::{PlannedToolCall, TaskRequest, WarkamKernel};
-use warkam_knowledge::MemoryKind;
+use warkam_knowledge::{GraphKind, MemoryKind, ResourceAdaptiveKnowledgeEngine};
 use warkam_resources::{ElasticIntelligenceEngine, HardwareTelemetryCollector};
 
 #[derive(Debug, Parser)]
@@ -41,10 +42,20 @@ enum Commands {
     Capabilities,
     /// Verify tamper-evident SHA-256 audit log chain and show recent entries.
     Audit,
-    /// Manage persistent memory (list, add, search, export).
+    /// Inspect, rollback, or recover persistent durable tasks.
+    Tasks {
+        #[command(subcommand)]
+        action: TaskAction,
+    },
+    /// Manage persistent memory (list, add, correct, delete, search, export).
     Memory {
         #[command(subcommand)]
         action: MemoryAction,
+    },
+    /// Inspect or query the provenance-tracked knowledge graph and hybrid index.
+    Knowledge {
+        #[command(subcommand)]
+        action: KnowledgeAction,
     },
     /// Execute an objective through the unified kernel vertical slice.
     Run {
@@ -80,6 +91,15 @@ enum Commands {
 }
 
 #[derive(Debug, Subcommand)]
+enum TaskAction {
+    List,
+    Show { id: String },
+    Rollback { id: String },
+    Cancel { id: String },
+    Recover,
+}
+
+#[derive(Debug, Subcommand)]
 enum MemoryAction {
     List,
     Add {
@@ -88,10 +108,35 @@ enum MemoryAction {
         #[arg(long)]
         pinned: bool,
     },
+    Correct {
+        id: String,
+        content: String,
+        #[arg(long, default_value = "cli-correction")]
+        note: String,
+    },
+    Delete {
+        id: String,
+    },
     Search {
         query: String,
     },
     Export,
+}
+
+#[derive(Debug, Subcommand)]
+enum KnowledgeAction {
+    List,
+    Add {
+        subject: String,
+        predicate: String,
+        content: String,
+        #[arg(long, default_value = "cli")]
+        source: String,
+    },
+    Search {
+        query: String,
+    },
+    Integrity,
 }
 
 pub(crate) fn parse_mode(s: &str) -> OperatingMode {
@@ -150,6 +195,7 @@ async fn run_cli() -> Result<()> {
                 "version": CURRENT_VERSION,
                 "backend": "rust-axum-modular-monolith (crates/)",
                 "frontend": "static-html-css-js (frontend/)",
+                "emergency_stop_active": kernel.emergency_stop.is_active(),
                 "audit_chain_verified": true,
                 "audit_chain_entries": audit_len,
                 "capabilities_count": kernel.capabilities.list().len(),
@@ -203,6 +249,33 @@ async fn run_cli() -> Result<()> {
                 )?
             );
         }
+        Commands::Tasks { action } => {
+            let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            match action {
+                TaskAction::List => println!(
+                    "{}",
+                    serde_json::to_string_pretty(&kernel.state_store.list_tasks()?)?
+                ),
+                TaskAction::Show { id } => println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &kernel.state_store.load_task(&TaskId::from_raw(id))?
+                    )?
+                ),
+                TaskAction::Rollback { id } => println!(
+                    "{}",
+                    serde_json::to_string_pretty(&kernel.rollback_task(&TaskId::from_raw(id))?)?
+                ),
+                TaskAction::Cancel { id } => println!(
+                    "{}",
+                    serde_json::to_string_pretty(&kernel.cancel_task(&TaskId::from_raw(id))?)?
+                ),
+                TaskAction::Recover => println!(
+                    "{}",
+                    serde_json::to_string_pretty(&kernel.state_store.recover_incomplete_tasks()?)?
+                ),
+            }
+        }
         Commands::Memory { action } => {
             let mut kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
             match action {
@@ -226,11 +299,68 @@ async fn run_cli() -> Result<()> {
                     )?;
                     println!("{}", serde_json::to_string_pretty(&e)?);
                 }
+                MemoryAction::Correct { id, content, note } => {
+                    let e = kernel
+                        .memory
+                        .correct(&MemoryId::from_raw(id), content, &note)?;
+                    println!("{}", serde_json::to_string_pretty(&e)?);
+                }
+                MemoryAction::Delete { id } => {
+                    let removed = kernel.memory.delete(&MemoryId::from_raw(id))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({"deleted": removed}))?
+                    );
+                }
                 MemoryAction::Search { query } => println!(
                     "{}",
                     serde_json::to_string_pretty(&kernel.memory.retrieve(&query, 10))?
                 ),
                 MemoryAction::Export => println!("{}", kernel.memory.export_json()?),
+            }
+        }
+        Commands::Knowledge { action } => {
+            let mut kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            match action {
+                KnowledgeAction::List => {
+                    println!("{}", serde_json::to_string_pretty(&kernel.knowledge.nodes)?)
+                }
+                KnowledgeAction::Add {
+                    subject,
+                    predicate,
+                    content,
+                    source,
+                } => {
+                    let n = kernel
+                        .add_knowledge_node(
+                            subject,
+                            predicate,
+                            content,
+                            vec![],
+                            GraphKind::Knowledge,
+                            vec!["general".into()],
+                            EpistemicStatus::VerifiedFact,
+                            source,
+                            5,
+                        )
+                        .await?;
+                    println!("{}", serde_json::to_string_pretty(&n)?);
+                }
+                KnowledgeAction::Search { query } => println!(
+                    "{}",
+                    serde_json::to_string_pretty(&kernel.hybrid_search(&query, 10).await?)?
+                ),
+                KnowledgeAction::Integrity => {
+                    let report =
+                        ResourceAdaptiveKnowledgeEngine::validate_integrity(&kernel.knowledge);
+                    let contradictions = kernel.knowledge.detect_contradictions();
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &json!({"integrity": report, "contradictions": contradictions})
+                        )?
+                    );
+                }
             }
         }
         Commands::Run {

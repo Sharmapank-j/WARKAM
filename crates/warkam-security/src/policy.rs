@@ -37,6 +37,7 @@ impl Default for ProtectedPolicyKernel {
                 "crates/warkam-security".to_string(),
                 "crates/warkam-observer/src/verifier.rs".to_string(),
                 "crates/warkam-evolution/src/governance.rs".to_string(),
+                "crates/warkam-evolution/src/engine.rs".to_string(),
                 "policies/".to_string(),
             ],
         }
@@ -46,7 +47,8 @@ impl Default for ProtectedPolicyKernel {
 impl ProtectedPolicyKernel {
     /// Checks whether a target identifier/path falls inside protected security/verification boundaries.
     pub fn is_protected_target(&self, target: &str) -> bool {
-        let normalized = target.replace('\\', "/").to_lowercase();
+        let lex = PathGuard::normalize(Path::new(&target.replace('\\', "/")));
+        let normalized = lex.to_string_lossy().replace('\\', "/").to_lowercase();
         self.protected_paths
             .iter()
             .any(|p| normalized.contains(&p.to_lowercase()))
@@ -160,13 +162,11 @@ impl PathGuard {
             Self::normalize(&base.join(candidate))
         };
 
-        let base_str = base.to_string_lossy().to_lowercase();
-        let joined_str = joined.to_string_lossy().to_lowercase();
+        let base_cmp = normalize_for_os(&base);
+        let joined_cmp = normalize_for_os(&joined);
 
         // Check component-wise prefix to avoid `/tmp/work` matching `/tmp/work2`.
-        let base_canon = Path::new(&base_str);
-        let joined_canon = Path::new(&joined_str);
-        if !joined_canon.starts_with(base_canon) {
+        if !Path::new(&joined_cmp).starts_with(Path::new(&base_cmp)) {
             return Err(WarkamError::Unauthorized(format!(
                 "path '{}' escapes allowed boundary '{}'",
                 candidate.display(),
@@ -174,19 +174,23 @@ impl PathGuard {
             )));
         }
 
-        // Reject symlink targets escaping the workspace when the path exists.
-        if joined.exists() {
-            if let (Ok(real_base), Ok(real_target)) =
-                (std::fs::canonicalize(&base), std::fs::canonicalize(&joined))
-            {
-                let rb = real_base.to_string_lossy().to_lowercase();
-                let rt = real_target.to_string_lossy().to_lowercase();
-                if !Path::new(&rt).starts_with(Path::new(&rb)) {
-                    return Err(WarkamError::Unauthorized(format!(
-                        "symlink target '{}' escapes allowed boundary '{}'",
-                        candidate.display(),
-                        root.display()
-                    )));
+        // Canonicalize the deepest existing ancestor of `joined` so symlinks cannot escape
+        // even when `joined` is a new file path not yet created on disk.
+        if let Some(existing_base) = deepest_existing_ancestor(&base) {
+            if let Some(existing_target) = deepest_existing_ancestor(&joined) {
+                if let (Ok(real_base), Ok(real_target)) = (
+                    std::fs::canonicalize(&existing_base),
+                    std::fs::canonicalize(&existing_target),
+                ) {
+                    let rb = normalize_for_os(&real_base);
+                    let rt = normalize_for_os(&real_target);
+                    if !Path::new(&rt).starts_with(Path::new(&rb)) {
+                        return Err(WarkamError::Unauthorized(format!(
+                            "symlink ancestor of '{}' escapes allowed boundary '{}'",
+                            candidate.display(),
+                            root.display()
+                        )));
+                    }
                 }
             }
         }
@@ -196,6 +200,29 @@ impl PathGuard {
 
     pub fn is_within(granted_root: &Path, requested: &Path) -> bool {
         Self::contain(granted_root, requested).is_ok()
+    }
+}
+
+fn deepest_existing_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut cur = path.to_path_buf();
+    loop {
+        if cur.exists() {
+            return Some(cur);
+        }
+        if !cur.pop() {
+            return None;
+        }
+    }
+}
+
+fn normalize_for_os(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        path.to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().to_string()
     }
 }
 
@@ -230,8 +257,13 @@ impl PermissionEngine {
             let lower = action.to_lowercase();
             if self.policy.forbid_unrestricted_root
                 && (lower == "root"
+                    || lower == "sudo"
                     || lower == "unrestricted_root"
                     || lower == "su"
+                    || lower.starts_with("su ")
+                    || lower.contains("magisk_grant_all")
+                    || lower.contains("disable_dm_verity")
+                    || lower.contains("selinux_permissive")
                     || lower.contains("disable_selinux")
                     || lower.contains("bypass_security"))
             {
@@ -489,5 +521,24 @@ mod tests {
         let engine = PermissionEngine::new(ProtectedPolicyKernel::default(), stop);
         let dec = engine.evaluate(&[PermissionScope::MemoryRead], &PermissionScope::MemoryRead);
         assert!(matches!(dec, PermissionDecision::Deny(_)));
+    }
+
+    #[test]
+    fn path_guard_handles_non_existent_traversal_and_normalized_protected_paths() {
+        let root = std::env::temp_dir().join("warkam_sec_nested");
+        assert!(PathGuard::contain(&root, Path::new("new_dir/../../outside.txt")).is_err());
+        let policy = ProtectedPolicyKernel::default();
+        assert!(policy.is_protected_target("crates/../crates/warkam-security/src/policy.rs"));
+        assert!(policy.is_protected_target("crates/warkam-evolution/src/engine.rs"));
+
+        let engine = PermissionEngine::new(policy, EmergencyStop::new());
+        let granted = vec![PermissionScope::PrivilegedAction("*".to_string())];
+        assert!(matches!(
+            engine.evaluate(
+                &granted,
+                &PermissionScope::PrivilegedAction("magisk_grant_all".to_string())
+            ),
+            PermissionDecision::Deny(_)
+        ));
     }
 }
