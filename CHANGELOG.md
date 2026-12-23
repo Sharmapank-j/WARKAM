@@ -1,6 +1,17 @@
 # Changelog
 
+## [0.1.1] - Unreleased
+
+### Added
+- **Experimental Android on-device inference:** Add a model selector for pinned Qwen2.5 0.5B Instruct GGUF Q4_K_M/Q5_K_M/Q8_0 files, explicit HTTPS downloads with size/SHA-256 verification, live device RAM/storage display, and the PocketNPU ARM64 CLI. The Q4_K_M path was smoke-tested through the WARKAM CLI on POCO X4 Pro and selected `pocketnpu`; this does not establish performance or answer quality. Retain the deterministic offline harness path and disclose that model file size is not runtime memory use.
+- **CLI provider selection:** Add `warkam run --provider` to set the preferred inference provider for an objective.
+
 ## [0.1.0] - 2026-12-23
+
+### Audit Fixes
+- **Inference HTTP parsing:** Decode chunked response bodies as bytes so UTF-8 code points may safely span chunk boundaries; require complete chunk/trailer framing and cover malformed and truncated responses with regression tests.
+- **Frontend dependencies:** Upgrade Vite to `^6.4.6` and refresh the lockfile; `npm audit` reports zero vulnerabilities.
+- **Out-of-track Android Lab:** Add a debug APK proof of concept that runs the local Rust CLI on Android without network or elevated permissions; production JNI and Android service integrations remain unimplemented.
 
 ### Added & Upgraded (React/TS v0.1 UI, Adaptive Workspaces & Master Spec Alignment)
 - **Full `web/` React 18 + TypeScript + Vite + Tailwind CSS + Radix/shadcn + Zustand + TanStack Query UI:** Implemented exact WARKAM design tokens (`#101114` Obsidian, `#1B1D22` Graphite, `#303238` Slate, `#A5BAFF` Accent, `#73CBA0` Verified, `#F4F5F7` Light), Light/Dark/AMOLED/System themes, customizable accents/density/typography/nav, bundled offline `Inter` & `JetBrains Mono` fonts, Lucide icons, **3 interchangeable adaptive workspace layouts** (`conversational`, `professional` with resizable Monaco/Markdown/xterm.js panels, `advanced` control grid), **all 18 core navigation views** (lazy-loaded), Universal Composer (attachments, Web Speech voice, local camera/screen preview, intelligence-depth slider, manual provider routing), `Ctrl+K` command palette, `Alt+1..8` shortcuts, and explicit loading/empty/error/offline/permission-denied states.
