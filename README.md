@@ -42,7 +42,7 @@ Automated builds run on every `v*.*.*` tag via [`.github/workflows/release.yml`]
 | **Web SPA Bundle Only** | `warkam-<tag>-web-dist.tar.gz` | Static `web/dist/` bundle | Automated on tag |
 | **Checksums** | `SHA256SUMS.txt` | SHA-256 digests for all release archives | Automated on tag |
 | **Desktop Shell (Tauri 2)** | `desktop/src-tauri/` | Config scaffold pointing to `../../web/dist` (excluded from root workspace) | `interface-only` (no installers yet) |
-| **Android / iOS Apps** | [mobile-ui-evaluation.md](docs/development/mobile-ui-evaluation.md) | Pure-Rust core type-checks for `aarch64-linux-android`; native Kotlin/SwiftUI apps planned `v0.6+` | `unimplemented` |
+| **Android / iOS Apps** | [mobile-ui-evaluation.md](docs/development/mobile-ui-evaluation.md) | Out-of-track [WARKAM Lab Android proof of concept](android/experimental/README.md) runs the local ARM64 CLI; production Android/iOS apps remain planned for `v0.6+` | `experimental` |
 
 ### Run from a Release Archive
 
