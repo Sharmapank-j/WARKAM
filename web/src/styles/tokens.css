@@ -1,0 +1,83 @@
+/* warkam v0.1 Design Tokens — Shared across Light, Dark (Obsidian), AMOLED & System */
+
+:root,
+[data-theme="dark"] {
+  --wk-bg: #101114;          /* Obsidian */
+  --wk-surface: #1B1D22;     /* Graphite */
+  --wk-elevated: #23262d;    /* Raised Graphite */
+  --wk-border: #303238;      /* Slate */
+  --wk-text: #ECEDF0;
+  --wk-muted: #9A9EA8;
+  --wk-accent: #A5BAFF;      /* Primary Periwinkle Accent */
+  --wk-accent-ink: #101114;
+  --wk-verified: #73CBA0;    /* Verified Status */
+  --wk-warn: #E6B566;
+  --wk-danger: #E07A7A;
+  --wk-overlay: rgba(8, 9, 12, 0.72);
+  --wk-font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --wk-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --wk-font-size: 14px;
+  --wk-pad: 16px;
+  --wk-gap: 12px;
+  --wk-row-h: 36px;
+}
+
+[data-theme="amoled"] {
+  --wk-bg: #000000;
+  --wk-surface: #0B0C0F;
+  --wk-elevated: #14161B;
+  --wk-border: #262930;
+  --wk-text: #F2F3F5;
+  --wk-muted: #8E939E;
+  --wk-accent: #A5BAFF;
+  --wk-accent-ink: #000000;
+  --wk-verified: #73CBA0;
+  --wk-warn: #E6B566;
+  --wk-danger: #E07A7A;
+  --wk-overlay: rgba(0, 0, 0, 0.85);
+}
+
+[data-theme="light"] {
+  --wk-bg: #F4F5F7;          /* Light Surface */
+  --wk-surface: #FFFFFF;
+  --wk-elevated: #ECEEF2;
+  --wk-border: #D6DAE2;
+  --wk-text: #101114;
+  --wk-muted: #585E6B;
+  --wk-accent: #3B5BBD;      /* Accessible dark-periwinkle contrast on light */
+  --wk-accent-ink: #FFFFFF;
+  --wk-verified: #1F7A53;
+  --wk-warn: #9A640E;
+  --wk-danger: #A63434;
+  --wk-overlay: rgba(16, 17, 20, 0.42);
+}
+
+/* Accent presets */
+[data-accent="periwinkle"] { --wk-accent: #A5BAFF; --wk-accent-ink: #101114; }
+[data-theme="light"][data-accent="periwinkle"] { --wk-accent: #3B5BBD; --wk-accent-ink: #FFFFFF; }
+
+[data-accent="mint"] { --wk-accent: #73CBA0; --wk-accent-ink: #101114; }
+[data-theme="light"][data-accent="mint"] { --wk-accent: #1F7A53; --wk-accent-ink: #FFFFFF; }
+
+[data-accent="ice"] { --wk-accent: #82CFFF; --wk-accent-ink: #101114; }
+[data-theme="light"][data-accent="ice"] { --wk-accent: #0B6A9B; --wk-accent-ink: #FFFFFF; }
+
+[data-accent="amber"] { --wk-accent: #E6B566; --wk-accent-ink: #101114; }
+[data-theme="light"][data-accent="amber"] { --wk-accent: #8A5A0C; --wk-accent-ink: #FFFFFF; }
+
+[data-accent="rose"] { --wk-accent: #E7A1B3; --wk-accent-ink: #101114; }
+[data-theme="light"][data-accent="rose"] { --wk-accent: #9A3856; --wk-accent-ink: #FFFFFF; }
+
+/* Density presets */
+[data-density="compact"] { --wk-pad: 12px; --wk-gap: 8px; --wk-row-h: 30px; }
+[data-density="comfortable"] { --wk-pad: 16px; --wk-gap: 12px; --wk-row-h: 36px; }
+[data-density="spacious"] { --wk-pad: 22px; --wk-gap: 16px; --wk-row-h: 42px; }
+
+/* Typography scale */
+[data-font="system"] { --wk-font-sans: system-ui, -apple-system, "Segoe UI", sans-serif; }
+[data-font="inter"] { --wk-font-sans: "Inter", system-ui, -apple-system, sans-serif; }
+[data-font="mono"] { --wk-font-sans: "JetBrains Mono", ui-monospace, monospace; }
+
+[data-text-size="sm"] { --wk-font-size: 13px; }
+[data-text-size="md"] { --wk-font-size: 14px; }
+[data-text-size="lg"] { --wk-font-size: 15px; }

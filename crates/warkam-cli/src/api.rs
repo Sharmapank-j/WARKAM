@@ -1,16 +1,19 @@
-//! Backend HTTP API layer (Axum) clearly separated from the CLI entrypoint and `frontend/` assets.
+//! Backend HTTP API layer (Axum) clearly separated from the CLI entrypoint,
+//! serving the React/TS/Vite SPA from `web/dist/` when built (with embedded `frontend/` fallback).
 
 use axum::{
     extract::{Path, Query, State},
-    http::{header, StatusCode},
-    response::{Html, IntoResponse},
+    http::{header, StatusCode, Uri},
+    response::{Html, IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::path::{Component, Path as StdPath, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Mutex;
+use warkam_cognition::{CreativeIntelligenceEngine, ScientificResearchEngine};
 use warkam_core::{
     canonical_subsystems, EpistemicStatus, MemoryId, OperatingMode, Result, RiskLevel, TaskId,
     WarkamError, CURRENT_VERSION, GENERATION, PRODUCT_NAME,
@@ -20,7 +23,7 @@ use warkam_environment::{
 };
 use warkam_inference::pocketnpu_audit_report;
 use warkam_kernel::{TaskRequest, WarkamKernel};
-use warkam_knowledge::{MemoryKind, ResourceAdaptiveKnowledgeEngine};
+use warkam_knowledge::{GraphKind, MemoryKind, ResourceAdaptiveKnowledgeEngine};
 use warkam_resources::{ElasticIntelligenceEngine, HardwareTelemetryCollector};
 
 const FRONTEND_INDEX_HTML: &str = include_str!("../../../frontend/index.html");
@@ -45,10 +48,115 @@ fn err_response(err: WarkamError) -> (StatusCode, Json<Value>) {
     (status, Json(json!({ "error": err.to_string() })))
 }
 
+fn find_web_dist_dir() -> Option<PathBuf> {
+    let candidates = [
+        PathBuf::from("web/dist"),
+        PathBuf::from("../web/dist"),
+        PathBuf::from("../../web/dist"),
+    ];
+    for c in candidates {
+        if c.join("index.html").is_file() {
+            return c.canonicalize().ok();
+        }
+    }
+    None
+}
+
+fn content_type_for_path(path: &StdPath) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "wasm" => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+fn is_safe_relative(path: &str) -> bool {
+    let trimmed = path.trim_start_matches('/');
+    !trimmed.contains('\0')
+        && StdPath::new(trimmed)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+}
+
+async fn serve_spa_or_fallback(uri: Uri) -> Response {
+    let req_path = uri.path();
+
+    // Explicit legacy assets remain available even when web/dist is absent.
+    if req_path == "/logo.svg" {
+        return (
+            [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
+            BRAND_LOGO_SVG,
+        )
+            .into_response();
+    }
+
+    if let Some(dist_root) = find_web_dist_dir() {
+        let rel = req_path.trim_start_matches('/');
+        if !rel.is_empty() && is_safe_relative(rel) {
+            let candidate = dist_root.join(rel);
+            if let Ok(canon) = candidate.canonicalize() {
+                if canon.starts_with(&dist_root) && canon.is_file() {
+                    if let Ok(bytes) = tokio::fs::read(&canon).await {
+                        let ctype = content_type_for_path(&canon);
+                        return ([(header::CONTENT_TYPE, ctype)], bytes).into_response();
+                    }
+                }
+            }
+        }
+        // SPA client-side route fallback -> web/dist/index.html
+        if !req_path.starts_with("/api/") {
+            let index = dist_root.join("index.html");
+            if let Ok(html) = tokio::fs::read_to_string(&index).await {
+                return Html(html).into_response();
+            }
+        }
+    }
+
+    // Legacy zero-bundler fallback when `web/dist/` has not been built yet.
+    match req_path {
+        "/styles.css" => (
+            [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+            FRONTEND_STYLES_CSS,
+        )
+            .into_response(),
+        "/app.js" => (
+            [(
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            )],
+            FRONTEND_APP_JS,
+        )
+            .into_response(),
+        _ if req_path.starts_with("/api/") => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("unknown API route '{req_path}'") })),
+        )
+            .into_response(),
+        _ => Html(FRONTEND_INDEX_HTML).into_response(),
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 struct RunTaskPayload {
     objective: String,
     mode: Option<String>,
+    #[serde(default)]
+    preferred_provider: Option<String>,
+    #[serde(default)]
+    intelligence_depth: Option<String>,
+    #[serde(default)]
+    output_format: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,6 +165,41 @@ struct AddMemoryPayload {
     content: String,
     kind: Option<String>,
     pinned: Option<bool>,
+    epistemic_status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AddKnowledgePayload {
+    subject: String,
+    predicate: String,
+    content: String,
+    source: Option<String>,
+    epistemic_status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProposeEvolutionPayload {
+    target_component: String,
+    description: String,
+    rationale: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct AddPersonalObjectivePayload {
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct AddSchedulePayload {
+    trigger: String,
+    objective: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResearchDraftPayload {
+    question: String,
+    #[serde(default)]
+    concepts: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,44 +212,24 @@ struct SearchQuery {
     q: Option<String>,
 }
 
+fn parse_epistemic(raw: Option<&str>, default: EpistemicStatus) -> EpistemicStatus {
+    match raw.unwrap_or("") {
+        "verified_fact" => EpistemicStatus::VerifiedFact,
+        "provisional_finding" => EpistemicStatus::ProvisionalFinding,
+        "hypothesis" => EpistemicStatus::Hypothesis,
+        "assumption" => EpistemicStatus::Assumption,
+        "user_belief" => EpistemicStatus::UserBelief,
+        "user_preference" => EpistemicStatus::UserPreference,
+        "synthetic_output" => EpistemicStatus::SyntheticOutput,
+        "rejected_finding" | "rejected" => EpistemicStatus::Rejected,
+        _ => default,
+    }
+}
+
 pub fn build_router(shared: SharedKernel) -> Router {
     Router::new()
-        // Frontend static assets (separated under `frontend/`).
-        .route("/", get(|| async { Html(FRONTEND_INDEX_HTML) }))
-        .route(
-            "/styles.css",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-                    FRONTEND_STYLES_CSS,
-                )
-                    .into_response()
-            }),
-        )
-        .route(
-            "/app.js",
-            get(|| async {
-                (
-                    [(
-                        header::CONTENT_TYPE,
-                        "application/javascript; charset=utf-8",
-                    )],
-                    FRONTEND_APP_JS,
-                )
-                    .into_response()
-            }),
-        )
-        .route(
-            "/logo.svg",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
-                    BRAND_LOGO_SVG,
-                )
-                    .into_response()
-            }),
-        )
-        // Backend JSON REST API.
+        // Backend JSON REST API (versioned contracts).
+        .route("/api/health", get(api_health))
         .route("/api/status", get(api_status))
         .route("/api/hardware", get(api_hardware))
         .route("/api/capabilities", get(api_capabilities))
@@ -124,12 +247,20 @@ pub fn build_router(shared: SharedKernel) -> Router {
         .route("/api/tasks/{id}/cancel", post(api_cancel_task))
         .route("/api/memory", get(api_list_memory).post(api_add_memory))
         .route("/api/memory/{id}", delete(api_delete_memory))
-        .route("/api/knowledge", get(api_knowledge))
+        .route("/api/knowledge", get(api_knowledge).post(api_add_knowledge))
+        .route("/api/evolution", get(api_evolution))
+        .route("/api/evolution/proposals", post(api_propose_evolution))
+        .route("/api/automation", get(api_automation))
+        .route("/api/automation/objectives", post(api_add_objective))
+        .route("/api/automation/schedules", post(api_add_schedule))
+        .route("/api/research/draft", post(api_research_draft))
         .route("/api/demo", post(api_run_demo))
         .route(
             "/api/security/emergency-stop",
             get(api_get_emergency_stop).post(api_set_emergency_stop),
         )
+        // Frontend SPA (`web/dist/` when built, embedded `frontend/` fallback otherwise).
+        .fallback(serve_spa_or_fallback)
         .with_state(shared)
 }
 
@@ -139,10 +270,25 @@ pub async fn serve_http(kernel: WarkamKernel, bind: &str) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|e| WarkamError::StorageError(format!("failed to bind {bind}: {e}")))?;
-    println!("WARKAM backend API + frontend workspace listening on http://{bind}");
+    let ui_mode = if find_web_dist_dir().is_some() {
+        "React/TS SPA (web/dist/)"
+    } else {
+        "legacy embedded UI (frontend/)"
+    };
+    println!("WARKAM backend API + {ui_mode} listening on http://{bind}");
     axum::serve(listener, app)
         .await
         .map_err(|e| WarkamError::StorageError(format!("server error: {e}")))
+}
+
+async fn api_health() -> Json<Value> {
+    Json(json!({
+        "status": "ok",
+        "product": PRODUCT_NAME,
+        "generation": GENERATION,
+        "version": CURRENT_VERSION,
+        "ui_bundle": if find_web_dist_dir().is_some() { "react-vite-dist" } else { "legacy-static" },
+    }))
 }
 
 async fn api_status(State(k): State<SharedKernel>) -> Json<Value> {
@@ -153,12 +299,20 @@ async fn api_status(State(k): State<SharedKernel>) -> Json<Value> {
         .list_tasks()
         .map(|t| t.len())
         .unwrap_or(0);
+    let ui_name = if find_web_dist_dir().is_some() {
+        "react-ts-vite-tailwind (web/dist/)"
+    } else {
+        "static-html-css-js (frontend/)"
+    };
     Json(json!({
         "product": PRODUCT_NAME,
         "generation": GENERATION,
         "version": CURRENT_VERSION,
+        "contract_version": "v1",
         "backend": "rust-axum-modular-monolith",
-        "frontend": "static-html-css-js (frontend/)",
+        "frontend": ui_name,
+        "offline_only": kernel.config.offline_only,
+        "privacy_strict": kernel.config.privacy_strict,
         "emergency_stop_active": kernel.emergency_stop.is_active(),
         "audit_chain_entries": audit_len,
         "capabilities_count": kernel.capabilities.list().len(),
@@ -166,6 +320,9 @@ async fn api_status(State(k): State<SharedKernel>) -> Json<Value> {
         "knowledge_nodes": kernel.knowledge.nodes.len(),
         "experience_count": kernel.experiences.records.len(),
         "skills_count": kernel.skills.skills.len(),
+        "proposals_count": kernel.evolution.proposals.len(),
+        "objectives_count": kernel.personal.list_objectives().len(),
+        "schedules_count": kernel.personal.list_schedules().len(),
         "tasks_count": tasks_count,
         "providers": kernel.gateway.list_providers(),
         "pocketnpu_audit": pocketnpu_audit_report(),
@@ -189,14 +346,14 @@ async fn api_audit(State(k): State<SharedKernel>) -> Json<Value> {
     let kernel = k.lock().await;
     let verified = kernel.audit.verify_chain().is_ok();
     let entries = kernel.audit.read_all().unwrap_or_default();
-    let tail: Vec<_> = entries.iter().rev().take(30).cloned().collect();
+    let tail: Vec<_> = entries.iter().rev().take(60).cloned().collect();
     Json(json!({"chain_verified": verified, "total_entries": entries.len(), "recent": tail}))
 }
 
 async fn api_events(State(k): State<SharedKernel>) -> Json<Value> {
     let kernel = k.lock().await;
     let events = kernel.events.read_all().unwrap_or_default();
-    let tail: Vec<_> = events.iter().rev().take(40).cloned().collect();
+    let tail: Vec<_> = events.iter().rev().take(80).cloned().collect();
     Json(json!({"total": events.len(), "recent": tail}))
 }
 
@@ -216,7 +373,9 @@ async fn api_architecture() -> Json<Value> {
             "mcp_stdio": "warkam mcp-serve (crates/warkam-capabilities/src/mcp.rs)",
             "runtime": "13-crate acyclic Rust modular monolith",
             "unsafe_code": "forbid",
+            "contract_version": "v1",
             "endpoints": [
+                "GET /api/health",
                 "GET /api/status",
                 "GET /api/hardware",
                 "GET /api/capabilities",
@@ -231,17 +390,24 @@ async fn api_architecture() -> Json<Value> {
                 "POST /api/tasks/{id}/cancel",
                 "GET/POST /api/memory",
                 "DELETE /api/memory/{id}",
-                "GET /api/knowledge",
+                "GET/POST /api/knowledge",
+                "GET /api/evolution",
+                "POST /api/evolution/proposals",
+                "GET /api/automation",
+                "POST /api/automation/objectives",
+                "POST /api/automation/schedules",
+                "POST /api/research/draft",
                 "POST /api/demo",
                 "GET/POST /api/security/emergency-stop"
             ]
         },
         "frontend": {
-            "location": "frontend/",
-            "files": ["frontend/index.html", "frontend/styles.css", "frontend/app.js", "frontend/README.md"],
+            "primary_location": "web/",
+            "primary_stack": "React 18 + TypeScript + Vite + Tailwind CSS + Radix/shadcn + Zustand + TanStack Query + Lucide + Monaco + xterm.js",
+            "desktop_shell": "desktop/src-tauri/ (Tauri 2 config)",
+            "legacy_fallback": "frontend/ (embedded static HTML/CSS/JS)",
             "branding": "assets/warkam-logo.svg (/logo.svg)",
-            "build_step": "none (zero-bundler static assets embedded via include_str!)",
-            "themes": ["light", "dark"]
+            "themes": ["light", "dark", "amoled", "system"]
         }
     }))
 }
@@ -251,17 +417,28 @@ async fn api_list_tasks(State(k): State<SharedKernel>) -> ApiResult {
     let tasks = kernel.state_store.list_tasks().map_err(err_response)?;
     let summaries: Vec<Value> = tasks
         .iter()
-        .take(30)
+        .take(50)
         .map(|t| {
+            let latest_score = t.grading_reports.last().map(|r| r.aggregate_score);
             json!({
                 "id": t.id,
                 "objective": t.objective,
                 "state": t.current_state,
                 "risk": t.risk_classification,
+                "domain_policy": t.domain_policy,
                 "disciplines": t.relevant_disciplines,
                 "provider": t.inference_config.selected_provider,
                 "model": t.inference_config.selected_model,
+                "mode": t.inference_config.mode,
+                "score": latest_score,
+                "agents_count": t.agents.len(),
+                "evidence_count": t.evidence_references.len(),
                 "checkpoints": t.checkpoints.len(),
+                "compiler_revision": t.compiler_revision,
+                "missing_capabilities": t.missing_capabilities,
+                "blockers": t.blockers,
+                "output_summary": t.output_summary,
+                "created_at": t.created_at,
                 "updated_at": t.updated_at,
             })
         })
@@ -316,9 +493,32 @@ async fn api_run_task(
         )));
     }
     let mut kernel = k.lock().await;
-    let mut req = TaskRequest::simple(payload.objective, kernel.config.workspace_root.clone());
+    let objective = match payload.output_format.as_deref().map(str::trim) {
+        Some(fmt) if !fmt.is_empty() && fmt != "auto" => {
+            format!(
+                "{} (requested output format: {fmt})",
+                payload.objective.trim()
+            )
+        }
+        _ => payload.objective,
+    };
+    let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
     if let Some(m) = payload.mode {
         req.mode = crate::parse_mode(&m);
+    } else if let Some(depth) = payload.intelligence_depth.as_deref() {
+        req.mode = match depth {
+            "instant" => OperatingMode::Quick,
+            "quick" => OperatingMode::Quick,
+            "adaptive" => OperatingMode::AutoAdaptive,
+            "deep" => OperatingMode::DeepIntelligence,
+            "maximum" => OperatingMode::MaximumQuality,
+            _ => OperatingMode::AutoAdaptive,
+        };
+    }
+    if let Some(provider) = payload.preferred_provider.as_deref().map(str::trim) {
+        if !provider.is_empty() && provider != "auto" {
+            req.preferred_provider = Some(provider.to_string());
+        }
     }
     let outcome = kernel.execute_objective(req).await.map_err(err_response)?;
     Ok((
@@ -333,7 +533,7 @@ async fn api_list_memory(
 ) -> Json<Value> {
     let kernel = k.lock().await;
     let entries = match query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
-        Some(q) => kernel.memory.retrieve(q, 25),
+        Some(q) => kernel.memory.retrieve(q, 50),
         None => kernel.memory.list(None),
     };
     Json(json!({ "count": entries.len(), "entries": entries }))
@@ -361,6 +561,10 @@ async fn api_add_memory(
         "evolutionary" => MemoryKind::Evolutionary,
         _ => MemoryKind::Semantic,
     };
+    let epistemic = parse_epistemic(
+        payload.epistemic_status.as_deref(),
+        EpistemicStatus::UserBelief,
+    );
     let mut kernel = k.lock().await;
     let entry = kernel
         .memory
@@ -369,7 +573,7 @@ async fn api_add_memory(
             payload.title,
             payload.content,
             vec!["api-user".into()],
-            EpistemicStatus::UserBelief,
+            epistemic,
             "http-api",
             payload.pinned.unwrap_or(false),
         )
@@ -401,7 +605,7 @@ async fn api_knowledge(
     let integrity = ResourceAdaptiveKnowledgeEngine::validate_integrity(&kernel.knowledge);
     let contradictions = kernel.knowledge.detect_contradictions();
     let hybrid_hits = match query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
-        Some(q) => kernel.hybrid_search(q, 10).await.map_err(err_response)?,
+        Some(q) => kernel.hybrid_search(q, 15).await.map_err(err_response)?,
         None => Vec::new(),
     };
     Ok((
@@ -412,6 +616,170 @@ async fn api_knowledge(
             "contradictions": contradictions,
             "integrity": integrity,
             "hybrid_hits": hybrid_hits,
+        })),
+    ))
+}
+
+async fn api_add_knowledge(
+    State(k): State<SharedKernel>,
+    Json(payload): Json<AddKnowledgePayload>,
+) -> ApiResult {
+    if payload.subject.trim().is_empty()
+        || payload.predicate.trim().is_empty()
+        || payload.content.trim().is_empty()
+    {
+        return Err(err_response(WarkamError::Validation(
+            "subject, predicate, and content are required".to_string(),
+        )));
+    }
+    let epistemic = parse_epistemic(
+        payload.epistemic_status.as_deref(),
+        EpistemicStatus::VerifiedFact,
+    );
+    let mut kernel = k.lock().await;
+    let node = kernel
+        .add_knowledge_node(
+            payload.subject,
+            payload.predicate,
+            payload.content,
+            Vec::new(),
+            GraphKind::Knowledge,
+            vec!["general".into()],
+            epistemic,
+            payload.source.unwrap_or_else(|| "ui-user".to_string()),
+            5,
+        )
+        .await
+        .map_err(err_response)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(node).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn api_evolution(State(k): State<SharedKernel>) -> Json<Value> {
+    let kernel = k.lock().await;
+    Json(json!({
+        "experiences": kernel.experiences.records,
+        "failure_lessons_count": kernel.experiences.failure_lessons().len(),
+        "skills": kernel.skills.skills,
+        "meta_learning": kernel.meta_learning,
+        "proposals": kernel.evolution.proposals,
+    }))
+}
+
+async fn api_propose_evolution(
+    State(k): State<SharedKernel>,
+    Json(payload): Json<ProposeEvolutionPayload>,
+) -> ApiResult {
+    if payload.target_component.trim().is_empty() || payload.description.trim().is_empty() {
+        return Err(err_response(WarkamError::Validation(
+            "target_component and description are required".to_string(),
+        )));
+    }
+    let mut kernel = k.lock().await;
+    let proposal = kernel
+        .evolution
+        .propose(
+            payload.target_component.clone(),
+            payload.description,
+            payload.rationale,
+        )
+        .map_err(|e| {
+            let _ = kernel.audit.record(
+                None,
+                "evolution-api",
+                "proposal.create",
+                "denied",
+                json!({"target": payload.target_component, "reason": e.to_string()}),
+            );
+            err_response(e)
+        })?;
+    kernel
+        .audit
+        .record(
+            None,
+            "evolution-api",
+            "proposal.create",
+            "ok",
+            json!({"id": proposal.id, "target": proposal.target_component}),
+        )
+        .map_err(err_response)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(proposal).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn api_automation(State(k): State<SharedKernel>) -> Json<Value> {
+    let kernel = k.lock().await;
+    Json(json!({
+        "objectives": kernel.personal.list_objectives(),
+        "schedules": kernel.personal.list_schedules(),
+        "background_daemon_active": false,
+        "note": "Schedules are persisted cleanly in PersonalIntelligenceStore; background cron execution daemon is scheduled for v0.8."
+    }))
+}
+
+async fn api_add_objective(
+    State(k): State<SharedKernel>,
+    Json(payload): Json<AddPersonalObjectivePayload>,
+) -> ApiResult {
+    if payload.title.trim().is_empty() {
+        return Err(err_response(WarkamError::Validation(
+            "objective title must not be empty".to_string(),
+        )));
+    }
+    let mut kernel = k.lock().await;
+    let obj = kernel
+        .personal
+        .add_objective(payload.title)
+        .map_err(err_response)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(obj).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn api_add_schedule(
+    State(k): State<SharedKernel>,
+    Json(payload): Json<AddSchedulePayload>,
+) -> ApiResult {
+    if payload.trigger.trim().is_empty() || payload.objective.trim().is_empty() {
+        return Err(err_response(WarkamError::Validation(
+            "trigger and objective are required".to_string(),
+        )));
+    }
+    let mut kernel = k.lock().await;
+    let sch = kernel
+        .personal
+        .schedule_task(payload.trigger, payload.objective)
+        .map_err(err_response)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(sch).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn api_research_draft(Json(payload): Json<ResearchDraftPayload>) -> ApiResult {
+    if payload.question.trim().is_empty() {
+        return Err(err_response(WarkamError::Validation(
+            "question must not be empty".to_string(),
+        )));
+    }
+    let study = ScientificResearchEngine::draft_study(&payload.question);
+    let ideas = if payload.concepts.len() >= 2 {
+        CreativeIntelligenceEngine::recombine(&payload.concepts)
+    } else {
+        Vec::new()
+    };
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "study": study,
+            "creative_recombinations": ideas,
+            "external_literature_connected": false,
+            "note": "Drafted by local ScientificResearchEngine & CreativeIntelligenceEngine. Outputs are tagged hypothesis/synthetic_output and are never factual evidence."
         })),
     ))
 }

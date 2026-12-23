@@ -116,10 +116,28 @@ async fn kernel_auto_math_injection_guard_hybrid_search_and_rollback_work() {
     // 5. Emergency stop blocks execution until reset.
     kernel.emergency_stop.trigger();
     assert!(kernel
-        .execute_objective(TaskRequest::simple("Blocked while stopped", isolated_ws))
+        .execute_objective(TaskRequest::simple(
+            "Blocked while stopped",
+            isolated_ws.clone()
+        ))
         .await
         .is_err());
     kernel.emergency_stop.reset();
+
+    // 6. Persistent task recovery across kernel restart (Section 62 #10).
+    let saved_id = math_out.task.id.clone();
+    let restart_cfg = kernel.config.clone();
+    drop(kernel);
+    let restarted = WarkamKernel::initialize(restart_cfg)
+        .await
+        .expect("reinitialize kernel");
+    let recovered = restarted
+        .state_store
+        .load_task(&saved_id)
+        .expect("recover task after restart");
+    assert_eq!(recovered.id, saved_id);
+    assert_eq!(recovered.current_state, TaskStatus::Cancelled);
+    assert!(restarted.audit.verify_chain().expect("audit intact") > 0);
 
     let _ = std::fs::remove_dir_all(&temp);
 }

@@ -1,0 +1,250 @@
+import { useState } from "react";
+import { Download } from "lucide-react";
+import { useWarkamStore } from "@/store/useWarkamStore";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input, NativeSelect, Textarea } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/controls";
+import {
+  CapabilityTag,
+  PageHeading,
+  SafeProse,
+} from "@/components/shared/StateBlocks";
+import { CodeArtifactEditor } from "@/components/editors/LazyEditors";
+import { downloadTextFile } from "@/lib/utils";
+
+export function StudioView() {
+  const {
+    studioCode,
+    studioLanguage,
+    setStudioCode,
+    setStudioLanguage,
+    studioMarkdown,
+    setStudioMarkdown,
+  } = useWarkamStore();
+
+  const [cells, setCells] = useState<string[][]>([
+    ["Component", "Power (mW)", "Status"],
+    ["MCU", "12", "verified"],
+    ["BLE Radio", "8", "planned"],
+    ["Sensor AFE", "3.5", "verified"],
+  ]);
+
+  const [slides, setSlides] = useState<Array<{ title: string; bullets: string }>>([
+    { title: "WARKAM Architecture", bullets: "Unified Rust kernel\nObserver-governed execution\nLocal-first privacy" },
+    { title: "Resource Adaptation", bullets: "RAKE L0-L5 hierarchy\nHot / Warm / Cold tiers\nMandatory gates never dropped" },
+  ]);
+
+  const [mediaInfo, setMediaInfo] = useState<{ name: string; type: string; size: number; url: string } | null>(null);
+
+  const exportCsv = () => {
+    const csv = cells.map((row) => row.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n");
+    downloadTextFile("warkam-sheet.csv", csv, "text/csv;charset=utf-8");
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl p-4 sm:p-6">
+      <PageHeading
+        title="Studio & Artifacts"
+        description="Local client-side authoring for code (Monaco), documents, spreadsheets, presentation outlines, and multimedia inspection."
+        badge={<CapabilityTag kind="local" text="Client-Side Editor" />}
+      />
+
+      <Tabs defaultValue="code" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="code">Code</TabsTrigger>
+          <TabsTrigger value="doc">Document</TabsTrigger>
+          <TabsTrigger value="sheet">Spreadsheet</TabsTrigger>
+          <TabsTrigger value="slides">Presentation</TabsTrigger>
+          <TabsTrigger value="media">Multimedia</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="code">
+          <Card>
+            <CardHeader>
+              <CardTitle>Code Editor (Monaco)</CardTitle>
+              <div className="flex items-center gap-2">
+                <NativeSelect
+                  value={studioLanguage}
+                  onChange={(e) => setStudioLanguage(e.target.value)}
+                  className="h-7 text-xs"
+                >
+                  {["typescript", "rust", "python", "json", "markdown", "html", "css"].map((l) => (
+                    <option key={l} value={l}>{l}</option>
+                  ))}
+                </NativeSelect>
+                <Button
+                  size="sm"
+                  onClick={() => downloadTextFile(`artifact.${studioLanguage === "typescript" ? "ts" : studioLanguage}`, studioCode)}
+                >
+                  <Download className="h-3.5 w-3.5" /> Export
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <CodeArtifactEditor
+                value={studioCode}
+                language={studioLanguage}
+                onChange={setStudioCode}
+                height="440px"
+              />
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="doc">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>Markdown Source</CardTitle>
+                <Button size="sm" onClick={() => downloadTextFile("warkam-doc.md", studioMarkdown)}>
+                  <Download className="h-3.5 w-3.5" /> Export .md
+                </Button>
+              </CardHeader>
+              <CardContent>
+                <Textarea
+                  rows={16}
+                  value={studioMarkdown}
+                  onChange={(e) => setStudioMarkdown(e.target.value)}
+                  className="font-mono text-xs"
+                />
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle>Live Preview</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <SafeProse content={studioMarkdown} />
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="sheet">
+          <Card>
+            <CardHeader>
+              <CardTitle>Spreadsheet Grid</CardTitle>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => setCells((prev) => [...prev, prev[0].map(() => "")])}
+                >
+                  Add Row
+                </Button>
+                <Button size="sm" onClick={exportCsv}>
+                  <Download className="h-3.5 w-3.5" /> Export CSV
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              <table className="w-full border-collapse text-xs">
+                <tbody>
+                  {cells.map((row, r) => (
+                    <tr key={r}>
+                      {row.map((val, c) => (
+                        <td key={c} className="border border-border p-1">
+                          <input
+                            value={val}
+                            onChange={(e) => {
+                              const next = cells.map((rw) => [...rw]);
+                              next[r][c] = e.target.value;
+                              setCells(next);
+                            }}
+                            className={`w-full bg-transparent px-1.5 py-1 text-text focus:outline-none ${r === 0 ? "font-semibold" : ""}`}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="slides">
+          <Card>
+            <CardHeader>
+              <CardTitle>Presentation Outline</CardTitle>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => setSlides((s) => [...s, { title: `Slide ${s.length + 1}`, bullets: "Key point" }])}
+                >
+                  Add Slide
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => downloadTextFile("warkam-deck.json", JSON.stringify(slides, null, 2), "application/json")}
+                >
+                  <Download className="h-3.5 w-3.5" /> Export JSON
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {slides.map((sl, i) => (
+                <div key={i} className="space-y-2 rounded-control border border-border bg-bg p-3">
+                  <Input
+                    value={sl.title}
+                    onChange={(e) => {
+                      const next = [...slides];
+                      next[i] = { ...next[i], title: e.target.value };
+                      setSlides(next);
+                    }}
+                    className="font-semibold"
+                  />
+                  <Textarea
+                    rows={4}
+                    value={sl.bullets}
+                    onChange={(e) => {
+                      const next = [...slides];
+                      next[i] = { ...next[i], bullets: e.target.value };
+                      setSlides(next);
+                    }}
+                    className="text-xs"
+                  />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="media">
+          <Card>
+            <CardHeader>
+              <CardTitle>Local Multimedia Inspector</CardTitle>
+              <CapabilityTag kind="local" text="No External Upload" />
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              <input
+                type="file"
+                accept="image/*,audio/*,video/*"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  if (mediaInfo?.url) URL.revokeObjectURL(mediaInfo.url);
+                  setMediaInfo({ name: f.name, type: f.type, size: f.size, url: URL.createObjectURL(f) });
+                }}
+              />
+              {mediaInfo ? (
+                <div className="space-y-2">
+                  <div className="font-mono text-muted">
+                    {mediaInfo.name} · {mediaInfo.type || "unknown"} · {mediaInfo.size} bytes
+                  </div>
+                  {mediaInfo.type.startsWith("image/") && (
+                    <img src={mediaInfo.url} alt={mediaInfo.name} className="max-h-72 rounded-control border border-border" />
+                  )}
+                  {mediaInfo.type.startsWith("audio/") && <audio controls src={mediaInfo.url} className="w-full" />}
+                  {mediaInfo.type.startsWith("video/") && <video controls src={mediaInfo.url} className="max-h-72 w-full rounded-control border border-border" />}
+                </div>
+              ) : (
+                <p className="text-muted">Select a local image, audio, or video file to inspect locally in the browser.</p>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}

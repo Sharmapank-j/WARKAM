@@ -49,13 +49,38 @@ impl ProtectedPolicyKernel {
     pub fn is_protected_target(&self, target: &str) -> bool {
         let lex = PathGuard::normalize(Path::new(&target.replace('\\', "/")));
         let normalized = lex.to_string_lossy().replace('\\', "/").to_lowercase();
+        let compact: String = normalized
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+        const PROTECTED_COMPONENTS: &[&str] = &[
+            "protectedpolicykernel",
+            "protectedpolicy",
+            "policykernel",
+            "permissionengine",
+            "pathguard",
+            "privilegedexecutionbroker",
+            "auditledger",
+            "evolutiongovernanceengine",
+            "evolutiongovernance",
+            "selfevolutionengine",
+            "safetygate",
+            "verificationgate",
+            "hardgate",
+            "emergencystop",
+            "promptboundaryguard",
+            "warkamsecurity",
+            "universalverification",
+            "independentverifier",
+            "observerassurance",
+            "verifier",
+        ];
         self.protected_paths
             .iter()
             .any(|p| normalized.contains(&p.to_lowercase()))
-            || normalized.contains("policy_kernel")
-            || normalized.contains("permission_engine")
-            || normalized.contains("safety_gate")
-            || normalized.contains("verification_gate")
+            || PROTECTED_COMPONENTS
+                .iter()
+                .any(|marker| compact.contains(marker))
     }
 
     /// Rejects any autonomous attempt to mutate protected components.
@@ -540,5 +565,65 @@ mod tests {
             ),
             PermissionDecision::Deny(_)
         ));
+    }
+
+    #[test]
+    fn protected_policy_blocks_pascal_case_and_spaced_component_names() {
+        let policy = ProtectedPolicyKernel::default();
+        let blocked = [
+            "ProtectedPolicyKernel",
+            "protected_policy-kernel",
+            "Protected Policy Kernel",
+            "PermissionEngine",
+            "PathGuard",
+            "PrivilegedExecutionBroker",
+            "AuditLedger",
+            "EvolutionGovernanceEngine",
+            "SelfEvolutionEngine",
+            "SafetyGate",
+            "VerificationGate",
+            "EmergencyStop",
+            "PromptBoundaryGuard",
+            "ObserverAssurance",
+            "UniversalVerificationEngine",
+            "foo/../ProtectedPolicyKernel",
+        ];
+        for target in blocked {
+            assert!(
+                policy.is_protected_target(target),
+                "expected protected target to match: {target}"
+            );
+            assert!(
+                matches!(
+                    policy.guard_evolution_target(target, false),
+                    Err(WarkamError::ProtectedBoundary(_))
+                ),
+                "expected guard_evolution_target to reject: {target}"
+            );
+        }
+
+        let engine = PermissionEngine::new(policy, EmergencyStop::new());
+        let granted = vec![PermissionScope::EvolutionModify("*".to_string())];
+        assert!(matches!(
+            engine.evaluate(
+                &granted,
+                &PermissionScope::EvolutionModify("ProtectedPolicyKernel".to_string())
+            ),
+            PermissionDecision::Deny(_)
+        ));
+
+        let allowed = [
+            "context/compaction",
+            "knowledge/ranking",
+            "routing/heuristics",
+            "skills/summary_formatter",
+        ];
+        for target in allowed {
+            assert!(
+                !engine.policy.is_protected_target(target),
+                "expected non-protected target to be allowed: {target}"
+            );
+            assert!(engine.policy.guard_evolution_target(target, false).is_ok());
+        }
     }
 }

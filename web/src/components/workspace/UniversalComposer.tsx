@@ -1,0 +1,421 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Camera,
+  Clock,
+  Globe,
+  Mic,
+  MonitorUp,
+  Paperclip,
+  Send,
+  SlidersHorizontal,
+  Smartphone,
+  X,
+} from "lucide-react";
+import { useWarkamStore } from "@/store/useWarkamStore";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { NativeSelect } from "@/components/ui/input";
+import { Slider } from "@/components/ui/controls";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import type {
+  IntelligenceDepth,
+  OutputFormat,
+  ProviderDescriptor,
+} from "@/types/contracts";
+
+const DEPTH_LEVELS: IntelligenceDepth[] = ["instant", "quick", "adaptive", "deep", "maximum"];
+
+export function UniversalComposer({
+  providers,
+  busy,
+  offline,
+  onSubmit,
+}: {
+  providers: ProviderDescriptor[];
+  busy: boolean;
+  offline: boolean;
+  onSubmit: (text: string) => void;
+}) {
+  const {
+    intelligenceDepth,
+    setIntelligenceDepth,
+    preferredProvider,
+    setPreferredProvider,
+    outputFormat,
+    setOutputFormat,
+    webResearchRequested,
+    setWebResearchRequested,
+    deviceActionPreview,
+    setDeviceActionPreview,
+    attachments,
+    addAttachment,
+    removeAttachment,
+    setActiveView,
+  } = useWarkamStore();
+
+  const [text, setText] = useState("");
+  const [showControls, setShowControls] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [mediaDialog, setMediaDialog] = useState<"camera" | "screen" | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const depthIdx = Math.max(0, DEPTH_LEVELS.indexOf(intelligenceDepth));
+  const speechSupported =
+    typeof window !== "undefined" &&
+    ("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
+
+  const stopMedia = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) videoRef.current.srcObject = null;
+  };
+
+  useEffect(() => stopMedia, []);
+
+  const openMediaCapture = async (kind: "camera" | "screen") => {
+    setMediaError(null);
+    setMediaDialog(kind);
+    try {
+      const stream =
+        kind === "camera"
+          ? await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+          : await navigator.mediaDevices.getDisplayMedia({ video: true });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : "Media permission denied or unavailable");
+    }
+  };
+
+  const handleVoice = () => {
+    if (!speechSupported) return;
+    const ctor = (window as unknown as Record<string, unknown>).SpeechRecognition ??
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+    if (typeof ctor !== "function") return;
+    const rec = new (ctor as new () => {
+      lang: string;
+      onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+    })();
+    rec.lang = "en-US";
+    setVoiceListening(true);
+    rec.onresult = (ev) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript ?? "";
+      setText((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      setVoiceListening(false);
+    };
+    rec.onerror = () => setVoiceListening(false);
+    rec.onend = () => setVoiceListening(false);
+    rec.start();
+  };
+
+  const handleFile = (file: File) => {
+    const isText =
+      file.type.startsWith("text/") ||
+      /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log)$/i.test(file.name);
+    if (isText && file.size <= 64 * 1024) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        addAttachment({
+          id: `att_${Date.now()}_${file.name}`,
+          name: file.name,
+          size: file.size,
+          kind: "text",
+          textContent: String(reader.result ?? "").slice(0, 6000),
+        });
+      };
+      reader.readAsText(file);
+    } else {
+      addAttachment({
+        id: `att_${Date.now()}_${file.name}`,
+        name: file.name,
+        size: file.size,
+        kind: file.type || "binary",
+      });
+    }
+  };
+
+  const send = () => {
+    const trimmed = text.trim();
+    if ((!trimmed && attachments.length === 0) || busy) return;
+    onSubmit(trimmed);
+    setText("");
+  };
+
+  return (
+    <div className="w-full space-y-2">
+      {/* Attachments & active tags */}
+      {(attachments.length > 0 || webResearchRequested || deviceActionPreview) && (
+        <div className="flex flex-wrap items-center gap-1.5 px-1">
+          {attachments.map((att) => (
+            <Badge key={att.id} variant="accent" className="gap-1.5 pr-1">
+              <Paperclip className="h-3 w-3" />
+              {att.name} ({Math.max(1, Math.round(att.size / 1024))} KB)
+              <button
+                type="button"
+                aria-label={`Remove ${att.name}`}
+                onClick={() => removeAttachment(att.id)}
+                className="rounded-full p-0.5 hover:bg-bg/50"
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </Badge>
+          ))}
+          {webResearchRequested && (
+            <Badge variant="warn">Web research requested (blocked in offline mode)</Badge>
+          )}
+          {deviceActionPreview && (
+            <Badge variant="outline">Device action preview enabled</Badge>
+          )}
+        </div>
+      )}
+
+      {/* Main Composer Card */}
+      <div className="rounded-card border border-border bg-surface p-2.5 transition-colors focus-within:border-accent/70">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              send();
+            }
+          }}
+          rows={2}
+          placeholder="Ask, design, analyze, calculate, or orchestrate a task... (Enter to send)"
+          aria-label="Objective composer"
+          className="w-full resize-none bg-transparent px-1.5 py-1 text-sm text-text placeholder:text-muted/70 focus:outline-none"
+        />
+
+        {/* Progressive Advanced Routing & Intelligence Controls */}
+        {showControls && (
+          <div className="mb-2 mt-1 grid grid-cols-1 gap-3 rounded-control border border-border bg-bg p-3 sm:grid-cols-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-muted">Intelligence depth</span>
+                <span className="font-mono font-medium capitalize text-accent">
+                  {intelligenceDepth}
+                </span>
+              </div>
+              <Slider
+                min={0}
+                max={4}
+                step={1}
+                value={[depthIdx]}
+                onValueChange={([v]) => setIntelligenceDepth(DEPTH_LEVELS[v] ?? "adaptive")}
+                aria-label="Intelligence depth"
+              />
+              <div className="flex justify-between font-mono text-[9px] text-muted/70">
+                <span>Instant</span>
+                <span>Adaptive</span>
+                <span>Max</span>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="provider-route" className="text-[11px] text-muted">
+                Inference routing
+              </label>
+              <NativeSelect
+                id="provider-route"
+                value={preferredProvider}
+                onChange={(e) => setPreferredProvider(e.target.value)}
+                className="h-8 w-full text-xs"
+              >
+                <option value="auto">Auto (adaptive routing)</option>
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.display_name} ({p.available ? "ready" : p.status})
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="output-fmt" className="text-[11px] text-muted">
+                Output format
+              </label>
+              <NativeSelect
+                id="output-fmt"
+                value={outputFormat}
+                onChange={(e) => setOutputFormat(e.target.value as OutputFormat)}
+                className="h-8 w-full text-xs"
+              >
+                <option value="auto">Auto</option>
+                <option value="markdown">Markdown</option>
+                <option value="structured_report">Structured Report</option>
+                <option value="json">JSON</option>
+                <option value="code">Code</option>
+                <option value="summary">Concise Summary</option>
+              </NativeSelect>
+            </div>
+          </div>
+        )}
+
+        {/* Composer Action Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+          <div className="flex flex-wrap items-center gap-1">
+            <input
+              ref={fileRef}
+              type="file"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleFile(f);
+                e.target.value = "";
+              }}
+            />
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Attach file"
+              title="Attach file (text read locally; binary metadata only)"
+              onClick={() => fileRef.current?.click()}
+            >
+              <Paperclip className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={voiceListening ? "default" : "ghost"}
+              size="icon"
+              disabled={!speechSupported}
+              aria-label="Voice input"
+              title={speechSupported ? "Voice input" : "Web Speech API unavailable in this browser"}
+              onClick={handleVoice}
+            >
+              <Mic className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Camera preview"
+              title="Local camera preview (multimodal inference requires vision model)"
+              onClick={() => openMediaCapture("camera")}
+            >
+              <Camera className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Screen share preview"
+              title="Local screen share preview"
+              onClick={() => openMediaCapture("screen")}
+            >
+              <MonitorUp className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={webResearchRequested ? "verified" : "ghost"}
+              size="icon"
+              aria-label="Toggle web research flag"
+              title="Web research (local offline mode blocks external egress)"
+              onClick={() => setWebResearchRequested(!webResearchRequested)}
+            >
+              <Globe className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={deviceActionPreview ? "verified" : "ghost"}
+              size="icon"
+              aria-label="Toggle device action preview"
+              title="Device action preview"
+              onClick={() => setDeviceActionPreview(!deviceActionPreview)}
+            >
+              <Smartphone className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Schedule objective"
+              title="Open Automation & scheduled objectives"
+              onClick={() => setActiveView("automation")}
+            >
+              <Clock className="h-4 w-4" />
+            </Button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant={showControls ? "secondary" : "ghost"}
+              size="sm"
+              onClick={() => setShowControls(!showControls)}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span className="capitalize">{intelligenceDepth}</span>
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              disabled={busy || offline || (!text.trim() && attachments.length === 0)}
+              onClick={send}
+              aria-label="Send objective"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{busy ? "Running…" : "Send"}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Camera / Screen Preview Dialog (Honest Local-Only Preview) */}
+      <Dialog
+        open={mediaDialog !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            stopMedia();
+            setMediaDialog(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {mediaDialog === "camera" ? "Camera Input Preview" : "Screen Share Preview"}
+            </DialogTitle>
+            <DialogDescription>
+              Local browser stream preview only. No video frames are transmitted externally; multimodal model inference requires a connected vision adapter (interface-only in v0.1).
+            </DialogDescription>
+          </DialogHeader>
+          {mediaError ? (
+            <div className="rounded-control border border-warn/40 bg-warn/10 p-3 text-xs text-warn">
+              {mediaError}
+            </div>
+          ) : (
+            <video
+              ref={videoRef}
+              autoPlay
+              muted
+              playsInline
+              className="aspect-video w-full rounded-control border border-border bg-black object-contain"
+            />
+          )}
+          <div className="mt-3 flex justify-end">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                stopMedia();
+                setMediaDialog(null);
+              }}
+            >
+              Stop &amp; Close
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

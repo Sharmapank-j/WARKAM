@@ -1,0 +1,147 @@
+import type {
+  AuditResponse,
+  AutomationResponse,
+  CapabilityManifest,
+  EnvResponse,
+  EventsResponse,
+  EvolutionResponse,
+  HardwareResponse,
+  IntelligenceDepth,
+  KnowledgeResponse,
+  MemoryEntry,
+  MilestoneReport,
+  OutputFormat,
+  ResearchDraftResponse,
+  StatusResponse,
+  SubsystemDescriptor,
+  TaskOutcome,
+  TaskSummary,
+  UniversalTaskContract,
+} from "@/types/contracts";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, init);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg =
+      typeof (body as { error?: string }).error === "string"
+        ? (body as { error: string }).error
+        : `HTTP ${res.status} on ${path}`;
+    throw new ApiError(msg, res.status);
+  }
+  return body as T;
+}
+
+export const warkamApi = {
+  health: () => apiJson<{ status: string; version: string; ui_bundle: string }>("/api/health"),
+  status: () => apiJson<StatusResponse>("/api/status"),
+  hardware: () => apiJson<HardwareResponse>("/api/hardware"),
+  capabilities: () => apiJson<CapabilityManifest[]>("/api/capabilities"),
+  audit: () => apiJson<AuditResponse>("/api/audit"),
+  events: () => apiJson<EventsResponse>("/api/events"),
+  subsystems: () => apiJson<SubsystemDescriptor[]>("/api/subsystems"),
+  architecture: () => apiJson<Record<string, unknown>>("/api/architecture"),
+  env: () => apiJson<EnvResponse>("/api/env"),
+  tasks: () => apiJson<{ total: number; tasks: TaskSummary[] }>("/api/tasks"),
+  task: (id: string) => apiJson<UniversalTaskContract>(`/api/tasks/${encodeURIComponent(id)}`),
+  runTask: (payload: {
+    objective: string;
+    mode?: string;
+    preferred_provider?: string;
+    intelligence_depth?: IntelligenceDepth;
+    output_format?: OutputFormat;
+  }) =>
+    apiJson<TaskOutcome>("/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  rollbackTask: (id: string) =>
+    apiJson<UniversalTaskContract>(`/api/tasks/${encodeURIComponent(id)}/rollback`, {
+      method: "POST",
+    }),
+  cancelTask: (id: string) =>
+    apiJson<UniversalTaskContract>(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+    }),
+  memory: (q?: string) =>
+    apiJson<{ count: number; entries: MemoryEntry[] }>(
+      `/api/memory${q ? `?q=${encodeURIComponent(q)}` : ""}`
+    ),
+  addMemory: (payload: {
+    title: string;
+    content: string;
+    kind: string;
+    pinned?: boolean;
+    epistemic_status?: string;
+  }) =>
+    apiJson<MemoryEntry>("/api/memory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  deleteMemory: (id: string) =>
+    apiJson<{ deleted: boolean; id: string }>(`/api/memory/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  knowledge: (q?: string) =>
+    apiJson<KnowledgeResponse>(`/api/knowledge${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  addKnowledge: (payload: {
+    subject: string;
+    predicate: string;
+    content: string;
+    source?: string;
+    epistemic_status?: string;
+  }) =>
+    apiJson<Record<string, unknown>>("/api/knowledge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  evolution: () => apiJson<EvolutionResponse>("/api/evolution"),
+  proposeEvolution: (payload: {
+    target_component: string;
+    description: string;
+    rationale: string;
+  }) =>
+    apiJson<Record<string, unknown>>("/api/evolution/proposals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  automation: () => apiJson<AutomationResponse>("/api/automation"),
+  addObjective: (title: string) =>
+    apiJson<Record<string, unknown>>("/api/automation/objectives", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    }),
+  addSchedule: (trigger: string, objective: string) =>
+    apiJson<Record<string, unknown>>("/api/automation/schedules", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trigger, objective }),
+    }),
+  draftResearch: (question: string, concepts: string[] = []) =>
+    apiJson<ResearchDraftResponse>("/api/research/draft", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, concepts }),
+    }),
+  runDemo: () => apiJson<MilestoneReport>("/api/demo", { method: "POST" }),
+  setEmergencyStop: (active: boolean) =>
+    apiJson<{ active: boolean }>("/api/security/emergency-stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ active }),
+    }),
+};

@@ -55,6 +55,7 @@ pub struct TaskRequest {
     pub planned_tools: Vec<PlannedToolCall>,
     pub budget: TaskBudget,
     pub snapshot_override: Option<ResourceSnapshot>,
+    pub preferred_provider: Option<String>,
 }
 
 impl TaskRequest {
@@ -74,6 +75,7 @@ impl TaskRequest {
             planned_tools: Vec::new(),
             budget: TaskBudget::default(),
             snapshot_override: None,
+            preferred_provider: None,
         }
     }
 }
@@ -1022,7 +1024,7 @@ impl WarkamKernel {
             require_privacy: self.config.privacy_strict,
             cost_limit_usd: task.budget.max_cost_usd,
             available_vram_mb: snapshot.free_vram_mb,
-            preferred_provider: None,
+            preferred_provider: request.preferred_provider.clone(),
             required_capability: if task.relevant_disciplines.len() > 1 {
                 ModelCapabilityKind::Reasoning
             } else {

@@ -1,27 +1,48 @@
-/* WARKAM Frontend Client — Consumes Rust Axum Backend REST API (/api/*) */
+/* WARKAM Interactive Conversational Workspace & Diagnostics Client */
 (function () {
   "use strict";
 
-  const out = document.getElementById("output");
-  const execView = document.getElementById("executionView");
-  const inspectorView = document.getElementById("inspectorView");
-  const inspectorRaw = document.getElementById("inspectorRaw");
-  const knowledgeView = document.getElementById("knowledgeView");
+  const chatFeed = document.getElementById("chatFeed");
+  const welcomeHero = document.getElementById("welcomeHero");
+  const objInput = document.getElementById("objective");
+  const runBtn = document.getElementById("runBtn");
   const st = document.getElementById("runStatus");
   const apiStatus = document.getElementById("apiStatus");
-  const estopBtn = document.getElementById("estopBtn");
+  const estopHeaderBadge = document.getElementById("estopHeaderBadge");
+  const modeSelect = document.getElementById("mode");
   const themeBtn = document.getElementById("themeBtn");
-  const runBtn = document.getElementById("runBtn");
+  const sessionsRail = document.getElementById("sessionsRail");
+  const toggleSessionsBtn = document.getElementById("toggleSessionsBtn");
+  const newSessionBtn = document.getElementById("newSessionBtn");
+  const sessionTaskList = document.getElementById("sessionTaskList");
+  const railEngineHint = document.getElementById("railEngineHint");
+  const observerDrawer = document.getElementById("observerDrawer");
+  const drawerBody = document.getElementById("drawerBody");
+  const closeDrawerBtn = document.getElementById("closeDrawerBtn");
+  const fileAttachInput = document.getElementById("fileAttachInput");
+  const attachmentPreview = document.getElementById("attachmentPreview");
+  const voiceBtn = document.getElementById("voiceBtn");
+  const openSettingsQuickBtn = document.getElementById("openSettingsQuickBtn");
+
+  // Settings & Knowledge View elements
+  const estopBtn = document.getElementById("estopBtn");
   const demoBtn = document.getElementById("demoBtn");
   const refreshBtn = document.getElementById("refreshBtn");
-  const knwSearchBtn = document.getElementById("knwSearchBtn");
-  const addMemBtn = document.getElementById("addMemBtn");
   const loadStateBtn = document.getElementById("loadStateBtn");
-  const objInput = document.getElementById("objective");
+  const demoResultBanner = document.getElementById("demoResultBanner");
+  const inspectorView = document.getElementById("inspectorView");
+  const inspectorRaw = document.getElementById("inspectorRaw");
   const knwInput = document.getElementById("knwQuery");
+  const knwSearchBtn = document.getElementById("knwSearchBtn");
+  const knowledgeView = document.getElementById("knowledgeView");
+  const addMemBtn = document.getElementById("addMemBtn");
 
   let estopActive = false;
   let cachedMemories = [];
+  let cachedOutcomes = new Map();
+  let activeTurns = [];
+  let pendingAttachment = null;
+  let inspectorLoadedOnce = false;
 
   function esc(str) {
     return String(str ?? "")
@@ -35,6 +56,18 @@
     return String(dim || "")
       .replace(/_/g, " ")
       .replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  function renderSafeProse(raw) {
+    const escaped = esc(raw || "(no output)");
+    // Safe fenced code blocks & inline code + bold formatting on already-escaped HTML
+    let html = escaped.replace(/```([\s\S]*?)```/g, (_, code) => `<pre><code>${code.trim()}</code></pre>`);
+    html = html.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    return html
+      .split(/\n{2,}/)
+      .map((para) => (para.startsWith("<pre>") ? para : `<p>${para.replace(/\n/g, "<br />")}</p>`))
+      .join("");
   }
 
   function initTheme() {
@@ -54,17 +87,27 @@
     localStorage.setItem("warkam_theme", next);
   }
 
-  function activateTab(tabName) {
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
-      const match = btn.getAttribute("data-tab") === tabName;
+  function switchView(viewName) {
+    document.querySelectorAll(".nav-pill[data-view]").forEach((btn) => {
+      const match = btn.getAttribute("data-view") === viewName;
       btn.classList.toggle("active", match);
       btn.setAttribute("aria-selected", match ? "true" : "false");
     });
-    document.querySelectorAll(".tab-panel").forEach((panel) => {
-      const match = panel.id === `tab-${tabName}`;
-      panel.classList.toggle("active", match);
-      panel.hidden = !match;
+    document.querySelectorAll(".app-view").forEach((view) => {
+      const match = view.id === `view-${viewName}`;
+      view.classList.toggle("active", match);
+      view.hidden = !match;
     });
+    if (viewName === "knowledge") {
+      runHybridSearch();
+      loadTasksAndMemory();
+    } else if (viewName === "settings") {
+      refresh();
+      if (!inspectorLoadedOnce) {
+        loadPanel("/api/status");
+        inspectorLoadedOnce = true;
+      }
+    }
   }
 
   async function apiFetch(path, options) {
@@ -93,9 +136,9 @@
     return Math.max(0, Math.min(100, Math.round(n * 100)));
   }
 
-  function renderTaskOutcome(data) {
-    const proof = data.proof || {};
-    const task = data.task || {};
+  function buildObserverHtml(data) {
+    const proof = data.proof || data.verified_result || {};
+    const task = data.task || data;
     const meta = data.meta_assessment || {};
     const reports = task.grading_reports || [];
     const latestReport = reports.length ? reports[reports.length - 1] : {};
@@ -104,21 +147,20 @@
       (d) => `<span class="pill">${esc(d)}</span>`
     );
     const agents = task.agents || [];
-    const criteriaText = proof.criteria_total != null
-      ? `${proof.criteria_verified ?? 0}/${proof.criteria_total} criteria`
-      : "unverified";
+    const criteriaText =
+      proof.criteria_total != null
+        ? `${proof.criteria_verified ?? 0}/${proof.criteria_total} criteria`
+        : "unverified";
 
-    execView.innerHTML = `
+    return `
       <div class="proof-banner">
         <div class="proof-meta">
-          <span class="pill ${statusClass(proof.status)}">${esc(proof.status || "unknown")}</span>
-          <span class="pill">${esc(data.inference_provider || "none")} · ${esc(data.inference_model || "")}</span>
+          <span class="pill ${statusClass(proof.status)}">${esc(proof.status || task.current_state || "unknown")}</span>
           <span class="pill">Risk: ${esc(task.risk_classification || "low")}</span>
-          <span class="pill ${meta.grade_justified === false ? "warn" : "ok"}">Meta-Observer: ${meta.grade_justified === false ? "flagged" : "justified"}</span>
+          <span class="pill ${meta.grade_justified === false ? "warn" : "ok"}">Score: ${pct(latestReport.aggregate_score)}%</span>
         </div>
-        <span class="pill">Score ${pct(latestReport.aggregate_score)}% · ${esc(criteriaText)}</span>
+        <span class="stat-sub">${esc(criteriaText)}</span>
       </div>
-      <div class="answer-box">${esc(data.output_text || "(no text output)")}</div>
       ${disciplines.length ? `<div class="badge-grid">${disciplines.join("")}</div>` : ""}
       ${
         scores.length
@@ -126,10 +168,10 @@
         ${scores
           .map(
             (item) => `
-            <div class="metric-item">
-              <div class="metric-top"><span>${esc(formatDimName(item.dimension))}</span><strong>${pct(item.score)}%</strong></div>
-              <div class="meter"><div class="meter-fill" style="width:${pct(item.score)}%"></div></div>
-            </div>`
+          <div class="metric-item">
+            <div class="metric-top"><span>${esc(formatDimName(item.dimension))}</span><strong>${pct(item.score)}%</strong></div>
+            <div class="meter"><div class="meter-fill" style="width:${pct(item.score)}%"></div></div>
+          </div>`
           )
           .join("")}
       </div>`
@@ -141,43 +183,265 @@
           <div class="stat-sub">${agents.map((a) => esc(a.role_name || a.id)).join(", ") || "Minimal deterministic"}</div>
         </div>
         <div class="metric-item">
-          <div class="metric-top"><span>Safety / Verify Gates</span><strong>${proof.safety_gate_passed ? "PASS" : "BLOCK"} / ${proof.verification_gate_passed ? "PASS" : "HOLD"}</strong></div>
-          <div class="stat-sub">${esc((data.reused_experience_id && "Reused experience " + data.reused_experience_id) || "Attestation " + String(proof.attestation_sha256 || "").slice(0, 12))}</div>
-        </div>
-        <div class="metric-item">
-          <div class="metric-top"><span>Tool Calls</span><strong>${(data.tool_outputs || []).length}</strong></div>
-          <div class="stat-sub">Knowledge integrity: ${data.knowledge_integrity_healthy ? "healthy" : "check"}</div>
+          <div class="metric-top"><span>Gates (Safety / Verify)</span><strong>${proof.safety_gate_passed ? "PASS" : "BLOCK"} / ${proof.verification_gate_passed ? "PASS" : "HOLD"}</strong></div>
+          <div class="stat-sub">${esc(String(proof.attestation_sha256 || "").slice(0, 14))}</div>
         </div>
       </div>
+      <details class="raw-json-wrap">
+        <summary>Raw JSON Payload</summary>
+        <pre>${esc(JSON.stringify(data, null, 2))}</pre>
+      </details>
     `;
   }
 
-  function renderMilestoneSuite(data) {
-    const scenarios = data.scenarios || [];
-    execView.innerHTML = `
-      <div class="proof-banner">
-        <div class="proof-meta">
-          <span class="pill ${data.passed === data.total ? "ok" : "err"}">${esc(data.passed)}/${esc(data.total)} scenarios passed</span>
-          <span class="pill ok">Audit Chain: ${esc(data.audit_chain_entries)} entries</span>
-        </div>
-      </div>
-      <div class="table-scroll">
-        <table class="data-table">
-          <thead><tr><th>#</th><th>Scenario</th><th>Status</th><th>Evidence</th></tr></thead>
-          <tbody>
-            ${scenarios
-              .map(
-                (s) => `
-              <tr>
-                <td>${esc(s.id)}</td>
-                <td><strong>${esc(s.name)}</strong></td>
-                <td><span class="pill ${s.passed ? "ok" : "err"}">${esc(s.status)}</span></td>
-                <td>${esc(s.evidence)}</td>
-              </tr>`
-              )
-              .join("")}
-          </tbody>
-        </table>
+  function openObserverDrawer(turnKey) {
+    const data = cachedOutcomes.get(turnKey);
+    if (!data) return;
+    drawerBody.innerHTML = buildObserverHtml(data);
+    observerDrawer.hidden = false;
+  }
+
+  function renderChatFeed() {
+    if (!activeTurns.length) {
+      chatFeed.innerHTML = "";
+      chatFeed.appendChild(welcomeHero);
+      welcomeHero.hidden = false;
+      return;
+    }
+    welcomeHero.hidden = true;
+    chatFeed.innerHTML = activeTurns
+      .map((turn) => {
+        if (turn.role === "user") {
+          return `<div class="msg-row user"><div class="msg-bubble user">${esc(turn.text)}</div></div>`;
+        }
+        if (turn.pending) {
+          return `
+            <div class="msg-row assistant">
+              <div class="msg-bubble assistant">
+                <div class="assistant-head">
+                  <strong>WARKAM</strong>
+                  <span class="pill warn">observing &amp; compiling (${esc(turn.mode)})</span>
+                </div>
+                <div class="assistant-body"><p>Compiling harness, routing inference, and verifying output...</p></div>
+              </div>
+            </div>`;
+        }
+        if (turn.error) {
+          return `
+            <div class="msg-row assistant">
+              <div class="msg-bubble assistant">
+                <div class="assistant-head">
+                  <strong>WARKAM</strong>
+                  <span class="pill err">blocked / error</span>
+                </div>
+                <div class="assistant-body"><p>${esc(turn.error)}</p></div>
+              </div>
+            </div>`;
+        }
+        const d = turn.data;
+        const proof = d.proof || d.verified_result || {};
+        const reports = (d.task && d.task.grading_reports) || d.grading_reports || [];
+        const latest = reports.length ? reports[reports.length - 1] : {};
+        const score = pct(latest.aggregate_score);
+        const provider = d.inference_provider || (d.task?.inference_config?.selected_provider) || "deterministic-local";
+        const model = d.inference_model || (d.task?.inference_config?.selected_model) || "";
+        const bodyText = d.output_text || d.output_summary || "(verified task without text output)";
+        const taskId = d.task ? d.task.id : d.id;
+
+        return `
+          <div class="msg-row assistant">
+            <div class="msg-bubble assistant">
+              <div class="assistant-head">
+                <strong>WARKAM</strong>
+                <div class="assistant-tags">
+                  <span class="pill ${statusClass(proof.status)}">${esc(proof.status || "complete")}</span>
+                  <span class="pill">${esc(provider)}${model ? " · " + esc(model) : ""}</span>
+                </div>
+              </div>
+              <div class="assistant-body">${renderSafeProse(bodyText)}</div>
+              <div class="assistant-foot">
+                <div class="assistant-tags">
+                  <button type="button" class="btn sm" data-inspect-turn="${esc(turn.key)}">Observer Proof (${score}%)</button>
+                  ${taskId ? `<button type="button" class="btn sm" data-task-rollback="${esc(taskId)}">Rollback</button>` : ""}
+                </div>
+                <span class="stat-sub">${(d.task?.relevant_disciplines || d.relevant_disciplines || []).join(" · ")}</span>
+              </div>
+            </div>
+          </div>`;
+      })
+      .join("");
+    chatFeed.scrollTop = chatFeed.scrollHeight;
+  }
+
+  async function submitObjective() {
+    let raw = objInput.value.trim();
+    if (!raw && !pendingAttachment) return;
+    const mode = modeSelect.value;
+
+    const displayPrompt = pendingAttachment
+      ? `${raw || "Inspect attached file"}\n[Attached: ${pendingAttachment.name}]`
+      : raw;
+    const submitObjectiveText = pendingAttachment
+      ? `${raw ? raw + "\n\n" : ""}[Attached File: ${pendingAttachment.name} (${pendingAttachment.size} bytes)]\n${pendingAttachment.content}`
+      : raw;
+
+    objInput.value = "";
+    objInput.style.height = "auto";
+    clearAttachment();
+
+    st.textContent = "running";
+    st.className = "pill warn";
+
+    const pendingTurn = { role: "assistant", pending: true, mode };
+    activeTurns.push({ role: "user", text: displayPrompt }, pendingTurn);
+    renderChatFeed();
+
+    try {
+      const data = await apiFetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ objective: submitObjectiveText, mode }),
+      });
+      const turnKey = data.task ? data.task.id : `turn_${Date.now()}`;
+      cachedOutcomes.set(turnKey, data);
+      const idx = activeTurns.indexOf(pendingTurn);
+      if (idx !== -1) {
+        activeTurns[idx] = { role: "assistant", key: turnKey, data };
+      }
+      const ok = data.proof && data.proof.status === "verified_complete";
+      st.textContent = data.proof ? data.proof.status : "done";
+      st.className = ok ? "pill ok" : "pill warn";
+      renderChatFeed();
+      loadTasksAndMemory();
+    } catch (err) {
+      const idx = activeTurns.indexOf(pendingTurn);
+      if (idx !== -1) {
+        activeTurns[idx] = { role: "assistant", error: err.message };
+      }
+      st.textContent = "error";
+      st.className = "pill err";
+      renderChatFeed();
+    }
+  }
+
+  async function loadSavedTaskIntoChat(taskId) {
+    try {
+      const task = await apiFetch(`/api/tasks/${encodeURIComponent(taskId)}`);
+      const key = task.id || taskId;
+      cachedOutcomes.set(key, {
+        task,
+        proof: task.verified_result,
+        output_text: task.output_summary || task.verified_result?.summary || "(no summary)",
+        inference_provider: task.inference_config?.selected_provider,
+        inference_model: task.inference_config?.selected_model,
+      });
+      activeTurns = [
+        { role: "user", text: task.objective || "" },
+        { role: "assistant", key, data: cachedOutcomes.get(key) },
+      ];
+      switchView("workspace");
+      renderChatFeed();
+      if (window.innerWidth <= 960) {
+        sessionsRail.classList.remove("force-open");
+      }
+    } catch (err) {
+      st.textContent = "error";
+      st.className = "pill err";
+    }
+  }
+
+  function clearAttachment() {
+    pendingAttachment = null;
+    fileAttachInput.value = "";
+    attachmentPreview.innerHTML = "";
+    attachmentPreview.hidden = true;
+  }
+
+  fileAttachInput.addEventListener("change", () => {
+    const file = fileAttachInput.files && fileAttachInput.files[0];
+    if (!file) return;
+    const isText =
+      file.type.startsWith("text/") ||
+      /\.(txt|md|json|rs|py|js|ts|html|css|toml|yaml|yml|csv|log)$/i.test(file.name);
+    if (isText && file.size <= 32768) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        pendingAttachment = {
+          name: file.name,
+          size: file.size,
+          content: String(reader.result || "").slice(0, 6000),
+        };
+        attachmentPreview.innerHTML = `<span class="pill ok">Attached: ${esc(file.name)} (${esc(file.size)} B)</span><button type="button" class="btn sm" id="removeAttachBtn">Remove</button>`;
+        attachmentPreview.hidden = false;
+      };
+      reader.readAsText(file);
+    } else {
+      pendingAttachment = {
+        name: file.name,
+        size: file.size,
+        content: `[Binary or large file (${file.type || "unknown type"}, ${file.size} bytes) — metadata provided locally]`,
+      };
+      attachmentPreview.innerHTML = `<span class="pill">Attached metadata: ${esc(file.name)} (${esc(file.size)} B)</span><button type="button" class="btn sm" id="removeAttachBtn">Remove</button>`;
+      attachmentPreview.hidden = false;
+    }
+  });
+
+  function setupVoice() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      voiceBtn.disabled = true;
+      voiceBtn.title = "Web Speech Recognition is unavailable in this browser";
+      return;
+    }
+    voiceBtn.addEventListener("click", () => {
+      const rec = new SpeechRec();
+      rec.lang = "en-US";
+      voiceBtn.textContent = "Listening...";
+      rec.onresult = (ev) => {
+        const transcript = ev.results?.[0]?.[0]?.transcript || "";
+        objInput.value = (objInput.value ? objInput.value + " " : "") + transcript;
+        voiceBtn.textContent = "Voice";
+      };
+      rec.onerror = () => {
+        voiceBtn.textContent = "Voice";
+      };
+      rec.onend = () => {
+        voiceBtn.textContent = "Voice";
+      };
+      rec.start();
+    });
+  }
+
+  function updateEstopUi(active) {
+    estopActive = Boolean(active);
+    estopHeaderBadge.hidden = !estopActive;
+    estopBtn.textContent = estopActive ? "Emergency Stop: ACTIVE" : "Emergency Stop: OFF";
+    estopBtn.className = estopActive ? "btn primary" : "btn danger";
+  }
+
+  function renderPocketNpuBox(audit) {
+    const box = document.getElementById("pocketnpuBox");
+    if (!audit) {
+      box.innerHTML = "";
+      return;
+    }
+    const flags = [
+      ["Repo + Apache/MIT", audit.public_repo_verified && audit.license_verified],
+      ["GGUF + Android", audit.gguf_support_verified && audit.android_support_verified],
+      ["CPU AVX2/DotProd", audit.cpu_backend_verified],
+      ["SSE + Embed", audit.streaming_verified && audit.embedding_verified],
+      ["GPU (Exp. Vulkan)", audit.gpu_backend_verified],
+      ["NPU (QNN Probe-Only)", audit.npu_backend_verified],
+    ];
+    box.innerHTML = `
+      <div class="subcard-title">PocketNPU Audit (v0.1.1)</div>
+      <div class="badge-grid">
+        ${flags
+          .map(
+            ([label, ok]) =>
+              `<span class="pill ${ok ? "ok" : "warn"}">${ok ? "✓" : "○"} ${esc(label)}</span>`
+          )
+          .join("")}
       </div>
     `;
   }
@@ -188,15 +452,15 @@
     if (url === "/api/status") {
       const a = data.pocketnpu_audit || {};
       const checks = [
-        ["Public Repo (`Sharmapank-j/pocketnpu`)", a.public_repo_verified],
-        ["GGUF Support (`llama/qwen2/qwen3/mistral3`)", a.gguf_support_verified],
+        ["Public Repo (Sharmapank-j/pocketnpu)", a.public_repo_verified],
+        ["GGUF Support (llama/qwen2/qwen3/mistral3)", a.gguf_support_verified],
         ["Android Support (JNI/AAR/APK)", a.android_support_verified],
         ["CPU Execution (AVX2/NEON DotProd)", a.cpu_backend_verified],
         ["GPU End-to-End (Vulkan Prefill Exp.)", a.gpu_backend_verified],
         ["NPU Kernels (Hexagon QNN/HTP)", a.npu_backend_verified],
         ["Streaming (C ABI / SSE / JNI)", a.streaming_verified],
-        ["Embeddings (`/v1/embeddings`)", a.embedding_verified],
-        ["License (`Apache-2.0 OR MIT`)", a.license_verified],
+        ["Embeddings (/v1/embeddings)", a.embedding_verified],
+        ["License (Apache-2.0 OR MIT)", a.license_verified],
       ];
       inspectorView.innerHTML = `
         <div class="proof-banner">
@@ -212,7 +476,8 @@
             <tbody>
               ${checks
                 .map(
-                  ([label, val]) => `<tr><td>${esc(label)}</td><td><span class="pill ${val ? "ok" : "warn"}">${val ? "verified" : "probe-only / unverified"}</span></td></tr>`
+                  ([label, val]) =>
+                    `<tr><td>${esc(label)}</td><td><span class="pill ${val ? "ok" : "warn"}">${val ? "verified" : "probe-only / unverified"}</span></td></tr>`
                 )
                 .join("")}
             </tbody>
@@ -395,39 +660,6 @@
     }
   }
 
-  function updateEstopUi(active) {
-    estopActive = Boolean(active);
-    estopBtn.textContent = estopActive ? "E-Stop: ACTIVE" : "E-Stop: OFF";
-    estopBtn.className = estopActive ? "btn primary" : "btn danger";
-  }
-
-  function renderPocketNpuBox(audit) {
-    const box = document.getElementById("pocketnpuBox");
-    if (!audit) {
-      box.innerHTML = "";
-      return;
-    }
-    const flags = [
-      ["Repo + Apache/MIT", audit.public_repo_verified && audit.license_verified],
-      ["GGUF + Android", audit.gguf_support_verified && audit.android_support_verified],
-      ["CPU AVX2/DotProd", audit.cpu_backend_verified],
-      ["SSE + Embed", audit.streaming_verified && audit.embedding_verified],
-      ["GPU (Exp. Vulkan)", audit.gpu_backend_verified],
-      ["NPU (QNN Probe-Only)", audit.npu_backend_verified],
-    ];
-    box.innerHTML = `
-      <div class="subcard-title">PocketNPU Audit (v0.1.1)</div>
-      <div class="badge-grid">
-        ${flags
-          .map(
-            ([label, ok]) =>
-              `<span class="pill ${ok ? "ok" : "warn"}">${ok ? "✓" : "○"} ${esc(label)}</span>`
-          )
-          .join("")}
-      </div>
-    `;
-  }
-
   async function refresh() {
     try {
       const [s, hw] = await Promise.all([
@@ -437,6 +669,12 @@
       apiStatus.textContent = "connected";
       apiStatus.className = "pill ok";
       updateEstopUi(s.emergency_stop_active);
+
+      const readyProvider = (s.providers || []).find((p) => p.available && p.id !== "deterministic-local")
+        || (s.providers || []).find((p) => p.available);
+      if (readyProvider) {
+        railEngineHint.textContent = `${readyProvider.model_name} · $0.00 local`;
+      }
 
       document.getElementById("kpiAudit").textContent = `${s.audit_chain_entries ?? 0} verified`;
       document.getElementById("kpiTasks").textContent = `${s.tasks_count ?? 0} tasks · ${s.skills_count ?? 0} skills`;
@@ -461,7 +699,7 @@
         <div class="stat"><span class="stat-label">Capabilities / Memory</span><strong>${esc(s.capabilities_count)} / ${esc(s.memory_count)}</strong></div>
       `;
 
-      const provs = (s.providers || [])
+      document.getElementById("providers").innerHTML = (s.providers || [])
         .map((p) => {
           const badge = p.available ? "ready" : p.status;
           const cls = p.available ? "ok" : statusClass(p.status);
@@ -475,7 +713,6 @@
             </div>`;
         })
         .join("");
-      document.getElementById("providers").innerHTML = provs;
       renderPocketNpuBox(s.pocketnpu_audit);
 
       const gaps = [];
@@ -506,7 +743,6 @@
     } catch (err) {
       apiStatus.textContent = "offline";
       apiStatus.className = "pill err";
-      out.textContent = "Unable to reach WARKAM backend: " + err.message;
     }
   }
 
@@ -516,92 +752,98 @@
         apiFetch("/api/tasks"),
         apiFetch("/api/memory"),
       ]);
+      const tasks = tasksRes.tasks || [];
+
+      // Populate left workspace session list cleanly
+      sessionTaskList.innerHTML = tasks.length
+        ? tasks
+            .slice(0, 14)
+            .map(
+              (t) => `<button type="button" class="session-item" data-load-task="${esc(t.id)}">
+                <span class="session-title">${esc(t.objective)}</span>
+                <span class="session-meta">${esc(t.state)} · ${esc(t.provider || "det")}</span>
+              </button>`
+            )
+            .join("")
+        : '<div class="rail-empty">No past tasks yet. Start a conversation!</div>';
+
+      // Populate Settings Durable Tasks box
       const tasksBox = document.getElementById("tasksBox");
-      const tasks = (tasksRes.tasks || []).slice(0, 8);
       tasksBox.innerHTML = tasks.length
         ? tasks
+            .slice(0, 10)
             .map(
               (t) => `<div class="list-item">
                 <div class="meta"><span class="pill ${statusClass(t.state)}">${esc(t.state)}</span> ${esc((t.objective || "").slice(0, 75))}</div>
                 <div class="actions">
-                  <button type="button" data-task-view="${esc(t.id)}">Inspect</button>
-                  <button type="button" data-task-rollback="${esc(t.id)}">Rollback</button>
+                  <button type="button" class="btn sm" data-load-task="${esc(t.id)}">Open in Workspace</button>
+                  <button type="button" class="btn sm" data-task-rollback="${esc(t.id)}">Rollback</button>
                 </div>
               </div>`
             )
             .join("")
         : '<div class="list-item"><span class="meta">No tasks recorded yet.</span></div>';
 
+      // Populate Knowledge Memory box
       const memBox = document.getElementById("memoryBox");
       cachedMemories = memRes.entries || [];
-      const entries = cachedMemories.slice(-8).reverse();
+      const entries = cachedMemories.slice(-12).reverse();
       memBox.innerHTML = entries.length
         ? entries
             .map(
               (m) => `<div class="list-item">
-                <div class="meta"><strong>${esc(m.title)}</strong> <span class="pill">${esc(m.kind)}</span> · ${esc((m.content || "").slice(0, 80))}</div>
+                <div class="meta"><strong>${esc(m.title)}</strong> <span class="pill">${esc(m.kind)}</span> · ${esc((m.content || "").slice(0, 90))}</div>
                 <div class="actions">
-                  <button type="button" data-mem-del="${esc(m.id)}">Delete</button>
+                  <button type="button" class="btn sm" data-mem-del="${esc(m.id)}">Delete</button>
                 </div>
               </div>`
             )
             .join("")
         : '<div class="list-item"><span class="meta">No memories stored yet.</span></div>';
     } catch (_) {
-      // Handled by main status check
-    }
-  }
-
-  async function executeObjective() {
-    st.textContent = "running";
-    st.className = "pill warn";
-    activateTab("execution");
-    execView.innerHTML = `<div class="empty-state">Compiling harness and running objective...</div>`;
-    const objective = objInput.value;
-    const mode = document.getElementById("mode").value;
-    try {
-      const data = await apiFetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ objective, mode }),
-      });
-      out.textContent = JSON.stringify(data, null, 2);
-      renderTaskOutcome(data);
-      const ok = data.proof && data.proof.status === "verified_complete";
-      st.textContent = data.proof ? data.proof.status : "error";
-      st.className = ok ? "pill ok" : "pill warn";
-      refresh();
-    } catch (err) {
-      st.textContent = "error";
-      st.className = "pill err";
-      execView.innerHTML = `<div class="empty-state">Execution error: ${esc(err.message)}</div>`;
-      out.textContent = "Backend request failed: " + err.message;
+      // Main status check handles offline notice
     }
   }
 
   async function runMilestoneDemo() {
-    st.textContent = "verifying 7 scenarios";
-    st.className = "pill warn";
-    activateTab("execution");
-    execView.innerHTML = `<div class="empty-state">Running all 7 mandatory milestone scenarios...</div>`;
+    demoBtn.disabled = true;
+    demoBtn.textContent = "Running 7 scenarios...";
     try {
       const data = await apiFetch("/api/demo", { method: "POST" });
-      out.textContent = JSON.stringify(data, null, 2);
-      renderMilestoneSuite(data);
-      st.textContent = `${data.passed}/${data.total} passed`;
-      st.className = data.passed === data.total ? "pill ok" : "pill err";
+      const scenarios = data.scenarios || [];
+      demoResultBanner.hidden = false;
+      demoResultBanner.innerHTML = `
+        <div class="proof-banner">
+          <div class="proof-meta">
+            <span class="pill ${data.passed === data.total ? "ok" : "err"}">Milestone: ${esc(data.passed)}/${esc(data.total)} passed</span>
+            <span class="pill ok">Audit Chain: ${esc(data.audit_chain_entries)} entries</span>
+          </div>
+          <button type="button" class="btn sm" id="closeDemoBannerBtn">Dismiss</button>
+        </div>
+        <div class="table-scroll mt-sm">
+          <table class="data-table">
+            <thead><tr><th>#</th><th>Scenario</th><th>Status</th><th>Evidence</th></tr></thead>
+            <tbody>
+              ${scenarios
+                .map(
+                  (s) => `<tr><td>${esc(s.id)}</td><td><strong>${esc(s.name)}</strong></td><td><span class="pill ${s.passed ? "ok" : "err"}">${esc(s.status)}</span></td><td>${esc(s.evidence)}</td></tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>`;
       refresh();
     } catch (err) {
-      st.textContent = "error";
-      st.className = "pill err";
-      execView.innerHTML = `<div class="empty-state">Demo failed: ${esc(err.message)}</div>`;
-      out.textContent = "Demo run failed: " + err.message;
+      demoResultBanner.hidden = false;
+      demoResultBanner.innerHTML = `<div class="empty-state">Demo run failed: ${esc(err.message)}</div>`;
+    } finally {
+      demoBtn.disabled = false;
+      demoBtn.textContent = "Run 7-Scenario Milestone";
     }
   }
 
   async function runHybridSearch() {
     const q = knwInput.value.trim();
-    activateTab("knowledge");
     try {
       const data = await apiFetch("/api/knowledge" + (q ? `?q=${encodeURIComponent(q)}` : ""));
       const hits = data.hybrid_hits || [];
@@ -623,18 +865,16 @@
                   const rrf = Array.isArray(h) ? h[1] : (h.rrf_score || h.score || 0);
                   let preview = "";
                   if (String(docId).startsWith("knw:")) {
-                    const rawId = String(docId).slice(4);
-                    const n = nodes.find((x) => x.id === rawId);
+                    const n = nodes.find((x) => x.id === String(docId).slice(4));
                     if (n) preview = `${n.subject} · ${n.predicate}: ${String(n.content || "").slice(0, 90)}`;
                   } else if (String(docId).startsWith("mem:")) {
-                    const rawId = String(docId).slice(4);
-                    const m = cachedMemories.find((x) => x.id === rawId);
+                    const m = cachedMemories.find((x) => x.id === String(docId).slice(4));
                     if (m) preview = `${m.title}: ${String(m.content || "").slice(0, 90)}`;
                   }
                   return `<tr><td><code>${esc(docId)}</code></td><td>${esc(preview || "(indexed entry)")}</td><td><strong>${Number(rrf).toFixed(4)}</strong></td></tr>`;
                 })
                 .join("")}</tbody></table></div>`
-            : `<div class="table-scroll"><table class="data-table"><thead><tr><th>Subject</th><th>Predicate</th><th>Fact / Content</th><th>Epistemic</th></tr></thead><tbody>${nodes
+            : `<div class="table-scroll"><table class="data-table"><thead><tr><th>Subject</th><th>Predicate</th><th>Content</th><th>Epistemic</th></tr></thead><tbody>${nodes
                 .slice(0, 12)
                 .map(
                   (n) => `<tr><td><strong>${esc(n.subject)}</strong></td><td>${esc(n.predicate)}</td><td>${esc((n.content || "").slice(0, 90))}</td><td><span class="pill">${esc(n.epistemic_status)}</span></td></tr>`
@@ -648,16 +888,49 @@
   }
 
   initTheme();
+  setupVoice();
   themeBtn.addEventListener("click", toggleTheme);
-  runBtn.addEventListener("click", executeObjective);
+  runBtn.addEventListener("click", submitObjective);
   demoBtn.addEventListener("click", runMilestoneDemo);
   refreshBtn.addEventListener("click", refresh);
   loadStateBtn.addEventListener("click", loadTasksAndMemory);
   knwSearchBtn.addEventListener("click", runHybridSearch);
+  closeDrawerBtn.addEventListener("click", () => {
+    observerDrawer.hidden = true;
+  });
+  openSettingsQuickBtn.addEventListener("click", () => switchView("settings"));
+  document.getElementById("brandHomeLink").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    switchView("workspace");
+  });
+
+  toggleSessionsBtn.addEventListener("click", () => {
+    if (window.innerWidth <= 960) {
+      sessionsRail.classList.toggle("force-open");
+    } else {
+      sessionsRail.classList.toggle("collapsed");
+    }
+  });
+
+  newSessionBtn.addEventListener("click", () => {
+    activeTurns = [];
+    observerDrawer.hidden = true;
+    clearAttachment();
+    st.textContent = "ready";
+    st.className = "pill";
+    renderChatFeed();
+    objInput.focus();
+  });
+
+  objInput.addEventListener("input", () => {
+    objInput.style.height = "auto";
+    objInput.style.height = Math.min(160, Math.max(44, objInput.scrollHeight)) + "px";
+  });
 
   objInput.addEventListener("keydown", (ev) => {
-    if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
-      executeObjective();
+    if (ev.key === "Enter" && !ev.shiftKey) {
+      ev.preventDefault();
+      submitObjective();
     }
   });
 
@@ -675,9 +948,8 @@
         body: JSON.stringify({ active: !estopActive }),
       });
       updateEstopUi(res.active);
-      out.textContent = JSON.stringify(res, null, 2);
-    } catch (err) {
-      out.textContent = "Emergency stop toggle failed: " + err.message;
+    } catch (_) {
+      // Ignore toggle error gracefully
     }
   });
 
@@ -685,64 +957,71 @@
     const title = document.getElementById("memTitle").value.trim();
     const content = document.getElementById("memContent").value.trim();
     const kind = document.getElementById("memKind").value;
+    if (!title || !content) return;
     try {
-      const created = await apiFetch("/api/memory", {
+      await apiFetch("/api/memory", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title, content, kind }),
       });
       document.getElementById("memTitle").value = "";
       document.getElementById("memContent").value = "";
-      out.textContent = JSON.stringify(created, null, 2);
-      refresh();
-    } catch (err) {
-      out.textContent = "Add memory failed: " + err.message;
+      await loadTasksAndMemory();
+    } catch (_) {
+      // handled cleanly
     }
   });
 
   document.addEventListener("click", async (ev) => {
     const btn = ev.target.closest("button");
     if (!btn) return;
-    if (btn.hasAttribute("data-tab")) {
-      const tab = btn.getAttribute("data-tab");
-      activateTab(tab);
-      if (tab === "inspector" && inspectorRaw.textContent === "{}") {
-        await loadPanel("/api/status");
-      } else if (tab === "knowledge") {
-        await runHybridSearch();
-      } else if (tab === "state") {
-        await loadTasksAndMemory();
-      }
-    } else if (btn.hasAttribute("data-preset")) {
-      objInput.value = btn.getAttribute("data-preset");
+
+    if (btn.id === "removeAttachBtn") {
+      clearAttachment();
+    } else if (btn.id === "closeDemoBannerBtn") {
+      demoResultBanner.hidden = true;
+    } else if (btn.hasAttribute("data-view")) {
+      switchView(btn.getAttribute("data-view"));
+    } else if (btn.hasAttribute("data-starter")) {
+      objInput.value = btn.getAttribute("data-starter");
+      await submitObjective();
+    } else if (btn.hasAttribute("data-inspect-turn")) {
+      openObserverDrawer(btn.getAttribute("data-inspect-turn"));
+    } else if (btn.hasAttribute("data-load-task")) {
+      await loadSavedTaskIntoChat(btn.getAttribute("data-load-task"));
     } else if (btn.hasAttribute("data-panel")) {
-      activateTab("inspector");
       await loadPanel(btn.getAttribute("data-panel"));
-    } else if (btn.hasAttribute("data-task-view")) {
-      activateTab("execution");
-      const data = await apiFetch(`/api/tasks/${encodeURIComponent(btn.getAttribute("data-task-view"))}`);
-      out.textContent = JSON.stringify(data, null, 2);
-      execView.innerHTML = `<div class="answer-box">Task <strong>${esc(data.id)}</strong> (${esc(data.current_state)}): ${esc(data.objective)}</div>`;
     } else if (btn.hasAttribute("data-task-rollback")) {
       const id = btn.getAttribute("data-task-rollback");
       try {
         const res = await apiFetch(`/api/tasks/${encodeURIComponent(id)}/rollback`, { method: "POST" });
-        out.textContent = JSON.stringify(res, null, 2);
+        activeTurns.push({
+          role: "assistant",
+          key: `rb_${Date.now()}`,
+          data: {
+            task: res,
+            proof: res.verified_result,
+            output_text: `Rolled back task \`${res.id}\` to previous verified checkpoint (${res.current_state}).`,
+            inference_provider: "durable-state",
+          },
+        });
+        renderChatFeed();
         refresh();
       } catch (err) {
-        out.textContent = "Rollback failed: " + err.message;
+        activeTurns.push({ role: "assistant", error: "Rollback failed: " + err.message });
+        renderChatFeed();
       }
     } else if (btn.hasAttribute("data-mem-del")) {
       const id = btn.getAttribute("data-mem-del");
       try {
-        const res = await apiFetch(`/api/memory/${encodeURIComponent(id)}`, { method: "DELETE" });
-        out.textContent = JSON.stringify(res, null, 2);
-        refresh();
-      } catch (err) {
-        out.textContent = "Delete memory failed: " + err.message;
+        await apiFetch(`/api/memory/${encodeURIComponent(id)}`, { method: "DELETE" });
+        await loadTasksAndMemory();
+      } catch (_) {
+        // Ignore
       }
     }
   });
 
+  // Initial lightweight status + task history bootstrap
   refresh();
 })();

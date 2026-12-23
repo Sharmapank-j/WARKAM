@@ -69,6 +69,7 @@ adbkey.pub
 # Node / Web / Python / Android / IDE
 node_modules/
 dist/
+*.tsbuildinfo
 __pycache__/
 *.pyc
 .venv/

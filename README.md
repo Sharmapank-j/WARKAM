@@ -52,13 +52,19 @@ cargo run -p warkam-cli -- serve --bind 127.0.0.1:8787
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Engineering standards, verification loop, ADR conventions |
 | [docs/adr/](docs/adr/) | Architecture Decision Records |
 | [docs/architecture/pocketnpu-audit.md](docs/architecture/pocketnpu-audit.md) | Real PocketNPU repository & compatibility audit |
+| [docs/architecture/master-85-component-matrix.md](docs/architecture/master-85-component-matrix.md) | Master spec coverage across all 85 logical responsibilities |
+| [UI_DESIGN_SYSTEM.md](UI_DESIGN_SYSTEM.md) | Shared WARKAM design tokens, themes, typography, layouts & accessibility |
+| [UI_IMPLEMENTATION_STATUS.md](UI_IMPLEMENTATION_STATUS.md) | Honest status matrix for all 18 UI views, desktop & mobile shells |
+| [docs/development/mobile-ui-evaluation.md](docs/development/mobile-ui-evaluation.md) | Kotlin/Jetpack Compose & SwiftUI native mobile evaluation |
 | [docs/architecture/ultralink-contract.md](docs/architecture/ultralink-contract.md) | UltraLink distributed mesh integration contract |
 | [docs/development/local-dev-guide.md](docs/development/local-dev-guide.md) | Windows/WSL2/Android dev setup for Lenovo LOQ (RTX 3050 6 GB, 16 GB RAM) |
 
 ## Repository Layout
 
 - `crates/` — **Backend** 13-crate acyclic Rust workspace consolidating all 48 subsystems (HTTP API isolated in `crates/warkam-cli/src/api.rs`, MCP stdio in `warkam-capabilities/src/mcp.rs`)
-- `frontend/` — **Frontend** standalone HTML/CSS/JS web client (`index.html`, `styles.css`, `app.js`, `README.md`) consuming `/api/*`
+- `web/` — **Primary Frontend** (React 18 + TypeScript + Vite + Tailwind CSS + Radix/shadcn + Zustand + TanStack Query + Lucide + lazy Monaco & `xterm.js`), served automatically from `web/dist/` by `warkam serve`
+- `desktop/` — Optional Tauri 2 desktop shell scaffold (`desktop/src-tauri/`)
+- `frontend/` — Legacy embedded zero-bundler HTML/CSS/JS fallback (used only when `web/dist/` is absent)
 - `scripts/` — Windows GNU `ld.lld` helper and dependency-free GitHub workflow validator
 - `assets/` — Original minimalist WARKAM SVG brand mark
 - `adapters/`, `plugins/`, `skills/`, `policies/`, `benchmarks/`, `examples/` — Extension & governance directories
