@@ -153,10 +153,12 @@ pub(crate) fn parse_mode(s: &str) -> OperatingMode {
 }
 
 fn build_config(data_dir: PathBuf) -> WarkamConfig {
-    WarkamConfig {
+    let mut cfg = WarkamConfig {
         data_dir,
         ..WarkamConfig::default()
-    }
+    };
+    cfg.apply_env_overrides();
+    cfg
 }
 
 #[tokio::main]

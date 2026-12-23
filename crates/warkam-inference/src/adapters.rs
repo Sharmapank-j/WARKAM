@@ -1,9 +1,11 @@
 //! Inference provider adapters: Deterministic, Ollama (real HTTP), OpenAI-compat (real HTTP),
-//! and honest interface-only stubs for llama.cpp native, MLC LLM, PocketNPU, and Distributed nodes.
+//! PocketNPU (real HTTP OpenAI-server + CLI GGUF adapter), and interface-only stubs for
+//! llama.cpp native, MLC LLM, and Distributed nodes.
 
 use async_trait::async_trait;
 use serde_json::json;
-use std::time::Instant;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use warkam_core::{ImplementationStatus, PocketNpuAuditStatus, Result, WarkamError};
 
 use crate::gateway::{
@@ -328,19 +330,291 @@ impl InferenceAdapter for OpenAiCompatAdapter {
     }
 }
 
-/// Real PocketNPU audit status verified via web search (2026-12-22): no public GGUF Android repo found.
+/// Real PocketNPU audit status verified against https://github.com/Sharmapank-j/pocketnpu
+/// (`v0.1.1`, commit `2954dbc`, inspected 2026-12-23).
 pub fn pocketnpu_audit_report() -> PocketNpuAuditStatus {
     PocketNpuAuditStatus {
-        public_repo_verified: false,
-        gguf_support_verified: false,
-        android_support_verified: false,
-        cpu_backend_verified: false,
+        public_repo_verified: true,
+        gguf_support_verified: true,
+        android_support_verified: true,
+        cpu_backend_verified: true,
         gpu_backend_verified: false,
         npu_backend_verified: false,
-        streaming_verified: false,
-        embedding_verified: false,
-        license_verified: false,
-        notes: "No public open-source PocketNPU repository for Android GGUF inference was found on GitHub, crates.io, PyPI, or Hugging Face. Closest public alternatives identified: qualcomm/GenieX, ljcamargo/kotlinllamacpp, and Google LiteRT. Provide a local/private PocketNPU repository path or URL to complete verification.".to_string(),
+        streaming_verified: true,
+        embedding_verified: true,
+        license_verified: true,
+        notes: "Verified https://github.com/Sharmapank-j/pocketnpu (v0.1.1, commit 2954dbc, Apache-2.0 OR MIT). Pure-Rust core + Vulkan/JNI/CLI crates (143 Rust tests passed, 1 ignored on host). Supports GGUF llama/qwen2/qwen3/mistral3 and experimental qwen4moe/mmproj/mtp (SafeTensors/ONNX inspect-only). CPU ARM64 NEON/DotProd & x86-64 AVX2+FMA verified; Android APK/AAR/JAR, C ABI, Python SDK, SSE OpenAI HTTP server & embeddings verified. Vulkan 1.1 SPIR-V prefill is experimental (disabled on SM6375 Adreno 619); OpenCL/CUDA/ROCm/Metal/OpenVINO/Qualcomm QNN HTP/DSP remain probe-only with no hardware NPU acceleration.".to_string(),
+    }
+}
+
+/// Real PocketNPU adapter connecting either to a local `pocketnpu serve` HTTP server
+/// (`/health` + `/v1/chat/completions`) or to a configured `pocketnpu` CLI binary + GGUF model.
+#[derive(Debug, Clone)]
+pub struct PocketNpuAdapter {
+    pub endpoint: Option<String>,
+    pub binary_path: Option<PathBuf>,
+    pub model_path: Option<PathBuf>,
+    pub auth_token_env: Option<String>,
+    pub offline_only: bool,
+    pub available: bool,
+    pub http_ready: bool,
+    pub cli_ready: bool,
+    pub vulkan_prefill: bool,
+    pub model_name: String,
+}
+
+impl Default for PocketNpuAdapter {
+    fn default() -> Self {
+        Self::new(Some("http://127.0.0.1:8080".to_string()), None, None, true)
+    }
+}
+
+impl PocketNpuAdapter {
+    pub fn new(
+        endpoint: Option<String>,
+        binary_path: Option<PathBuf>,
+        model_path: Option<PathBuf>,
+        offline_only: bool,
+    ) -> Self {
+        let endpoint = endpoint.map(|ep| ep.trim_end_matches('/').to_string());
+        let initial_model = model_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| "unconfigured".to_string());
+        Self {
+            endpoint,
+            binary_path,
+            model_path,
+            auth_token_env: Some("WARKAM_POCKETNPU_AUTH_TOKEN".to_string()),
+            offline_only,
+            available: false,
+            http_ready: false,
+            cli_ready: false,
+            vulkan_prefill: false,
+            model_name: initial_model,
+        }
+    }
+
+    fn is_local_endpoint(&self) -> bool {
+        self.endpoint
+            .as_deref()
+            .map(|ep| ep.contains("127.0.0.1") || ep.contains("localhost") || ep.contains("[::1]"))
+            .unwrap_or(true)
+    }
+
+    /// Probes local PocketNPU HTTP (`GET /health`) and/or configured CLI binary + GGUF model path.
+    pub async fn probe(&mut self) -> bool {
+        self.http_ready = false;
+        self.cli_ready = false;
+
+        if let Some(ep) = &self.endpoint {
+            let url = format!("{ep}/health");
+            let token = self
+                .auth_token_env
+                .as_deref()
+                .and_then(|k| std::env::var(k).ok())
+                .filter(|v| !v.trim().is_empty());
+            if let Ok((200, body)) =
+                http_request("GET", &url, None, token.as_deref(), self.offline_only, 800).await
+            {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
+                    // Identify PocketNPU /health specifically so unrelated services on :8080 are ignored.
+                    let is_pocketnpu = val.get("status").and_then(|v| v.as_str()) == Some("ok")
+                        && val.get("hybrid_moe").is_some()
+                        && val.get("thermal_regime").is_some();
+                    if is_pocketnpu {
+                        self.http_ready = true;
+                        self.vulkan_prefill = val
+                            .get("vulkan_prefill")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        if let Some(model) = val.get("model").and_then(|v| v.as_str()) {
+                            if !model.trim().is_empty() {
+                                self.model_name = model.to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let (Some(bin), Some(model)) = (&self.binary_path, &self.model_path) {
+            if bin.is_file() && model.is_file() {
+                self.cli_ready = true;
+                if !self.http_ready {
+                    if let Some(name) = model.file_name().and_then(|n| n.to_str()) {
+                        self.model_name = name.to_string();
+                    }
+                }
+            }
+        }
+
+        self.available = self.http_ready || self.cli_ready;
+        self.available
+    }
+}
+
+#[async_trait]
+impl InferenceAdapter for PocketNpuAdapter {
+    fn descriptor(&self) -> ProviderDescriptor {
+        let local = self.cli_ready || self.is_local_endpoint();
+        ProviderDescriptor {
+            id: "pocketnpu".to_string(),
+            display_name: "PocketNPU Engine (CPU / Exp. Vulkan)".to_string(),
+            status: ImplementationStatus::Experimental,
+            local,
+            requires_network: !local,
+            privacy_preserving: local,
+            cost_per_1k_tokens_usd: 0.0,
+            estimated_vram_mb: if self.vulkan_prefill { 1024 } else { 0 },
+            estimated_latency_ms: 950,
+            relative_accuracy: 0.80,
+            energy_score: 0.85,
+            supported_capabilities: vec![
+                ModelCapabilityKind::Language,
+                ModelCapabilityKind::Reasoning,
+                ModelCapabilityKind::Coding,
+                ModelCapabilityKind::Embedding,
+                ModelCapabilityKind::Scientific,
+            ],
+            model_name: self.model_name.clone(),
+            available: self.available,
+            notes: if self.http_ready {
+                format!(
+                    "Connected to PocketNPU HTTP server (vulkan_prefill={}; CPU verified; QNN/NPU probe-only)",
+                    self.vulkan_prefill
+                )
+            } else if self.cli_ready {
+                "Configured via local PocketNPU CLI + GGUF model (CPU verified; QNN/NPU probe-only)"
+                    .to_string()
+            } else {
+                "Audited v0.1.1 (Apache-2.0 OR MIT); start `pocketnpu serve --model <MODEL.gguf>` on 127.0.0.1:8080 or set WARKAM_POCKETNPU_BIN + WARKAM_POCKETNPU_MODEL".to_string()
+            },
+        }
+    }
+
+    async fn infer(&self, req: &InferenceRequest) -> Result<InferenceResponse> {
+        let start = Instant::now();
+        if self.http_ready {
+            if let Some(ep) = &self.endpoint {
+                let url = format!("{ep}/v1/chat/completions");
+                let token = self
+                    .auth_token_env
+                    .as_deref()
+                    .and_then(|k| std::env::var(k).ok())
+                    .filter(|v| !v.trim().is_empty());
+                let payload = json!({
+                    "model": self.model_name,
+                    "messages": [{"role": "user", "content": req.prompt}],
+                    "max_tokens": req.max_tokens,
+                    "temperature": req.temperature,
+                    "stream": false
+                })
+                .to_string();
+                let (status, body) = http_request(
+                    "POST",
+                    &url,
+                    Some(&payload),
+                    token.as_deref(),
+                    self.offline_only,
+                    120_000,
+                )
+                .await?;
+                if status != 200 {
+                    return Err(WarkamError::InferenceError {
+                        provider: "pocketnpu".to_string(),
+                        message: format!("HTTP {status}: {body}"),
+                    });
+                }
+                let val: serde_json::Value = serde_json::from_str(&body)?;
+                let content = val
+                    .get("choices")
+                    .and_then(|c| c.get(0))
+                    .and_then(|c| c.get("message"))
+                    .and_then(|m| m.get("content"))
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let mut notes = vec!["pocketnpu http inference".to_string()];
+                if let Some(p) = val.get("pocketnpu") {
+                    if let Some(tps) = p.get("decode_tok_per_sec").and_then(|v| v.as_f64()) {
+                        notes.push(format!("decode_tok_per_sec={tps:.2}"));
+                    }
+                    if let Some(reg) = p.get("thermal_regime").and_then(|v| v.as_str()) {
+                        notes.push(format!("thermal_regime={reg}"));
+                    }
+                }
+                return Ok(InferenceResponse {
+                    provider_id: "pocketnpu".to_string(),
+                    model_name: self.model_name.clone(),
+                    output_text: content,
+                    is_deterministic: false,
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    estimated_cost_usd: 0.0,
+                    notes,
+                });
+            }
+        }
+
+        if self.cli_ready {
+            if let (Some(bin), Some(model)) = (&self.binary_path, &self.model_path) {
+                let mut cmd = tokio::process::Command::new(bin);
+                cmd.arg("run")
+                    .arg("--model")
+                    .arg(model)
+                    .arg("--prompt")
+                    .arg(&req.prompt)
+                    .arg("--max-tokens")
+                    .arg(req.max_tokens.to_string())
+                    .arg("--temp")
+                    .arg(format!("{:.3}", req.temperature))
+                    .arg("--json");
+                let output = tokio::time::timeout(Duration::from_secs(120), cmd.output())
+                    .await
+                    .map_err(|_| WarkamError::InferenceError {
+                        provider: "pocketnpu".to_string(),
+                        message: "pocketnpu CLI timed out after 120s".to_string(),
+                    })?
+                    .map_err(|e| WarkamError::InferenceError {
+                        provider: "pocketnpu".to_string(),
+                        message: format!("failed to launch pocketnpu CLI: {e}"),
+                    })?;
+                if !output.status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    return Err(WarkamError::InferenceError {
+                        provider: "pocketnpu".to_string(),
+                        message: format!("pocketnpu CLI failed ({}): {stderr}", output.status),
+                    });
+                }
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let val: serde_json::Value = serde_json::from_str(stdout.trim())?;
+                let text = val
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let mut notes = vec!["pocketnpu cli inference".to_string()];
+                if let Some(tps) = val.get("decode_tok_per_sec").and_then(|v| v.as_f64()) {
+                    notes.push(format!("decode_tok_per_sec={tps:.2}"));
+                }
+                return Ok(InferenceResponse {
+                    provider_id: "pocketnpu".to_string(),
+                    model_name: self.model_name.clone(),
+                    output_text: text,
+                    is_deterministic: false,
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    estimated_cost_usd: 0.0,
+                    notes,
+                });
+            }
+        }
+
+        Err(WarkamError::InferenceError {
+            provider: "pocketnpu".to_string(),
+            message: "PocketNPU is audited (v0.1.1) and wired, but no running `pocketnpu serve` HTTP instance or WARKAM_POCKETNPU_BIN + WARKAM_POCKETNPU_MODEL was detected".to_string(),
+        })
     }
 }
 
@@ -382,13 +656,6 @@ macro_rules! define_interface_stub_adapter {
 }
 
 define_interface_stub_adapter!(
-    PocketNpuAdapter,
-    "pocketnpu",
-    "PocketNPU Native Adapter",
-    "unverified",
-    "Interface only: no public PocketNPU Android GGUF repo verified during audit; see docs/architecture/pocketnpu-audit.md"
-);
-define_interface_stub_adapter!(
     LlamaCppNativeAdapter,
     "llama-cpp-native",
     "llama.cpp Native FFI Adapter",
@@ -409,3 +676,104 @@ define_interface_stub_adapter!(
     "unconfigured",
     "Interface only: pending authenticated peer discovery and workload partition verification"
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn pocketnpu_audit_tracks_verified_capabilities_and_no_fake_npu() {
+        let audit = pocketnpu_audit_report();
+        assert!(audit.public_repo_verified);
+        assert!(audit.gguf_support_verified);
+        assert!(audit.android_support_verified);
+        assert!(audit.cpu_backend_verified);
+        assert!(!audit.gpu_backend_verified);
+        assert!(!audit.npu_backend_verified);
+        assert!(audit.streaming_verified);
+        assert!(audit.embedding_verified);
+        assert!(audit.license_verified);
+    }
+
+    #[tokio::test]
+    async fn pocketnpu_http_probe_and_infer_roundtrip() {
+        let Ok(listener) = TcpListener::bind("127.0.0.1:0").await else {
+            return;
+        };
+        let Ok(addr) = listener.local_addr() else {
+            return;
+        };
+
+        let server = tokio::spawn(async move {
+            for idx in 0..2 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).await;
+                let body = if idx == 0 {
+                    json!({
+                        "status": "ok",
+                        "model": "qwen2.5-1.5b-q5_k_m",
+                        "hybrid_moe": false,
+                        "vulkan_prefill": false,
+                        "profile": "balanced",
+                        "thermal_regime": "normal"
+                    })
+                    .to_string()
+                } else {
+                    json!({
+                        "id": "chatcmpl-pocketnpu",
+                        "object": "chat.completion",
+                        "model": "qwen2.5-1.5b-q5_k_m",
+                        "choices": [{
+                            "index": 0,
+                            "message": { "role": "assistant", "content": "PocketNPU mock verified reply" },
+                            "finish_reason": "stop"
+                        }],
+                        "pocketnpu": {
+                            "decode_tok_per_sec": 27.4,
+                            "thermal_regime": "normal"
+                        }
+                    })
+                    .to_string()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let mut adapter = PocketNpuAdapter::new(Some(format!("http://{addr}")), None, None, true);
+        assert!(adapter.probe().await);
+        assert!(adapter.http_ready);
+        assert_eq!(adapter.descriptor().model_name, "qwen2.5-1.5b-q5_k_m");
+        assert_eq!(
+            adapter.descriptor().status,
+            ImplementationStatus::Experimental
+        );
+
+        let resp = adapter
+            .infer(&InferenceRequest {
+                objective: "Test PocketNPU".into(),
+                prompt: "Hello PocketNPU".into(),
+                disciplines: vec!["engineering".into()],
+                required_capability: ModelCapabilityKind::Language,
+                max_tokens: 32,
+                temperature: 0.0,
+            })
+            .await;
+        let _ = server.await;
+        assert!(resp.is_ok());
+        if let Ok(ok) = resp {
+            assert_eq!(ok.provider_id, "pocketnpu");
+            assert_eq!(ok.output_text, "PocketNPU mock verified reply");
+            assert_eq!(ok.estimated_cost_usd, 0.0);
+        }
+    }
+}

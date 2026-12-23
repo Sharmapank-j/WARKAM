@@ -19,6 +19,21 @@ WARKAM strictly forbids fabricating benchmark results or claiming superiority wi
 
 *Honest scope note:* This confirms end-to-end live local neural routing and latency on one multidisciplinary prompt; it is **not** a quality benchmark across standard datasets.
 
+## PocketNPU (`v0.1.1`) vs Local CPU / Vulkan Prefill Benchmark (2026-12-23)
+
+- **Repository:** `https://github.com/Sharmapank-j/pocketnpu` (commit `2954dbc`, `Apache-2.0 OR MIT`), built cleanly with `cargo +stable-x86_64-pc-windows-gnu build --release -p pocketnpu-cli`.
+- **Host:** Intel Core i5-13450HX (16 logical cores, `AVX2+FMA`), NVIDIA GeForce RTX 3050 6 GB (`Vulkan 1.4.341`), Windows 11.
+- **Weights:** Same local `qwen2.5:1.5b` GGUF blob (`986,048,512` bytes, `338` tensors).
+- **Prompt & Budget:** `"Explain three key principles for an implantable medical telemetry sensor balancing battery thermal limits and encryption cybersecurity."` (`39` prompt tokens, `max_tokens = 128`, `temperature = 0.2`, `context = 512`, `KV = Q8_0`, `$0.00` cloud cost).
+
+| Engine / Backend | Wall Time (ms) | TTFT (ms) | Prefill (tok/s) | Decode (tok/s) | Generated Tokens | Upstream Backend Status |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `pocketnpu` (`cpu_x86_avx2`) | 5531 | 144.6 | 271.3 | 27.3 | 128 | `verified_execution` |
+| `pocketnpu` (`--vulkan-prefill`) | 5559 | 132.9 | 295.7 | 27.9 | 128 | `vulkan_compute` prefill (`experimental` end-to-end); identical token IDs |
+| `pocketnpu` (`Qualcomm QNN / NPU`, `CUDA`, `OpenCL`) | — | — | — | — | — | Probe-only (`hardware_present_probe_only` / `unsupported`) |
+
+*Honest note:* On this Windows host, PocketNPU executes verified CPU `AVX2+FMA` inference (~27.3–27.9 tok/s decode) and faster Vulkan SPIR-V prefill (`295.7` vs `271.3` tok/s), while CUDA/OpenCL remain probe-only (compared with Ollama using GPU CUDA acceleration on the RTX 3050 for ~2.7 KB output in ~4.0–4.8 s delta above).
+
 ## Standard Benchmark Suites
 
 - **SWE-bench, GAIA, BFCL, WebArena, OSWorld, AndroidWorld, MedQA, MMLU-Pro, GPQA, MMMU:** *Not yet executed.*

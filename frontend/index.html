@@ -7,119 +7,197 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <img src="/logo.svg" alt="WARKAM logo" width="32" height="32" />
-      <div>
-        <h1>WARKAM</h1>
-        <span>Universal Adaptive Intelligence &amp; Action Harness · V1 / v0.1.0</span>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="/logo.svg" alt="WARKAM logo" width="34" height="34" />
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>WARKAM</h1>
+            <span class="version-chip">V1 · v0.1.0</span>
+          </div>
+          <p class="subtitle">Universal Adaptive Intelligence &amp; Action Harness</p>
+        </div>
       </div>
-    </div>
-    <div class="controls">
-      <select id="mode" aria-label="Operating mode">
-        <option value="auto_adaptive" selected>Auto-adaptive</option>
-        <option value="quick">Quick</option>
-        <option value="balanced">Balanced</option>
-        <option value="deep_intelligence">Deep intelligence</option>
-        <option value="maximum_quality">Maximum quality</option>
-        <option value="research">Research</option>
-        <option value="resource_saver">Resource saver</option>
-        <option value="offline">Offline</option>
-      </select>
-      <button id="estopBtn" class="danger" type="button">Emergency Stop: OFF</button>
-      <button id="themeBtn" type="button">Toggle Theme</button>
+      <div class="controls">
+        <span id="apiStatus" class="pill warn">connecting</span>
+        <select id="mode" aria-label="Operating mode">
+          <option value="auto_adaptive" selected>Auto-adaptive</option>
+          <option value="quick">Quick</option>
+          <option value="balanced">Balanced</option>
+          <option value="deep_intelligence">Deep intelligence</option>
+          <option value="maximum_quality">Maximum quality</option>
+          <option value="research">Research</option>
+          <option value="resource_saver">Resource saver</option>
+          <option value="offline">Offline</option>
+        </select>
+        <button id="estopBtn" class="btn danger" type="button">E-Stop: OFF</button>
+        <button id="themeBtn" class="btn" type="button" aria-label="Toggle light or dark theme">Theme</button>
+      </div>
     </div>
   </header>
 
-  <section class="arch-strip" aria-label="Backend and Frontend Architecture">
-    <div class="layer-card">
-      <div>
-        <strong>Frontend Layer (<code>frontend/</code>)</strong>
-        <span>Static HTML/CSS/JS client calling REST JSON endpoints; zero cloud telemetry.</span>
-      </div>
-      <span class="layer-tag frontend">FRONTEND</span>
+  <section class="kpi-strip" aria-label="Workspace Telemetry Overview">
+    <div class="kpi-card">
+      <span class="kpi-label">Audit Ledger</span>
+      <strong id="kpiAudit" class="kpi-value">—</strong>
+      <span class="kpi-sub">Tamper-evident SHA-256 chain</span>
     </div>
-    <div class="layer-card">
-      <div>
-        <strong>Backend Layer (<code>crates/</code> + <code>api.rs</code>)</strong>
-        <span>13-crate Rust modular monolith, Axum HTTP API, MCP stdio, audit chain.</span>
-      </div>
-      <span id="apiStatus" class="pill warn">connecting</span>
+    <div class="kpi-card">
+      <span class="kpi-label">Tasks &amp; Skills</span>
+      <strong id="kpiTasks" class="kpi-value">—</strong>
+      <span id="kpiExp" class="kpi-sub">Durable checkpoints &amp; reuse</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Capabilities &amp; Knowledge</span>
+      <strong id="kpiCaps" class="kpi-value">—</strong>
+      <span id="kpiKnw" class="kpi-sub">Hybrid RRF + provenance graphs</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Architecture Boundary</span>
+      <strong class="kpi-value">Decoupled Monolith</strong>
+      <span class="kpi-sub"><span class="tag frontend">frontend/</span> → <span class="tag backend">crates/ api.rs</span></span>
     </div>
   </section>
 
-  <main>
-    <section>
-      <div class="card">
-        <h2>
-          <span>Universal Workspace</span>
+  <main class="workspace">
+    <section class="primary-pane">
+      <div class="card composer-card">
+        <div class="card-head">
+          <h2>Universal Objective Workspace</h2>
           <span class="layer-tag frontend">UI → POST /api/tasks</span>
-        </h2>
-        <textarea id="objective" placeholder="Enter any objective (reasoning, math calculation, multidisciplinary synthesis, research, engineering)...">Design an implantable medical telemetry sensor balancing battery thermal limits and encryption security</textarea>
-        <div class="row">
-          <button class="primary" id="runBtn" type="button">Execute Objective</button>
-          <button id="demoBtn" type="button">Run 7-Scenario Milestone</button>
-          <button id="refreshBtn" type="button">Refresh Telemetry</button>
+        </div>
+        <div class="preset-row" aria-label="Quick test objectives">
+          <button type="button" class="chip" data-preset="Design an implantable medical telemetry sensor balancing battery thermal limits and encryption security">Multidisciplinary</button>
+          <button type="button" class="chip" data-preset="Calculate -(2 + 3) * 4">Deterministic Math</button>
+          <button type="button" class="chip" data-preset="Summarize key architectural safety invariants for autonomous tool execution">Safety Reasoning</button>
+          <button type="button" class="chip" data-preset="Audit local hardware pressure and recommend elastic execution tier">Resource Check</button>
+        </div>
+        <textarea id="objective" placeholder="Enter any objective (reasoning, deterministic math, multidisciplinary synthesis, engineering, research)... Ctrl+Enter to execute">Design an implantable medical telemetry sensor balancing battery thermal limits and encryption security</textarea>
+        <div class="row action-row">
+          <button class="btn primary" id="runBtn" type="button">Execute Objective</button>
+          <button class="btn" id="demoBtn" type="button">Run 7-Scenario Milestone</button>
+          <button class="btn" id="refreshBtn" type="button">Refresh Telemetry</button>
           <span id="runStatus" class="pill">idle</span>
         </div>
       </div>
 
-      <div class="card">
-        <h2>
-          <span>Observer, Hybrid Search &amp; Backend Inspector</span>
-          <span class="layer-tag backend">BACKEND API</span>
-        </h2>
-        <nav>
-          <button type="button" data-panel="/api/status">Status</button>
-          <button type="button" data-panel="/api/hardware">Resources</button>
-          <button type="button" data-panel="/api/capabilities">Capabilities</button>
-          <button type="button" data-panel="/api/audit">Audit Chain</button>
-          <button type="button" data-panel="/api/events">Events</button>
-          <button type="button" data-panel="/api/subsystems">48 Subsystems</button>
-          <button type="button" data-panel="/api/env">Environment</button>
-          <button type="button" data-panel="/api/architecture">Backend / Frontend Map</button>
-        </nav>
-        <div class="row" style="margin-top:0; margin-bottom:10px;">
-          <input id="knwQuery" type="text" placeholder="Hybrid RRF search across knowledge & memory..." />
-          <button id="knwSearchBtn" type="button">Hybrid Search</button>
+      <div class="card workspace-card">
+        <div class="tab-bar" role="tablist" aria-label="Workspace Views">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="execution">Observer &amp; Proof</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="inspector">Backend Inspector</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="knowledge">Hybrid Knowledge</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="state">Tasks &amp; Memory</button>
         </div>
-        <pre id="output">Run an objective or select a backend API panel above.</pre>
-      </div>
 
-      <div class="card">
-        <h2>
-          <span>Durable Tasks &amp; Memory Controls</span>
-          <span class="layer-tag backend">STATE &amp; MEMORY</span>
-        </h2>
-        <div class="row" style="margin-top:0;">
-          <input id="memTitle" type="text" placeholder="Memory title" />
-          <input id="memContent" type="text" placeholder="Memory fact / preference / belief" />
-          <button id="addMemBtn" type="button">Add Memory</button>
-          <button id="loadStateBtn" type="button">Reload Tasks &amp; Memory</button>
+        <!-- Tab 1: Execution & Observer Proof -->
+        <div id="tab-execution" class="tab-panel active">
+          <div id="executionView" class="structured-view">
+            <div class="empty-state">
+              Execute an objective above or run the 7-scenario milestone suite to inspect Observer grading, verification gates, dynamic agents, and execution proof.
+            </div>
+          </div>
+          <details class="raw-json-wrap">
+            <summary>Raw JSON Payload</summary>
+            <pre id="output">Waiting for execution or backend query...</pre>
+          </details>
         </div>
-        <div id="tasksBox" class="list-box"></div>
-        <div id="memoryBox" class="list-box"></div>
+
+        <!-- Tab 2: Backend Inspector -->
+        <div id="tab-inspector" class="tab-panel" hidden>
+          <nav class="subnav" aria-label="Backend API Panels">
+            <button type="button" class="pill-btn active" data-panel="/api/status">Status</button>
+            <button type="button" class="pill-btn" data-panel="/api/hardware">Resources</button>
+            <button type="button" class="pill-btn" data-panel="/api/capabilities">Capabilities</button>
+            <button type="button" class="pill-btn" data-panel="/api/audit">Audit Chain</button>
+            <button type="button" class="pill-btn" data-panel="/api/events">Events</button>
+            <button type="button" class="pill-btn" data-panel="/api/subsystems">48 Subsystems</button>
+            <button type="button" class="pill-btn" data-panel="/api/env">Env &amp; Ecosystem</button>
+            <button type="button" class="pill-btn" data-panel="/api/architecture">Architecture Map</button>
+          </nav>
+          <div id="inspectorView" class="structured-view">
+            <div class="empty-state">Select a backend endpoint above to view structured telemetry.</div>
+          </div>
+          <details class="raw-json-wrap">
+            <summary>Raw Panel JSON</summary>
+            <pre id="inspectorRaw">{}</pre>
+          </details>
+        </div>
+
+        <!-- Tab 3: Hybrid Search & Knowledge -->
+        <div id="tab-knowledge" class="tab-panel" hidden>
+          <div class="row input-row" style="margin-top:0;">
+            <input id="knwQuery" type="text" placeholder="Search knowledge &amp; memory via Hybrid RRF (BM25 + Vector)..." />
+            <button class="btn primary" id="knwSearchBtn" type="button">Hybrid Search</button>
+          </div>
+          <div id="knowledgeView" class="structured-view">
+            <div class="empty-state">Enter a query or click Hybrid Search to inspect knowledge nodes, RRF fusion scores, contradictions, and integrity health.</div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Durable Tasks & Memory Controls -->
+        <div id="tab-state" class="tab-panel" hidden>
+          <div class="state-section">
+            <div class="section-head">
+              <h3>Durable Tasks</h3>
+              <button class="btn sm" id="loadStateBtn" type="button">Reload State</button>
+            </div>
+            <div id="tasksBox" class="list-box"></div>
+          </div>
+
+          <div class="state-section">
+            <div class="section-head">
+              <h3>Hierarchical Memory Controls</h3>
+            </div>
+            <div class="mem-form">
+              <input id="memTitle" type="text" placeholder="Memory title" />
+              <select id="memKind" aria-label="Memory classification">
+                <option value="semantic">Semantic</option>
+                <option value="episodic">Episodic</option>
+                <option value="procedural">Procedural</option>
+                <option value="project">Project</option>
+                <option value="research">Research</option>
+                <option value="evidence">Evidence</option>
+              </select>
+              <input id="memContent" type="text" placeholder="Fact, constraint, preference, or user belief" />
+              <button class="btn primary" id="addMemBtn" type="button">Add Memory</button>
+            </div>
+            <div id="memoryBox" class="list-box"></div>
+          </div>
+        </div>
       </div>
     </section>
 
-    <aside>
+    <aside class="sidebar-pane">
       <div class="card">
-        <h2>Backend Snapshot</h2>
-        <div id="summary">Loading live telemetry...</div>
+        <div class="card-head">
+          <h2>Hardware &amp; Runtime</h2>
+          <span class="layer-tag backend">LIVE</span>
+        </div>
+        <div id="hwSummary">Loading live hardware telemetry...</div>
+        <div id="summary" class="mt-sm">Loading runtime snapshot...</div>
       </div>
+
       <div class="card">
-        <h2>Inference &amp; PocketNPU</h2>
+        <div class="card-head">
+          <h2>Inference &amp; PocketNPU</h2>
+          <span class="layer-tag backend">GATEWAY</span>
+        </div>
         <div id="providers">Loading providers...</div>
+        <div id="pocketnpuBox" class="subcard"></div>
       </div>
+
       <div class="card">
-        <h2>Open External Inputs</h2>
+        <div class="card-head">
+          <h2>External Inputs &amp; Boundaries</h2>
+        </div>
         <div id="blockers">Checking status...</div>
       </div>
     </aside>
   </main>
 
   <footer>
-    WARKAM local-first workspace · Backend API bound to <code>127.0.0.1:8787</code> · Zero paid cloud expenditure by default.
+    WARKAM local-first workspace · Backend bound to <code>127.0.0.1:8787</code> · Zero paid cloud expenditure by default.
   </footer>
 
   <script src="/app.js"></script>

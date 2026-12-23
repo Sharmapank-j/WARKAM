@@ -274,7 +274,7 @@ pub fn default_ecosystem_apps() -> Vec<EcosystemAppDescriptor> {
             domain: "inference".into(),
             isolated_data_namespace: "adapter:pocketnpu".into(),
             required_policies: vec!["local_inference".into()],
-            integration_status: ImplementationStatus::InterfaceOnly,
+            integration_status: ImplementationStatus::Experimental,
         },
         EcosystemAppDescriptor {
             app_id: "ultralink".into(),

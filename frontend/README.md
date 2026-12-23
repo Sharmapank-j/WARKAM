@@ -4,9 +4,9 @@ This directory holds the decoupled **frontend web client** for WARKAM, completel
 
 ## Files
 
-- `index.html` — Semantic workspace markup (header, emergency stop toggle, architecture strip, objective & 7-scenario milestone runner, hybrid search, durable task & memory controls).
-- `styles.css` — Light/dark adaptive design tokens and responsive grid layout.
-- `app.js` — Strict vanilla ES client consuming the backend's JSON REST API (`/api/*`) with zero npm/bundler build overhead and HTML-escaped rendering.
+- `index.html` — Semantic workspace markup (sticky top bar, KPI summary strip, preset chips, tabbed Observer & Proof / Backend Inspector / Hybrid Knowledge / Tasks & Memory workspace, and Hardware + PocketNPU sidebar).
+- `styles.css` — Light/dark adaptive design tokens and responsive multi-breakpoint grid layout (`780px` workspace split, `720px` header wrap, `520px` mobile KPI stack).
+- `app.js` — Strict vanilla ES client consuming `/api/*` with `localStorage`-persisted theme toggle, `Ctrl+Enter` objective execution, 7-dimension Observer grading bars, rich inspector tables, expandable raw JSON drawers, and dynamic PocketNPU audit status.
 
 ## Backend API Contract
 

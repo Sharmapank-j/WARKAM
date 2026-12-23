@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.0] - 2026-12-23
+
+### Added & Upgraded (PocketNPU Audit & UI Redesign — `feature/v0.4-pocketnpu-and-ui`)
+- **PocketNPU Repository Inspection & Live Adapter:** Inspected `https://github.com/Sharmapank-j/pocketnpu` (`v0.1.1`, commit `2954dbc`, `Apache-2.0 OR MIT`; **143 passed, 1 ignored** Rust tests on host), rewrote `docs/architecture/pocketnpu-audit.md` and `pocketnpu_audit_report()`, resolved `B-001` in `BLOCKERS.md` with explicit NPU/QNN probe-only honesty caveats, and upgraded `PocketNpuAdapter` in `crates/warkam-inference/src/adapters.rs` from `InterfaceOnly` to a real `Experimental` HTTP (`/health` + `/v1/chat/completions`) and CLI (`--json`) adapter with `WarkamConfig` / `.env.example` overrides (`WARKAM_POCKETNPU_*`) and unit tests (`24` workspace tests passing).
+- **PocketNPU Benchmark:** Recorded reproducible Windows host benchmark of `pocketnpu` (`cpu_x86_avx2` 27.3 tok/s vs `--vulkan-prefill` 295.7 prefill / 27.9 tok/s decode) on the same local `986 MB` `qwen2.5:1.5b` GGUF weights in `BENCHMARKS.md`.
+- **Responsive UI Overhaul (`frontend/`):** Rebuilt `frontend/{index.html,styles.css,app.js}` into a sticky-header KPI workspace with side-by-side layout preserved at `>=781px` (fixing DPI-scaled 847px wrapping), quick-fill objective presets, structured Observer 7-dimension progress bars, expandable Raw JSON drawers, rich Inspector tables, Hybrid RRF lookup previews, `localStorage`-persisted light/dark themes, and live PocketNPU verification badges.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added & Upgraded (Verified Codebase Audit & Upgrade Pass — `feature/v0.3-upgrades`)

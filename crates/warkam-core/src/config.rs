@@ -72,6 +72,12 @@ pub struct WarkamConfig {
     pub ollama_model: Option<String>,
     pub openai_compat_endpoint: Option<String>,
     pub openai_compat_model: Option<String>,
+    #[serde(default)]
+    pub pocketnpu_endpoint: Option<String>,
+    #[serde(default)]
+    pub pocketnpu_binary: Option<PathBuf>,
+    #[serde(default)]
+    pub pocketnpu_model: Option<PathBuf>,
     pub allow_privileged_actions: bool,
 }
 
@@ -91,7 +97,58 @@ impl Default for WarkamConfig {
             ollama_model: None,
             openai_compat_endpoint: None,
             openai_compat_model: None,
+            pocketnpu_endpoint: Some("http://127.0.0.1:8080".to_string()),
+            pocketnpu_binary: None,
+            pocketnpu_model: None,
             allow_privileged_actions: false,
+        }
+    }
+}
+
+impl WarkamConfig {
+    /// Applies explicit local-first environment overrides without modifying defaults in unit tests.
+    pub fn apply_env_overrides(&mut self) {
+        if let Ok(ep) = std::env::var("WARKAM_OLLAMA_ENDPOINT") {
+            let trimmed = ep.trim();
+            if !trimmed.is_empty() {
+                self.ollama_endpoint = trimmed.to_string();
+            }
+        }
+        if let Ok(model) = std::env::var("WARKAM_OLLAMA_MODEL") {
+            let trimmed = model.trim();
+            if !trimmed.is_empty() {
+                self.ollama_model = Some(trimmed.to_string());
+            }
+        }
+        if let Ok(ep) = std::env::var("WARKAM_OPENAI_COMPAT_ENDPOINT") {
+            let trimmed = ep.trim();
+            if !trimmed.is_empty() {
+                self.openai_compat_endpoint = Some(trimmed.to_string());
+            }
+        }
+        if let Ok(model) = std::env::var("WARKAM_OPENAI_COMPAT_MODEL") {
+            let trimmed = model.trim();
+            if !trimmed.is_empty() {
+                self.openai_compat_model = Some(trimmed.to_string());
+            }
+        }
+        if let Ok(ep) = std::env::var("WARKAM_POCKETNPU_ENDPOINT") {
+            let trimmed = ep.trim();
+            if !trimmed.is_empty() {
+                self.pocketnpu_endpoint = Some(trimmed.to_string());
+            }
+        }
+        if let Ok(bin) = std::env::var("WARKAM_POCKETNPU_BIN") {
+            let trimmed = bin.trim();
+            if !trimmed.is_empty() {
+                self.pocketnpu_binary = Some(PathBuf::from(trimmed));
+            }
+        }
+        if let Ok(model) = std::env::var("WARKAM_POCKETNPU_MODEL") {
+            let trimmed = model.trim();
+            if !trimmed.is_empty() {
+                self.pocketnpu_model = Some(PathBuf::from(trimmed));
+            }
         }
     }
 }

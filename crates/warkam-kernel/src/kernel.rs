@@ -179,10 +179,18 @@ impl WarkamKernel {
         );
         let _pulled_models = ollama.probe().await;
 
+        let mut pocketnpu = PocketNpuAdapter::new(
+            config.pocketnpu_endpoint.clone(),
+            config.pocketnpu_binary.clone(),
+            config.pocketnpu_model.clone(),
+            config.offline_only,
+        );
+        let _pocketnpu_ready = pocketnpu.probe().await;
+
         let mut adapters: Vec<Arc<dyn warkam_inference::InferenceAdapter>> = vec![
             Arc::new(DeterministicEngine),
             Arc::new(ollama),
-            Arc::new(PocketNpuAdapter),
+            Arc::new(pocketnpu),
             Arc::new(LlamaCppNativeAdapter),
             Arc::new(MlcLlmAdapter),
             Arc::new(DistributedNodeAdapter),

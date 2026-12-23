@@ -8,7 +8,7 @@ All versions share the same unified modular-monolith architecture established in
 | **v0.2** | Interface & structural refinement | SQLite (`rusqlite`) & Tantivy optional feature flags, Wasmtime/WASI plugin sandbox adapter, MCP stdio transport |
 | **v0.3** | Observer governance, agents & adaptive compilation | Real multi-step agent scheduling, dynamic parallel Tokio DAG execution, expanded meta-observer failure tests |
 | **v0.4** | Knowledge, memory & reasoning | LanceDB/pgvector embedding backend, Zstandard cold archive compression, Tree-sitter code graph indexer |
-| **v0.5** | Inference & resource adaptation | Pulled local Ollama model benchmarks (RTX 3050 6 GB), llama.cpp server benchmarks, verified PocketNPU integration (once repo provided), TLS/HTTPS client feature |
+| **v0.5** | Inference & resource adaptation | Pulled local Ollama & PocketNPU (`v0.1.1`) benchmarks vs deterministic engine, llama.cpp server benchmarks, TLS/HTTPS client feature |
 | **v0.6** | Environment, device & distributed execution | Android Kotlin+Rust JNI agent (`aarch64-linux-android`), Shizuku/Accessibility/Termux bridge, POCO X4 Pro brokered lab tests, UltraLink protocol implementation |
 | **v0.7** | Creativity, research & learning | Python scientific bridge, reproducible ablation suite, literature adapter, automated hypothesis validation loops |
 | **v0.8** | Persistent intelligence & controlled evolution | Background scheduler daemon, event triggers, isolated git-worktree evolution candidate testing & rollback |
