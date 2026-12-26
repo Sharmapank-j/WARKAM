@@ -2,9 +2,7 @@
 
 ## Unreleased integration branch
 
-Recent chats are window-local. Durable private conversation storage and project retention controls remain open.
-
-Outstanding checks include local session authentication, durable action recovery, project isolation, packaged desktop launch, native model import, physical device QA, and independent review of the combined changes.
+Open work includes runtime authentication, per-user access control, retention and erasure, reviewed skill activation, professional identity verification, signed native installers, real GGUF measurements and physical device tests. Named projects separate local storage within a trusted runtime. Any local client can select a project.
 
 
 | ID | Area | Severity | Details | Resolution / Next Step |

@@ -1,3 +1,4 @@
+import { LocalRouting } from "./LocalRouting";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Sparkles } from "lucide-react";
@@ -76,6 +77,7 @@ export function ModelsView() {
           ) : !local.isFetching && !selectedName ? "Start Ollama on this device and install a model, then refresh. You can still use the offline calculator." : null)}
         </div>
       </section>
+      <LocalRouting names={local.data?.models ?? []} />
       <PageHeading
         title="Models & Inference Engines"
         description="Provider-agnostic harness routing. Choose automatic adaptive selection or pin any connected local, self-hosted, or compatible inference engine."

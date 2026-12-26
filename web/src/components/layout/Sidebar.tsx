@@ -1,3 +1,4 @@
+import { project } from "@/lib/api";
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Plus, Trash2, X } from "lucide-react";
 import { NAV_GROUPS, NAV_ITEMS } from "@/lib/navigation";
 import { useWarkamStore } from "@/store/useWarkamStore";
@@ -79,6 +80,8 @@ export function Sidebar({ status }: { status?: StatusResponse }) {
         </Button>
       </div>
 
+      {(!sidebarCollapsed || isMobile) && <button className="mx-3 mb-3 truncate rounded-control border border-border p-2 text-left text-xs text-muted"
+        onClick={() => setActiveView("projects")}>Saved chats · {project}</button>}
       {/* Customizable Navigation Groups */}
       <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-2 pb-2">
         {(!sidebarCollapsed || isMobile) && recentChats.length > 0 && (

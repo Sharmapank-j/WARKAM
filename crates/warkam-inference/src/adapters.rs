@@ -579,7 +579,8 @@ impl InferenceAdapter for PocketNpuAdapter {
         if self.cli_ready {
             if let (Some(bin), Some(model)) = (&self.binary_path, &self.model_path) {
                 let mut cmd = tokio::process::Command::new(bin);
-                cmd.kill_on_drop(true).arg("run")
+                cmd.kill_on_drop(true)
+                    .arg("run")
                     .arg("--model")
                     .arg(model)
                     .arg("--prompt")

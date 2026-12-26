@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 waiting = threading.Event()
 release = threading.Event()
 prompts = []
+models = []
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -38,6 +39,7 @@ class Fixture(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = body["messages"][0]["content"]
         prompts.append(prompt)
+        models.append(body["model"])
         if "slow-test" in prompt:
             waiting.set()
             release.wait(12)
@@ -46,9 +48,9 @@ class Fixture(BaseHTTPRequestHandler):
                       "message": {"content": "fixture reply"}})
 
 
-def call(path, payload=None, expected=200):
+def call(path, payload=None, expected=200, project="default"):
     body = None if payload is None else json.dumps(payload).encode()
-    req = Request(url + "/api/" + path, body, {"Content-Type": "application/json"})
+    req = Request(url + "/api/" + path, body, {"Content-Type": "application/json", "X-Warkam-Project": project})
     try:
         with urlopen(req, timeout=15) as response:
             assert response.status == expected, (path, response.status, expected)
@@ -65,20 +67,51 @@ def run_checks():
     call("models/local", {"name": "wrong"}, 400)
     req = {"objective": "Explain design and psychology", "history": "prior-message",
            "mode": "deep", "preferred_provider": "ollama-local"}
+    call("models/specialists", {"models": ["first", "first"]}, 400)
+    call("models/specialists", {"models": ["first", "second"]})
     start = len(prompts)
     result = call("tasks", req)
     assert result["inference_model"] == "second"
     assert result["proof"]["status"] != "verified_complete"
     assert len(prompts) - start == 3, prompts[start:]
+    assert models[start:] == ["first", "second", "second"], models
+    call("models/specialists", {"models": []})
     assert "prior-message" in prompts[-1] and "fixture reply" in prompts[-1]
     assert "prior-message" not in result["task"]["objective"]
     print("PASS model switch, invalid selection, two role calls, synthesis and history")
+    task = result["task"]
+    session = task["session_id"]
+    call("tasks", dict(req, session=session, objective="Compare the options"))
+    assert len([m for m in call("conversations")["messages"] if m["session"] == session]) == 2
+    call("projects", {"name": "../other"}, 400)
+    call("projects", {"name": "studio"})
+    assert "studio" in call("projects")["names"]
+    assert call("conversations", project="studio")["messages"] == []
+    call("tasks", dict(req, session=session), 400, "studio")
+    assert not call("status", project="studio")["memory_count"]
+    call("tasks", dict(req, objective="studio-only"), project="studio")
+    assert all(t["objective"] != "studio-only" for t in call("tasks")["tasks"])
+    print("PASS project separation and session continuation")
+    endpoint = "tasks/" + task["id"] + "/reviews"
+    review = dict(reviewer="Fixture reviewer", basis="Checked synthetic evidence", decision="revise")
+    call(endpoint, dict(review, attestation="stale"), 400)
+    call(endpoint, dict(review, attestation=result["proof"]["attestation_sha256"]))
+    assert call(endpoint)["entries"][0]["outcome"] == "revise"
+    assert call(endpoint, project="studio")["entries"] == []
+    assert call("tasks/" + task["id"])["verified_result"] == result["proof"]
+    print("PASS review binding, audit isolation and unchanged verdict")
+    call("models/gguf", {"name": "../file.gguf"}, 404)
+    call("models/gguf", {"name": "bad.gguf"}, 400)
+    assert call("models/gguf", {"name": "fixture.gguf"})["model"] == "fixture.gguf"
+    assert call("tasks", dict(req, preferred_provider="pocketnpu", mode="quick"))["inference_model"] == "fixture.gguf"
+    print("PASS GGUF path, header rejection and simulated PocketNPU invocation")
     with ThreadPoolExecutor(1) as executor:
         pending = executor.submit(call, "tasks", dict(req, objective="slow-test"), 423)
         assert waiting.wait(5), "Slow provider was never reached"
         try:
             assert call("security/emergency-stop", {"active": True})["active"]
             pending.result(timeout=4)
+            assert call("security/emergency-stop", project="studio")["active"]
             assert not release.is_set()
             assert any(t["state"] == "cancelled" for t in call("tasks")["tasks"])
         finally:
@@ -101,6 +134,18 @@ if __name__ == "__main__":
             addr = "127.0.0.1:" + str(sock.getsockname()[1])
         url = "http://" + addr
         env = dict(os.environ, WARKAM_OLLAMA_ENDPOINT="http://127.0.0.1:" + str(server.server_port))
+        folder = Path(tmp) / "models"
+        folder.mkdir()
+        (folder / "bad.gguf").write_bytes(b"invalid!")
+        (folder / "fixture.gguf").write_bytes(b"GGUF" + (3).to_bytes(4, "little"))
+        runner = Path(tmp) / "fixture"
+        runner.write_text("""#!/usr/bin/env python3
+import sys,json
+assert sys.argv[sys.argv.index("--model")+1].endswith("/fixture.gguf")
+print(json.dumps(dict(text="fixture reply")))
+""")
+        runner.chmod(0o700)
+        env["WARKAM_POCKETNPU_BIN"] = str(runner)
         binary = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve() / "debug" / "warkam"
         cmd = [binary, "--data-dir", tmp, "serve", "--bind", addr]
         with subprocess.Popen(cmd, env=env) as proc:
@@ -120,4 +165,17 @@ if __name__ == "__main__":
             finally:
                 release.set()
                 proc.terminate()
+        with subprocess.Popen(cmd, env=env) as restarted:
+            try:
+                for _ in range(100):
+                    try:
+                        if call("health")["product"] == "WARKAM":
+                            break
+                    except OSError:
+                        time.sleep(.1)
+                assert call("conversations", project="studio")["messages"][0]["objective"] == "studio-only"
+                assert len(call("conversations")["messages"]) >= 2
+                print("PASS project history after process restart")
+            finally:
+                restarted.terminate()
                 server.shutdown()

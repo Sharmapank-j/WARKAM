@@ -2,11 +2,7 @@
 
 ## Unreleased integration branch
 
-The sidebar can resume up to 12 previous chats in the same window. Switching clears the draft and attachments. Removing a recent item leaves runtime task records intact.
-
-Deep and Maximum modes can run two sequential specialist reviews on an eligible local model before synthesis. These reviews are provisional and share a model. The integration fixture tests orchestration without measuring model quality.
-
-The observer now requires linked verified evidence, holds oversight domains for review and prevents generated text from certifying itself. Exact arithmetic is checked against tool output. Other task types may return useful drafts or partial results. No professional approval workflow is implemented.
+Named projects use separate task, memory, knowledge, audit and workspace directories under the data directory. The default HTTP workspace is now data-dir/workspace. The CLI retains its own workspace settings. Saved conversations are reconstructed from task sessions. Human reviews are advisory and tied to an existing proof. Local GGUF uses an installed PocketNPU CLI.
 
 
 Status taxonomy: `unimplemented` · `interface-only` · `experimental` · `functional` · `tested` · `validated`.

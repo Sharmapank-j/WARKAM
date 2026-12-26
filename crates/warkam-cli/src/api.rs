@@ -32,7 +32,8 @@ const FRONTEND_APP_JS: &str = include_str!("../../../frontend/app.js");
 const BRAND_LOGO_SVG: &str = include_str!("../../../assets/warkam-logo.svg");
 
 pub type SharedKernel = Arc<Mutex<WarkamKernel>>;
-pub(crate) type ApiResult = std::result::Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>;
+pub(crate) type ApiResult =
+    std::result::Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>;
 
 pub(crate) fn err_response(err: WarkamError) -> (StatusCode, Json<Value>) {
     let status = match &err {
@@ -246,10 +247,19 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         // Backend JSON REST API (versioned contracts).
         .route("/api/health", get(api_health))
         .route("/api/status", get(api_status))
-        .route("/api/projects", get(crate::projects::list).post(crate::projects::create))
+        .route(
+            "/api/projects",
+            get(crate::projects::list).post(crate::projects::create),
+        )
         .route("/api/conversations", get(crate::records::history))
-        .route("/api/tasks/{id}/reviews", get(crate::records::reviews).post(crate::records::review))
-        .route("/api/models/gguf", get(crate::models::gguf).post(crate::models::load))
+        .route(
+            "/api/tasks/{id}/reviews",
+            get(crate::records::reviews).post(crate::records::review),
+        )
+        .route(
+            "/api/models/gguf",
+            get(crate::models::gguf).post(crate::models::load),
+        )
         .route("/api/models/specialists", post(crate::models::specialists))
         .route(
             "/api/models/local",
@@ -285,7 +295,10 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         )
         // Frontend SPA (`web/dist/` when built, embedded `frontend/` fallback otherwise).
         .fallback(serve_spa_or_fallback)
-        .layer(axum::middleware::from_fn_with_state(projects.clone(), crate::projects::scope))
+        .layer(axum::middleware::from_fn_with_state(
+            projects.clone(),
+            crate::projects::scope,
+        ))
         .layer(Extension(projects))
 }
 
@@ -300,6 +313,9 @@ pub async fn serve_http(kernel: WarkamKernel, bind: &str, web_dir: Option<PathBu
         return Err(WarkamError::Unauthorized("Local connections only".into()));
     }
     let stop = kernel.emergency_stop.clone();
+    let mut kernel = kernel;
+    kernel.config.workspace_root = kernel.config.data_dir.join("workspace");
+    std::fs::create_dir_all(&kernel.config.workspace_root)?;
     let config = kernel.config.clone();
     let shared = Arc::new(Mutex::new(kernel));
     let projects = crate::projects::Projects::new(shared, config, stop.clone());
@@ -504,7 +520,10 @@ async fn api_get_task(Extension(k): Extension<SharedKernel>, Path(id): Path<Stri
     ))
 }
 
-async fn api_rollback_task(Extension(k): Extension<SharedKernel>, Path(id): Path<String>) -> ApiResult {
+async fn api_rollback_task(
+    Extension(k): Extension<SharedKernel>,
+    Path(id): Path<String>,
+) -> ApiResult {
     let kernel = k.lock().await;
     let restored = kernel
         .rollback_task(&TaskId::from_raw(id))
@@ -515,7 +534,10 @@ async fn api_rollback_task(Extension(k): Extension<SharedKernel>, Path(id): Path
     ))
 }
 
-async fn api_cancel_task(Extension(k): Extension<SharedKernel>, Path(id): Path<String>) -> ApiResult {
+async fn api_cancel_task(
+    Extension(k): Extension<SharedKernel>,
+    Path(id): Path<String>,
+) -> ApiResult {
     let kernel = k.lock().await;
     let cancelled = kernel
         .cancel_task(&TaskId::from_raw(id))
@@ -548,7 +570,9 @@ async fn api_run_task(
     let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
     if let Some(session) = payload.session {
         let tasks = kernel.state_store.list_tasks().map_err(err_response)?;
-        let previous = tasks.iter().find(|t| t.session_id.as_str() == session)
+        let previous = tasks
+            .iter()
+            .find(|t| t.session_id.as_str() == session)
             .ok_or_else(|| err_response(WarkamError::Validation("Unknown conversation".into())))?;
         req.session_id = previous.session_id.clone();
     }
@@ -639,7 +663,10 @@ async fn api_add_memory(
     ))
 }
 
-async fn api_delete_memory(Extension(k): Extension<SharedKernel>, Path(id): Path<String>) -> ApiResult {
+async fn api_delete_memory(
+    Extension(k): Extension<SharedKernel>,
+    Path(id): Path<String>,
+) -> ApiResult {
     let mut kernel = k.lock().await;
     let removed = kernel
         .memory

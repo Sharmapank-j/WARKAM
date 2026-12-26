@@ -63,6 +63,11 @@ def check_chat(url):
                     button("Explain typography")
                     wait("return document.querySelector('.wk-answer')?.innerText.includes('fixture reply')")
                     button("New chat")
+                    wd("/refresh", {})
+                    button("Saved chats")
+                    button("Explain typography")
+                    wait("return document.querySelector('.wk-answer')?.innerText.includes('fixture reply')")
+                    print("PASS restored saved conversation after browser refresh")
                 print(f"PASS {width}px model setup, chat, new conversation")
         finally:
             driver.terminate()

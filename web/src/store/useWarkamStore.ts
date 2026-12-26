@@ -1,3 +1,4 @@
+import { project } from "@/lib/api";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type {
@@ -23,6 +24,7 @@ export interface ChatTurn {
   error?: string;
   errorStatus?: number;
   outcome?: TaskOutcome;
+  saved?: import("@/lib/api").SavedMessage;
   attachments?: Array<{ name: string; size: number; kind: string }>;
   meta?: {
     depth: IntelligenceDepth;
@@ -275,7 +277,7 @@ export const useWarkamStore = create<WarkamState>()(
         }),
     }),
     {
-      name: "warkam_ui_v01",
+      name: project === "default" ? "warkam_ui_v01" : "warkam_ui_v01_" + project,
       partialize: (s) => ({
         theme: s.theme,
         accent: s.accent,

@@ -1,3 +1,4 @@
+import { useFormatLearning, suggestion } from "@/store/formatLearning";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -139,6 +140,8 @@ export function ChatView({
     },
   });
 
+  const learning = useFormatLearning();
+  const learned = learning.enabled ? suggestion(learning.history) : "auto";
   const handleSubmit = (rawText: string) => {
     if (pending || !online || status?.emergency_stop_active) return;
     const attachMeta = attachments.map((a) => ({ name: a.name, size: a.size, kind: a.kind }));
@@ -181,9 +184,10 @@ export function ChatView({
     void runMutation.mutateAsync(
       {
         objective: promptText,
+        session: turns.map(t => t.outcome?.task.session_id ?? t.saved?.session).find(Boolean),
         intelligence_depth: intelligenceDepth,
         preferred_provider: preferredProvider,
-        output_format: outputFormat,
+        output_format: outputFormat === "auto" ? learned : outputFormat,
         history: turns.filter(t => !t.pending && !t.error && !t.attachments?.length)
           .slice(-8).map(t => t.role + " " + t.text.slice(0, 900)).join("\n"),
       }
@@ -193,7 +197,11 @@ export function ChatView({
             text: outcome.output_text || "(verified without text output)",
             outcome,
           });
+          if (learning.enabled && ["verified_complete","partially_complete","unverified"].includes(outcome.proof.status)) {
+            learning.record(outputFormat);
+          }
           setSelectedTaskId(outcome.task.id);
+          qc.invalidateQueries({ queryKey: ["conversations"] });
           qc.invalidateQueries({ queryKey: ["tasks"] });
           qc.invalidateQueries({ queryKey: ["status"] });
           qc.invalidateQueries({ queryKey: ["audit"] });
@@ -323,6 +331,9 @@ export function ChatView({
                     )}
                   </div>
 
+                  {turn.saved && <Button size="sm" onClick={() => {
+                    setSelectedTaskId(turn.id); setActiveView("observer");
+                  }}>{turn.saved.state} · Review</Button>}
                   <SafeProse content={turn.text} />
                   <Button size="sm" variant="ghost" onClick={async () => {
                     try { await navigator.clipboard.writeText(turn.text); setCopyState(turn.id); }
@@ -370,6 +381,8 @@ export function ChatView({
         {status?.emergency_stop_active && <div className="mb-2 text-center">
           <Button onClick={() => setActiveView("security")}>Tasks stopped · Review in Security</Button></div>}
         <div className="mx-auto max-w-3xl">
+          {outputFormat === "auto" && learned !== "auto" && <button className="mb-1 text-xs text-muted"
+            onClick={() => setActiveView("evolution")}>Learned format · {learned} · Manage</button>}
           <UniversalComposer
             key={sessionEpoch}
             providers={status?.providers ?? []}

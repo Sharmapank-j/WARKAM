@@ -26,7 +26,9 @@ fn valid(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 40
         && name != "default"
-        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 impl Projects {
@@ -78,6 +80,12 @@ impl Projects {
 }
 
 pub async fn scope(State(projects): State<Projects>, mut req: Request, next: Next) -> Response {
+    if req.uri().path().starts_with("/api/tasks/") {
+        let id = req.uri().path().split('/').nth(3).unwrap_or_default();
+        if !id.starts_with("tsk_") || !id[4..].bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+    }
     let name = match req.headers().get("x-warkam-project") {
         Some(header) => header.to_str().unwrap_or(""),
         None => "default",
@@ -94,7 +102,10 @@ pub async fn scope(State(projects): State<Projects>, mut req: Request, next: Nex
 pub async fn list(Extension(projects): Extension<Projects>) -> ApiResult {
     let root = projects.root().map_err(err_response)?;
     let mut names = Vec::new();
-    for item in fs::read_dir(root).map_err(|e| err_response(e.into()))?.flatten() {
+    for item in fs::read_dir(root)
+        .map_err(|e| err_response(e.into()))?
+        .flatten()
+    {
         if !item.path().is_symlink() && item.path().is_dir() {
             if let Some(name) = item.file_name().to_string_lossy().strip_prefix("p-") {
                 if valid(name) {
@@ -114,11 +125,23 @@ pub struct Name {
 }
 
 pub async fn create(Extension(projects): Extension<Projects>, Json(body): Json<Name>) -> ApiResult {
-    projects.stop.check("create project").map_err(err_response)?;
+    projects
+        .stop
+        .check("create project")
+        .map_err(err_response)?;
     if !valid(&body.name) {
-        return Err(err_response(WarkamError::Validation("Use 1–40 lowercase letters, numbers or hyphens".into())));
+        return Err(err_response(WarkamError::Validation(
+            "Use 1–40 lowercase letters, numbers or hyphens".into(),
+        )));
     }
-    let path = projects.root().map_err(err_response)?.join(format!("p-{}", body.name));
-    fs::create_dir(path).map_err(|_| err_response(WarkamError::Validation("Project exists or storage unavailable".into())))?;
+    let path = projects
+        .root()
+        .map_err(err_response)?
+        .join(format!("p-{}", body.name));
+    fs::create_dir(path).map_err(|_| {
+        err_response(WarkamError::Validation(
+            "Project exists or storage unavailable".into(),
+        ))
+    })?;
     Ok((StatusCode::OK, Json(json!({"name": body.name}))))
 }

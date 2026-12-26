@@ -1,3 +1,4 @@
+import { useFormatLearning, suggestion } from "@/store/formatLearning";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { warkamApi, ApiError } from "@/lib/api";
@@ -16,6 +17,7 @@ import { formatPct } from "@/lib/utils";
 
 export function EvolutionView() {
   const qc = useQueryClient();
+  const learning = useFormatLearning();
   const [target, setTarget] = useState("context/compaction");
   const [desc, setDesc] = useState("");
   const [rationale, setRationale] = useState("");
@@ -50,6 +52,16 @@ export function EvolutionView() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+      <section className="space-y-3 rounded-card border border-border bg-surface p-5 text-sm">
+        <h2 className="font-semibold">Learn my output format</h2>
+        <p className="text-muted">Opt in to remember the last 12 explicit format choices on this browser for this project. Auto uses the leading format after three matching choices. Ties stay automatic. Only format names are saved here.</p>
+        <p>{learning.enabled ? "On" : "Off"} · {learning.history.length} choices · Recommendation {suggestion(learning.history)}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={learning.toggle}>{learning.enabled ? "Pause learning" : "Enable learning"}</Button>
+          <Button disabled={!learning.history.length} onClick={learning.undo}>Undo last choice</Button>
+          <Button onClick={learning.clear}>Clear and disable</Button>
+        </div>
+      </section>
       <PageHeading
         title="Learning & Controlled Evolution"
         description="Validated experience store, promoted skills, meta-learning counters, and governance-guarded self-evolution proposals."

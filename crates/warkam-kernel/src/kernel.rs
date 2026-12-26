@@ -17,7 +17,8 @@ use warkam_evolution::{
     ExperienceRecord, ExperienceStore, MetaLearningTracker, SelfEvolutionEngine, SkillRegistry,
 };
 use warkam_inference::{
-    InferenceAdapter, InferenceRequest, ModelCapabilityKind, ProviderRegistry, RoutingContext, UniversalModelGateway,
+    InferenceAdapter, InferenceRequest, ModelCapabilityKind, ProviderRegistry, RoutingContext,
+    UniversalModelGateway,
 };
 use warkam_knowledge::{
     hash_embed_text, reciprocal_rank_fusion, ContextLayer, ContextSegment,
