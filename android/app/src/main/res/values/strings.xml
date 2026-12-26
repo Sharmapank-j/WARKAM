@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">warkam</string>
+    <string name="tile_label">warkam</string>
+    <string name="widget_description">Quick launch and live status for WARKAM local runtime</string>
+    <string name="notif_channel_name">WARKAM Local Runtime</string>
+    <string name="notif_channel_desc">Keeps the local loopback WARKAM Rust runtime active while running on device.</string>
+</resources>

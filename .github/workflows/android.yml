@@ -4,7 +4,14 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - "crates/warkam-environment/**"
+      - "crates/**"
+      - "web/**"
+      - "android/**"
+      - ".github/workflows/android.yml"
+  push:
+    branches: ["main", "develop"]
+    paths:
+      - "android/**"
       - ".github/workflows/android.yml"
 
 permissions:
@@ -15,12 +22,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check-android-target:
-    name: Check Pure-Rust Core for aarch64-linux-android
+  build-android-apk:
+    name: Build ARM64 Runtime & Compose APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web SPA bundle
+        working-directory: web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
 
       - name: Install Rust toolchain + Android target
         uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
@@ -31,5 +52,38 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Type-check core & runtime crates for Android
-        run: cargo check --workspace --target aarch64-linux-android --locked
+      - name: Cross-compile pure-Rust ARM64 binary
+        run: |
+          NDK_ROOT="${ANDROID_NDK_LATEST_HOME:-$(ls -d "${ANDROID_HOME}/ndk/"* | sort -V | tail -n 1)}"
+          NDK_BIN="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android26-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="${NDK_BIN}/llvm-ar"
+          cargo build -p warkam-cli --release --target aarch64-linux-android --locked
+
+      - name: Stage Rust binary and web assets into Android project
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/web
+          cp target/aarch64-linux-android/release/warkam android/app/src/main/jniLibs/arm64-v8a/libwarkam_server.so
+          cp -r web/dist/* android/app/src/main/assets/web/
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@94baf225fe0a508e581a564467443d0e2379123b # v4.3.0
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Build Android debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload Android APK artifact (7-day retention)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: warkam-android-arm64-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7

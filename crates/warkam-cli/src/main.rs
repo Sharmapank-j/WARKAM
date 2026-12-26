@@ -88,10 +88,12 @@ enum Commands {
         #[arg(long)]
         allow_write: bool,
     },
-    /// Serve the backend Axum HTTP API and decoupled frontend/ workspace UI.
+    /// Serve the backend Axum HTTP API and workspace UI (`web/dist/` or embedded fallback).
     Serve {
         #[arg(long, default_value = "127.0.0.1:8787")]
         bind: String,
+        #[arg(long)]
+        web_dir: Option<PathBuf>,
     },
 }
 
@@ -427,9 +429,9 @@ async fn run_cli() -> Result<()> {
             let server = McpServer::new(kernel.capabilities, kernel.tools, workspace, perms);
             server.serve_stdio()?;
         }
-        Commands::Serve { bind } => {
+        Commands::Serve { bind, web_dir } => {
             let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
-            api::serve_http(kernel, &bind).await?;
+            api::serve_http(kernel, &bind, web_dir).await?;
         }
     }
     Ok(())

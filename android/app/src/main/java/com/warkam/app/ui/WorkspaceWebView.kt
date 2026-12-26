@@ -1,0 +1,413 @@
+package com.warkam.app.ui
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.PermissionRequest
+import android.util.Log
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import com.warkam.app.theme.WarkamAccent
+import com.warkam.app.theme.WarkamGraphite
+import com.warkam.app.theme.WarkamMuted
+import com.warkam.app.theme.WarkamObsidian
+import com.warkam.app.theme.WarkamSlate
+import com.warkam.app.theme.WarkamText
+import com.warkam.app.theme.WarkamWarn
+import org.json.JSONObject
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun WorkspaceWebView(
+    baseUrl: String,
+    backendReady: Boolean,
+    runtimeError: String?,
+    sharedText: String?,
+    onClearSharedText: () -> Unit,
+    onRetryStart: () -> Unit,
+    onOpenDeviceTab: () -> Unit,
+) {
+    val context = LocalContext.current
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var pageError by remember { mutableStateOf<String?>(null) }
+    var pageLoading by remember { mutableStateOf(true) }
+    var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var pendingAudioRequest by remember { mutableStateOf<PermissionRequest?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
+        pendingFileCallback?.onReceiveValue(uris)
+        pendingFileCallback = null
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        pendingAudioRequest?.let { req ->
+            if (granted) req.grant(req.resources) else req.deny()
+        }
+        pendingAudioRequest = null
+    }
+
+    BackHandler(enabled = canGoBack) {
+        webViewRef?.goBack()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = null
+            pendingAudioRequest?.deny()
+            pendingAudioRequest = null
+            webViewRef?.destroy()
+            webViewRef = null
+        }
+    }
+
+    if (!backendReady) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(WarkamObsidian)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, WarkamSlate, RoundedCornerShape(14.dp))
+                    .background(WarkamGraphite, RoundedCornerShape(14.dp))
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (runtimeError == null) {
+                    CircularProgressIndicator(
+                        color = WarkamAccent,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Text(
+                        text = "Starting local WARKAM runtime…",
+                        color = WarkamText,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Connecting to $baseUrl (loopback only, zero cloud traffic).",
+                        color = WarkamMuted,
+                        fontSize = 12.sp,
+                    )
+                } else {
+                    Text(
+                        text = "Runtime unreachable",
+                        color = WarkamWarn,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = runtimeError,
+                        color = WarkamMuted,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onRetryStart,
+                            colors = ButtonDefaults.buttonColors(containerColor = WarkamAccent, contentColor = WarkamObsidian),
+                        ) {
+                            Text("Retry")
+                        }
+                        OutlinedButton(onClick = onOpenDeviceTab) {
+                            Text("Connection", color = WarkamText)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(WarkamObsidian)) {
+        if (!sharedText.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(WarkamGraphite)
+                    .border(1.dp, WarkamSlate)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Shared text ready (${sharedText.length} chars)",
+                    color = WarkamAccent,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val quoted = JSONObject.quote(sharedText)
+                            val script = """
+                                (function() {
+                                  var txt = $quoted;
+                                  var el = document.querySelector('textarea[aria-label="Objective composer"]') || document.querySelector('textarea');
+                                  if (!el) return;
+                                  var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+                                  setter.call(el, txt);
+                                  el.dispatchEvent(new Event('input', { bubbles: true }));
+                                  el.focus();
+                                })();
+                            """.trimIndent()
+                            webViewRef?.evaluateJavascript(script, null)
+                            onClearSharedText()
+                        }
+                    ) {
+                        Text("Insert", color = WarkamText, fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = onClearSharedText) {
+                        Text("Dismiss", color = WarkamMuted, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                        setBackgroundColor(android.graphics.Color.parseColor("#101114"))
+                        if (com.warkam.app.BuildConfig.DEBUG) {
+                            WebView.setWebContentsDebuggingEnabled(true)
+                        }
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = true
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            settings.isAlgorithmicDarkeningAllowed = false
+                        }
+
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                val target = request?.url ?: return false
+                                val host = target.host?.lowercase() ?: ""
+                                if (host == "127.0.0.1" || host == "localhost") {
+                                    return false
+                                }
+                                // Hand non-loopback links to the system browser instead of loading inside privileged WebView.
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, target))
+                                }
+                                return true
+                            }
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                Log.i("WarkamWebView", "onPageStarted url=$url")
+                                pageLoading = true
+                                pageError = null
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                Log.i("WarkamWebView", "onPageFinished url=$url title=${view?.title}")
+                                pageLoading = false
+                                canGoBack = view?.canGoBack() == true
+                                view?.evaluateJavascript(
+                                    "(function(){var r=document.getElementById('root');var b=r?r.getBoundingClientRect():null;var h=document.querySelector('h1');return 'vw='+window.innerWidth+'x'+window.innerHeight+' root='+(b?Math.round(b.width)+'x'+Math.round(b.height):'null')+' h1='+(h?h.textContent:'none')+' len='+(r?r.innerHTML.length:0);})()"
+                                ) { res ->
+                                    Log.i("WarkamWebView", "DOM probe: $res")
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?,
+                            ) {
+                                Log.w(
+                                    "WarkamWebView",
+                                    "onReceivedError main=${request?.isForMainFrame} url=${request?.url} code=${error?.errorCode} desc=${error?.description}"
+                                )
+                                if (request?.isForMainFrame == true) {
+                                    pageError = error?.description?.toString() ?: "Failed to load local workspace"
+                                    pageLoading = false
+                                }
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: WebResourceResponse?,
+                            ) {
+                                Log.w(
+                                    "WarkamWebView",
+                                    "onReceivedHttpError url=${request?.url} status=${errorResponse?.statusCode}"
+                                )
+                            }
+                        }
+
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                consoleMessage?.let {
+                                    Log.i(
+                                        "WarkamWebView",
+                                        "[${it.messageLevel()}] ${it.sourceId()}:${it.lineNumber()} ${it.message()}"
+                                    )
+                                }
+                                return true
+                            }
+
+                            override fun onShowFileChooser(
+                                view: WebView?,
+                                filePathCallback: ValueCallback<Array<Uri>>?,
+                                fileChooserParams: FileChooserParams?,
+                            ): Boolean {
+                                pendingFileCallback?.onReceiveValue(null)
+                                pendingFileCallback = filePathCallback
+                                return try {
+                                    val intent = fileChooserParams?.createIntent()
+                                        ?: Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
+                                    filePicker.launch(intent)
+                                    true
+                                } catch (_: Exception) {
+                                    pendingFileCallback?.onReceiveValue(null)
+                                    pendingFileCallback = null
+                                    false
+                                }
+                            }
+
+                            override fun onPermissionRequest(request: PermissionRequest?) {
+                                val req = request ?: return
+                                val needsAudio = req.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                                val originHost = req.origin?.host?.lowercase() ?: ""
+                                val isLoopback = originHost == "127.0.0.1" || originHost == "localhost"
+                                if (!isLoopback || !needsAudio) {
+                                    req.deny()
+                                    return
+                                }
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                                } else {
+                                    pendingAudioRequest = req
+                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        }
+
+                        tag = baseUrl
+                        webViewRef = this
+                        loadUrl(baseUrl)
+                    }
+                },
+                update = { view ->
+                    if (view.tag != baseUrl) {
+                        view.tag = baseUrl
+                        view.loadUrl(baseUrl)
+                    }
+                },
+            )
+
+            if (pageLoading && pageError == null) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(WarkamObsidian.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = WarkamAccent, strokeWidth = 2.dp)
+                }
+            }
+
+            if (pageError != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp)
+                        .border(1.dp, WarkamSlate, RoundedCornerShape(12.dp))
+                        .background(WarkamGraphite, RoundedCornerShape(12.dp))
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(pageError ?: "Load error", color = WarkamWarn, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            pageError = null
+                            webViewRef?.loadUrl(baseUrl)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = WarkamAccent, contentColor = WarkamObsidian),
+                    ) {
+                        Text("Reload Workspace")
+                    }
+                }
+            }
+        }
+    }
+}

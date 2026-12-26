@@ -11,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Component, Path as StdPath, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::Mutex;
 use warkam_cognition::{CreativeIntelligenceEngine, ScientificResearchEngine};
 use warkam_core::{
@@ -48,7 +48,20 @@ fn err_response(err: WarkamError) -> (StatusCode, Json<Value>) {
     (status, Json(json!({ "error": err.to_string() })))
 }
 
+static WEB_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
 fn find_web_dist_dir() -> Option<PathBuf> {
+    if let Some(dir) = WEB_DIR_OVERRIDE.get() {
+        if dir.join("index.html").is_file() {
+            return dir.canonicalize().ok();
+        }
+    }
+    if let Ok(env_dir) = std::env::var("WARKAM_WEB_DIR") {
+        let p = PathBuf::from(env_dir.trim());
+        if p.join("index.html").is_file() {
+            return p.canonicalize().ok();
+        }
+    }
     let candidates = [
         PathBuf::from("web/dist"),
         PathBuf::from("../web/dist"),
@@ -264,7 +277,10 @@ pub fn build_router(shared: SharedKernel) -> Router {
         .with_state(shared)
 }
 
-pub async fn serve_http(kernel: WarkamKernel, bind: &str) -> Result<()> {
+pub async fn serve_http(kernel: WarkamKernel, bind: &str, web_dir: Option<PathBuf>) -> Result<()> {
+    if let Some(dir) = web_dir {
+        let _ = WEB_DIR_OVERRIDE.set(dir);
+    }
     let shared = Arc::new(Mutex::new(kernel));
     let app = build_router(shared);
     let listener = tokio::net::TcpListener::bind(bind)

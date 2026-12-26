@@ -130,7 +130,7 @@ fn probe_memory_and_cpu() -> (u64, u64, Option<f32>, String) {
     (0, 0, None, "unavailable".to_string())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn probe_memory_and_cpu() -> (u64, u64, Option<f32>, String) {
     if let Ok(content) = std::fs::read_to_string("/proc/meminfo") {
         let mut total_kb = 0u64;
@@ -151,18 +151,18 @@ fn probe_memory_and_cpu() -> (u64, u64, Option<f32>, String) {
             }
         }
         if total_kb > 0 {
-            return (
-                total_kb / 1024,
-                avail_kb / 1024,
-                None,
-                "linux-proc-meminfo".to_string(),
-            );
+            let source = if cfg!(target_os = "android") {
+                "android-proc-meminfo"
+            } else {
+                "linux-proc-meminfo"
+            };
+            return (total_kb / 1024, avail_kb / 1024, None, source.to_string());
         }
     }
     (0, 0, None, "unavailable".to_string())
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
 fn probe_memory_and_cpu() -> (u64, u64, Option<f32>, String) {
     (0, 0, None, "unsupported-os-probe".to_string())
 }

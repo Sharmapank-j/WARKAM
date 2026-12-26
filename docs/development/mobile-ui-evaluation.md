@@ -1,6 +1,6 @@
 # Mobile Native UI Evaluation (Android & iOS/iPadOS)
 
-**Status:** Evaluation document (`v0.1.0`); responsive web shell (`web/`) ships today, native apps planned for `v0.6+`.
+**Status:** Native Android Kotlin/Jetpack Compose shell implemented in [`android/`](../../android/README.md) (`experimental`, debug-signed ARM64 APK bundling pure-Rust `libwarkam_server.so` + `web/dist/`); out-of-track Java lab PoC preserved in [`android/experimental/`](../../android/experimental/README.md); iOS/iPadOS remains responsive web (`unimplemented` native SwiftUI).
 
 ## Android — Kotlin & Jetpack Compose (Recommended for POCO X4 Pro / Realme P1 5G)
 
