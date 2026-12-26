@@ -170,7 +170,7 @@ export const useWarkamStore = create<WarkamState>()(
       textSize: "md",
 
       workspaceLayout: "conversational",
-      autoWorkspace: true,
+      autoWorkspace: false,
       requireApprovalForWrite: true,
 
       intelligenceDepth: "adaptive",
@@ -246,7 +246,7 @@ export const useWarkamStore = create<WarkamState>()(
           font: "inter",
           textSize: "md",
           workspaceLayout: "conversational",
-          autoWorkspace: true,
+          autoWorkspace: false,
           hiddenNavIds: DEFAULT_HIDDEN,
           showAllNav: false,
           sidebarCollapsed: false,
@@ -269,9 +269,9 @@ export const useWarkamStore = create<WarkamState>()(
         intelligenceDepth: s.intelligenceDepth,
         preferredProvider: s.preferredProvider,
         outputFormat: s.outputFormat,
-        studioCode: s.studioCode,
+
         studioLanguage: s.studioLanguage,
-        studioMarkdown: s.studioMarkdown,
+
       }),
     }
   )

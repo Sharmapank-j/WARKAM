@@ -35,7 +35,8 @@ enum class LocalRuntimeState {
 
 class WarkamRuntimeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var serverProcess: Process? = null
+    @Volatile private var generation = 0L
+    @Volatile private var serverProcess: Process? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,6 +70,8 @@ class WarkamRuntimeService : Service() {
     }
 
     private fun startLocalServer() {
+        if (_state.value == LocalRuntimeState.STARTING) return
+        val ticket = ++generation
         _state.value = LocalRuntimeState.STARTING
         appendLog("[android] Preparing local WARKAM runtime on $BIND_ADDR")
         WarkamWidgetProvider.refreshAll(this, "Starting…")
@@ -96,13 +99,25 @@ class WarkamRuntimeService : Service() {
                 pb.redirectErrorStream(true)
                 pb.environment()["WARKAM_WEB_DIR"] = webDir.absolutePath
 
-                val proc = pb.start()
-                serverProcess = proc
-                _state.value = LocalRuntimeState.RUNNING
+                val proc = synchronized(this@WarkamRuntimeService) {
+                    if (generation != ticket) return@launch
+                    pb.start().also { serverProcess = it }
+                }
                 _lastError.value = null
-                updateNotification("Running locally on $BIND_ADDR")
-                WarkamWidgetProvider.refreshAll(this@WarkamRuntimeService, "Running on device")
-                appendLog("[android] Started pid-active Rust runtime (${bin.name})")
+                launch {
+                    val endpoint = "http://$BIND_ADDR"
+                    while (generation == ticket && proc.isAlive) {
+                        if (com.warkam.app.data.WarkamApiClient.pingHealth(endpoint)) {
+                            if (generation == ticket && proc.isAlive) {
+                                _state.value = LocalRuntimeState.RUNNING
+                                updateNotification("Running locally on $BIND_ADDR")
+                                WarkamWidgetProvider.refreshAll(this@WarkamRuntimeService, "Running on device")
+                            }
+                            break
+                        }
+                        kotlinx.coroutines.delay(500)
+                    }
+                }
 
                 BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
                     var line: String? = reader.readLine()
@@ -113,7 +128,7 @@ class WarkamRuntimeService : Service() {
                 }
 
                 val code = proc.waitFor()
-                if (_state.value != LocalRuntimeState.STOPPED) {
+                if (generation == ticket && _state.value != LocalRuntimeState.STOPPED) {
                     _state.value = if (code == 0) LocalRuntimeState.STOPPED else LocalRuntimeState.FAILED
                     if (code != 0) {
                         _lastError.value = "Server exited with code $code"
@@ -125,6 +140,7 @@ class WarkamRuntimeService : Service() {
                     )
                 }
             } catch (e: Exception) {
+                if (generation != ticket) return@launch
                 _state.value = LocalRuntimeState.FAILED
                 _lastError.value = e.message ?: e::class.java.simpleName
                 appendLog("[error] ${_lastError.value}")
@@ -134,7 +150,8 @@ class WarkamRuntimeService : Service() {
         }
     }
 
-    private fun stopLocalServer() {
+    @Synchronized private fun stopLocalServer() {
+        generation++
         _state.value = LocalRuntimeState.STOPPED
         serverProcess?.let { proc ->
             proc.destroy()

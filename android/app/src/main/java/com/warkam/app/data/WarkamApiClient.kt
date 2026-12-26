@@ -69,7 +69,7 @@ object WarkamApiClient {
     suspend fun pingHealth(baseUrl: String): Boolean = withContext(Dispatchers.IO) {
         try {
             val body = request(baseUrl, "/api/health", timeoutMs = 1200)
-            JSONObject(body).optString("status") == "ok"
+            JSONObject(body).let { it.optString("status") == "ok" && it.optString("product") == "WARKAM" }
         } catch (_: Exception) {
             false
         }

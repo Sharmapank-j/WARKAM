@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased integration branch
+
+Integrated the Compose workspace and profile hooks. Added a local Ollama model test, bounded chat history and stricter evidence gates. Automatic skill promotion is paused. Recipes require a separate user grant for writes.
+
+
 ## [0.1.1] - Unreleased
 
 ### Added

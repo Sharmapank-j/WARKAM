@@ -162,6 +162,7 @@ async fn serve_spa_or_fallback(uri: Uri) -> Response {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct RunTaskPayload {
+    history: Option<String>,
     objective: String,
     mode: Option<String>,
     #[serde(default)]
@@ -244,7 +245,10 @@ pub fn build_router(shared: SharedKernel) -> Router {
         // Backend JSON REST API (versioned contracts).
         .route("/api/health", get(api_health))
         .route("/api/status", get(api_status))
-        .route("/api/models/local", get(local_models).post(load_local_model))
+        .route(
+            "/api/models/local",
+            get(local_models).post(load_local_model),
+        )
         .route("/api/hardware", get(api_hardware))
         .route("/api/capabilities", get(api_capabilities))
         .route("/api/audit", get(api_audit))
@@ -533,6 +537,7 @@ async fn api_run_task(
         _ => payload.objective,
     };
     let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
+    req.history = payload.history.unwrap_or_default();
     req.mode = kernel.config.mode;
     req.budget.max_retries = kernel.config.max_retries;
     req.budget.max_context_bytes = kernel.config.default_context_budget_bytes;

@@ -435,3 +435,23 @@ async fn slice2_recipe_and_profile_context_budget_cap_work() {
 
     let _ = std::fs::remove_dir_all(&temp);
 }
+
+#[tokio::test]
+async fn unsupported_output_is_never_verified_or_promoted() {
+    let temp = std::env::temp_dir().join(format!("wk_fallback_{}", uuid::Uuid::new_v4()));
+    let cfg = WarkamConfig {
+        data_dir: temp.clone(),
+        workspace_root: temp.clone(),
+        disabled_providers: vec!["ollama-local".into(), "pocketnpu".into()],
+        ..WarkamConfig::default()
+    };
+    let mut kernel = WarkamKernel::initialize(cfg).await.expect("test kernel");
+    for objective in ["Write a story", "Calculate bad input"] {
+        let req = TaskRequest::simple(objective, temp.clone());
+        let result = kernel.execute_objective(req).await.expect("draft");
+        assert_eq!(result.proof.status, CompletionStatus::Unverified);
+        assert!(!result.proof.verification_gate_passed);
+        assert!(kernel.skills.skills.is_empty());
+    }
+    let _ = std::fs::remove_dir_all(temp);
+}

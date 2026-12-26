@@ -1,5 +1,10 @@
 # Capability Matrix (v0.1.0)
 
+## Unreleased integration branch
+
+Current limits override earlier coverage labels. The local Ollama picker lists installed models and tests a selection for this server session. No general model import, resident memory guarantee, or automatic cloud fallback is provided. Generated multidisciplinary briefs remain provisional.
+
+
 ## Built-in Native Tools (`warkam-capabilities`)
 
 | Capability ID | Risk | Sandbox | Status |

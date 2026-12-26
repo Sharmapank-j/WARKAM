@@ -148,8 +148,8 @@ impl InferenceAdapter for OllamaAdapter {
             display_name: "Ollama Local Server".to_string(),
             status: ImplementationStatus::Functional,
             local: is_loopback(&self.endpoint),
-            requires_network: false,
-            privacy_preserving: true,
+            requires_network: !is_loopback(&self.endpoint),
+            privacy_preserving: is_loopback(&self.endpoint),
             cost_per_1k_tokens_usd: 0.0,
             estimated_vram_mb: 0,
             estimated_latency_ms: 800,
@@ -414,10 +414,7 @@ impl PocketNpuAdapter {
     }
 
     fn is_local_endpoint(&self) -> bool {
-        self.endpoint
-            .as_deref()
-            .map(is_loopback)
-            .unwrap_or(true)
+        self.endpoint.as_deref().map(is_loopback).unwrap_or(true)
     }
 
     /// Probes local PocketNPU HTTP (`GET /health`) and/or configured CLI binary + GGUF model path.
@@ -475,7 +472,7 @@ impl PocketNpuAdapter {
 #[async_trait]
 impl InferenceAdapter for PocketNpuAdapter {
     fn descriptor(&self) -> ProviderDescriptor {
-        let local = self.cli_ready || self.is_local_endpoint();
+        let local = !self.http_ready || self.is_local_endpoint();
         ProviderDescriptor {
             id: "pocketnpu".to_string(),
             display_name: "PocketNPU Local Server".to_string(),

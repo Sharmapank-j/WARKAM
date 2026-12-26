@@ -31,16 +31,20 @@ const SettingsView = lazy(() => import("@/views/SettingsView").then((m) => ({ de
 export default function App() {
   const qc = useQueryClient();
   const { activeView, setActiveView, theme, accent, density, font, textSize } = useWarkamStore();
-  const [browserOnline, setBrowserOnline] = useState(
-    typeof navigator !== "undefined" ? navigator.onLine : true
-  );
+  const [systemDark, setSystemDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setSystemDark(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
 
   // Sync design tokens onto <html> root.
   useEffect(() => {
     const root = document.documentElement;
     const resolvedTheme =
       theme === "system"
-        ? window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? systemDark
           ? "dark"
           : "light"
         : theme;
@@ -49,15 +53,10 @@ export default function App() {
     root.dataset.density = density;
     root.dataset.font = font;
     root.dataset.textSize = textSize;
-  }, [theme, accent, density, font, textSize]);
+  }, [theme, accent, density, font, textSize, systemDark]);
 
   // Keyboard shortcuts: Alt+1..8 for core views.
   useEffect(() => {
-    const onOnline = () => setBrowserOnline(true);
-    const onOffline = () => setBrowserOnline(false);
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
-
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
         const map: Record<string, typeof activeView> = {
@@ -79,8 +78,6 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
       window.removeEventListener("keydown", onKey);
     };
   }, [setActiveView]);
@@ -100,7 +97,7 @@ export default function App() {
     },
   });
 
-  const online = browserOnline && !statusQuery.isError;
+  const online = !statusQuery.isError;
 
   const renderView = () => {
     switch (activeView) {
@@ -145,7 +142,7 @@ export default function App() {
 
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="flex h-screen w-screen overflow-hidden bg-bg text-text">
+      <div className="wk-window flex h-screen w-full overflow-hidden bg-bg text-text">
         <Sidebar status={statusQuery.data} />
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar status={statusQuery.data} online={online} />

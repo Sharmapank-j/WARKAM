@@ -138,14 +138,7 @@ impl IntelligentInferenceRouter {
                     continue;
                 }
             }
-            if !p.supported_capabilities.contains(&ctx.required_capability)
-                && !p
-                    .supported_capabilities
-                    .contains(&ModelCapabilityKind::Language)
-                && !p
-                    .supported_capabilities
-                    .contains(&ModelCapabilityKind::Deterministic)
-            {
+            if !p.supported_capabilities.contains(&ctx.required_capability) {
                 continue;
             }
 

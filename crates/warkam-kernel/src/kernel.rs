@@ -46,6 +46,7 @@ pub struct PlannedToolCall {
 
 #[derive(Debug, Clone)]
 pub struct TaskRequest {
+    pub history: String,
     pub objective: String,
     pub session_id: SessionId,
     pub mode: OperatingMode,
@@ -61,6 +62,7 @@ impl TaskRequest {
     pub fn simple(objective: impl Into<String>, workspace_root: PathBuf) -> Self {
         Self {
             objective: objective.into(),
+            history: String::new(),
             session_id: SessionId::new(),
             mode: OperatingMode::AutoAdaptive,
             granted_permissions: vec![
@@ -610,6 +612,20 @@ impl WarkamKernel {
                 pinned: true,
             },
         ];
+        // History is optional untrusted context. It never grants tools or changes the objective.
+        if !request.history.is_empty() && self.config.offline_only {
+            let history = PromptBoundaryGuard::wrap_untrusted(
+                "chat-history",
+                &request.history,
+                DataTrustLevel::ExternalUntrusted,
+            );
+            base_segments.push(ContextSegment {
+                layer: ContextLayer::CompressedExecutionHistory,
+                label: "previous_turns".into(),
+                content: history.bounded_content,
+                pinned: false,
+            });
+        }
         if !hybrid_hits.is_empty() {
             let summary: String = hybrid_hits
                 .iter()
@@ -854,7 +870,8 @@ impl WarkamKernel {
                         }
                         tool_outputs.push(post_ctx.output);
                         let idem_key = format!("{}:{node_id}", task.id.as_str());
-                        self.state_store.record_idempotency(idem_key, &res.summary)?;
+                        self.state_store
+                            .record_idempotency(idem_key, &res.summary)?;
                         self.emit(ExecutionEvent::new(
                             Some(task.id.clone()),
                             EventSeverity::Info,

@@ -1,5 +1,10 @@
 # Implementation Status (v0.1.0)
 
+## Unreleased integration branch
+
+The observer now requires linked verified evidence, holds oversight domains for review and prevents generated text from certifying itself. Exact arithmetic is checked against tool output. Other task types may return useful drafts or partial results. No professional approval workflow is implemented.
+
+
 Status taxonomy: `unimplemented` · `interface-only` · `experimental` · `functional` · `tested` · `validated`.
 
 Every entry below reflects actual code present in the workspace as of `v0.1.0`. Nothing is marked `validated` until externally benchmarked and field-tested beyond automated unit/integration tests.

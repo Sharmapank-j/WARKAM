@@ -1,5 +1,10 @@
 # Blockers & Open Inputs (`BLOCKERS.md`)
 
+## Unreleased integration branch
+
+Outstanding checks include local session authentication, durable action recovery, project isolation, packaged desktop launch, native model import, physical device QA, and independent review of the combined changes.
+
+
 | ID | Area | Severity | Details | Resolution / Next Step |
 | --- | --- | --- | --- | --- |
 | B-001 | PocketNPU Integration | Resolved (Scope Note) | Inspected `https://github.com/Sharmapank-j/pocketnpu` (`v0.1.1`, commit `2954dbc`, `Apache-2.0 OR MIT`; **143 passed, 1 ignored** on Windows host) and implemented live `PocketNpuAdapter` HTTP (`/health` + `/v1/chat/completions`) and CLI (`--json`) support. **Important honesty note:** upstream Qualcomm Hexagon HTP/QNN, OpenCL, CUDA, ROCm, and Metal remain `HardwarePresentProbeOnly` with zero NPU execution kernels; verified execution is CPU (ARM64 DotProd / x86-64 AVX2+FMA) plus experimental Vulkan 1.1 prefill. See [pocketnpu-audit.md](docs/architecture/pocketnpu-audit.md). | Optional: compile/deploy PocketNPU ARM64 binary on POCO X4 Pro / Realme P1 5G for on-device ADB benchmarks. |

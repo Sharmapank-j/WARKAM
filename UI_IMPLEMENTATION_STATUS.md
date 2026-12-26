@@ -1,5 +1,10 @@
 # WARKAM UI Implementation Status (`UI_IMPLEMENTATION_STATUS.md`)
 
+## Unreleased integration branch
+
+Open Models to refresh the local Ollama list, then load and test an installed model. Chat sends up to eight recent non-attachment turns as optional context in offline mode. New chat clears the conversation display. Persisted task records remain separate. Stop is runtime-wide and requires reset in Security.
+
+
 Taxonomy: `unimplemented` · `interface-only` · `experimental` · `functional` · `tested` · `validated`.  
 Primary web app lives in `web/` (React 18, TypeScript, Vite, Tailwind CSS, Radix UI / shadcn primitives, Zustand, TanStack Query, Lucide, bundled `@fontsource/inter` & `@fontsource/jetbrains-mono`, lazy Monaco Editor, lazy `xterm.js`).  
 Legacy zero-bundler fallback remains in `frontend/` and is served automatically only when `web/dist/` has not been built.

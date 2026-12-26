@@ -30,7 +30,17 @@ export class ApiError extends Error {
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
-  const body = await res.json().catch(() => ({}));
+  const json = res.headers.get("content-type")?.toLowerCase().includes("application/json");
+  const body = json ? await res.json().catch(() => null) : null;
+  if (!body || typeof body !== "object") {
+    throw new ApiError("Invalid server response. Check the WARKAM runtime and retry.", res.status);
+  }
+  if (res.ok && (
+    (path === "/api/status" && !Array.isArray(body.providers)) ||
+    (path === "/api/health" && typeof body.status !== "string") ||
+    (path === "/api/tasks" && init?.method === "POST" &&
+      (!body.task?.id || !body.proof?.status || typeof body.output_text !== "string"))
+  )) throw new ApiError("Incompatible runtime response. Check the server version.", res.status);
   if (!res.ok) {
     const msg =
       typeof (body as { error?: string }).error === "string"
@@ -42,6 +52,10 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const warkamApi = {
+  localModels: () => apiJson<{models: string[]}>("/api/models/local"),
+  loadModel: (name: string) => apiJson<{model: string}>("/api/models/local", {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name}),
+  }),
   health: () => apiJson<{ status: string; version: string; ui_bundle: string }>("/api/health"),
   status: () => apiJson<StatusResponse>("/api/status"),
   hardware: () => apiJson<HardwareResponse>("/api/hardware"),
@@ -57,6 +71,7 @@ export const warkamApi = {
     objective: string;
     mode?: string;
     preferred_provider?: string;
+    history?: string;
     intelligence_depth?: IntelligenceDepth;
     output_format?: OutputFormat;
   }) =>

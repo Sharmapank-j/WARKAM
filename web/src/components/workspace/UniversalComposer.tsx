@@ -153,7 +153,7 @@ export function UniversalComposer({
 
   const send = () => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || busy) return;
+    if ((!trimmed && attachments.length === 0) || busy || offline) return;
     onSubmit(trimmed);
     setText("");
   };
@@ -187,18 +187,18 @@ export function UniversalComposer({
       )}
 
       {/* Main Composer Card */}
-      <div className="rounded-card border border-border bg-surface p-2.5 transition-colors focus-within:border-accent/70">
+      <div className="wk-compose rounded-card border border-border bg-surface p-2.5 transition-colors focus-within:border-accent/70">
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               send();
             }
           }}
           rows={2}
-          placeholder="Ask, design, analyze, calculate, or orchestrate a task... (Enter to send)"
+          placeholder="Message warkam"
           aria-label="Objective composer"
           className="w-full resize-none bg-transparent px-1.5 py-1 text-sm text-text placeholder:text-muted/70 focus:outline-none"
         />
@@ -240,7 +240,7 @@ export function UniversalComposer({
               >
                 <option value="auto">Auto (adaptive routing)</option>
                 {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
+                  <option key={p.id} value={p.id} disabled={!p.available}>
                     {p.display_name} ({p.available ? "ready" : p.status})
                   </option>
                 ))}
@@ -270,7 +270,7 @@ export function UniversalComposer({
 
         {/* Composer Action Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="wk-tools flex flex-wrap items-center gap-1" data-open={showControls}>
             <input
               ref={fileRef}
               type="file"
@@ -351,6 +351,8 @@ export function UniversalComposer({
             <Button
               variant={showControls ? "secondary" : "ghost"}
               size="sm"
+              aria-expanded={showControls}
+              aria-label="More tools and response settings"
               onClick={() => setShowControls(!showControls)}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
