@@ -1237,7 +1237,9 @@ impl WarkamKernel {
                 infer_req.prompt = ctx.prompt;
             }
             if infer_req.prompt.len() > effective_context_budget {
-                return Err(WarkamError::BudgetExhausted("Final prompt too large".into()));
+                return Err(WarkamError::BudgetExhausted(
+                    "Final prompt too large".into(),
+                ));
             }
             self.emergency_stop.check("inference")?;
             self.gateway.infer_routed(&routing_ctx, &infer_req).await

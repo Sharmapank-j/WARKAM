@@ -114,6 +114,9 @@ if __name__ == "__main__":
                     except OSError:
                         time.sleep(0.1)
                 run_checks()
+                if os.getenv("CHECK_CHAT") == "1":
+                    from check_chat import check_chat
+                    check_chat(url)
             finally:
                 release.set()
                 proc.terminate()
