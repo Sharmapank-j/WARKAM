@@ -1,0 +1,20 @@
+schema_version = 1
+name = "workspace-audit"
+description = "Read-only workspace inventory and environment probe under PathGuard containment"
+default_profile = "balanced"
+mode = "auto_adaptive"
+objective_template = "Audit workspace directory '{{dir}}' and discover host capabilities"
+allow_write = false
+
+[default_vars]
+dir = "."
+
+[[steps]]
+capability_id = "fs.list"
+label = "List files in {{dir}}"
+args = { path = "{{dir}}" }
+
+[[steps]]
+capability_id = "env.probe_os"
+label = "Discover host OS environment"
+args = {}

@@ -11,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Component, Path as StdPath, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::Mutex;
 use warkam_cognition::{CreativeIntelligenceEngine, ScientificResearchEngine};
 use warkam_core::{
@@ -48,7 +48,20 @@ fn err_response(err: WarkamError) -> (StatusCode, Json<Value>) {
     (status, Json(json!({ "error": err.to_string() })))
 }
 
+static WEB_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
 fn find_web_dist_dir() -> Option<PathBuf> {
+    if let Some(dir) = WEB_DIR_OVERRIDE.get() {
+        if dir.join("index.html").is_file() {
+            return dir.canonicalize().ok();
+        }
+    }
+    if let Ok(env_dir) = std::env::var("WARKAM_WEB_DIR") {
+        let p = PathBuf::from(env_dir.trim());
+        if p.join("index.html").is_file() {
+            return p.canonicalize().ok();
+        }
+    }
     let candidates = [
         PathBuf::from("web/dist"),
         PathBuf::from("../web/dist"),
@@ -231,6 +244,7 @@ pub fn build_router(shared: SharedKernel) -> Router {
         // Backend JSON REST API (versioned contracts).
         .route("/api/health", get(api_health))
         .route("/api/status", get(api_status))
+        .route("/api/models/local", get(local_models).post(load_local_model))
         .route("/api/hardware", get(api_hardware))
         .route("/api/capabilities", get(api_capabilities))
         .route("/api/audit", get(api_audit))
@@ -264,9 +278,19 @@ pub fn build_router(shared: SharedKernel) -> Router {
         .with_state(shared)
 }
 
-pub async fn serve_http(kernel: WarkamKernel, bind: &str) -> Result<()> {
+pub async fn serve_http(kernel: WarkamKernel, bind: &str, web_dir: Option<PathBuf>) -> Result<()> {
+    if let Some(dir) = web_dir {
+        let _ = WEB_DIR_OVERRIDE.set(dir);
+    }
+    let addr = bind
+        .parse::<std::net::SocketAddr>()
+        .map_err(|_| WarkamError::Validation("Use a loopback IP and port".into()))?;
+    if !addr.ip().is_loopback() {
+        return Err(WarkamError::Unauthorized("Local connections only".into()));
+    }
+    let stop = kernel.emergency_stop.clone();
     let shared = Arc::new(Mutex::new(kernel));
-    let app = build_router(shared);
+    let app = build_router(shared).layer(axum::Extension(stop));
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|e| WarkamError::StorageError(format!("failed to bind {bind}: {e}")))?;
@@ -311,6 +335,12 @@ async fn api_status(State(k): State<SharedKernel>) -> Json<Value> {
         "contract_version": "v1",
         "backend": "rust-axum-modular-monolith",
         "frontend": ui_name,
+        "active_profile": kernel.config.active_profile,
+        "preferred_provider": kernel.config.preferred_provider,
+        "applied_patch": kernel.config.applied_patch,
+        "enabled_hooks": kernel.hooks.hook_ids(),
+        "disabled_capabilities": kernel.config.disabled_capabilities,
+        "disabled_providers": kernel.config.disabled_providers,
         "offline_only": kernel.config.offline_only,
         "privacy_strict": kernel.config.privacy_strict,
         "emergency_stop_active": kernel.emergency_stop.is_active(),
@@ -503,6 +533,10 @@ async fn api_run_task(
         _ => payload.objective,
     };
     let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
+    req.mode = kernel.config.mode;
+    req.budget.max_retries = kernel.config.max_retries;
+    req.budget.max_context_bytes = kernel.config.default_context_budget_bytes;
+    req.budget.max_cost_usd = kernel.config.default_cost_limit_usd;
     if let Some(m) = payload.mode {
         req.mode = crate::parse_mode(&m);
     } else if let Some(depth) = payload.intelligence_depth.as_deref() {
@@ -594,6 +628,9 @@ async fn api_delete_memory(State(k): State<SharedKernel>, Path(id): Path<String>
     if !removed {
         return Err(err_response(WarkamError::NotFound(format!("memory {id}"))));
     }
+    kernel.fulltext_index = warkam_knowledge::InMemoryFullTextStore::new();
+    kernel.vector_index = warkam_knowledge::InMemoryVectorStore::new(Some(64));
+    kernel.reindex_hybrid_stores().await.map_err(err_response)?;
     Ok((StatusCode::OK, Json(json!({ "deleted": true, "id": id }))))
 }
 
@@ -785,33 +822,41 @@ async fn api_research_draft(Json(payload): Json<ResearchDraftPayload>) -> ApiRes
 }
 
 async fn api_run_demo(State(k): State<SharedKernel>) -> ApiResult {
-    let mut kernel = k.lock().await;
+    let mut config = k.lock().await.config.clone();
     let temp = std::env::temp_dir().join(format!("warkam_api_demo_{}", uuid::Uuid::new_v4()));
-    let report = kernel
-        .run_milestone_suite(&temp)
-        .await
-        .map_err(err_response)?;
+    config.data_dir = temp.join("state");
+    config.workspace_root = temp.clone();
+    config.offline_only = true;
+    let result = async {
+        let mut isolated = WarkamKernel::initialize(config).await?;
+        isolated.run_milestone_suite(&temp).await
+    }
+    .await;
     let _ = std::fs::remove_dir_all(&temp);
+    let report = result.map_err(err_response)?;
     Ok((
         StatusCode::OK,
         Json(serde_json::to_value(report).unwrap_or_else(|_| json!({}))),
     ))
 }
 
-async fn api_get_emergency_stop(State(k): State<SharedKernel>) -> Json<Value> {
-    let kernel = k.lock().await;
-    Json(json!({ "active": kernel.emergency_stop.is_active() }))
+async fn api_get_emergency_stop(
+    axum::Extension(stop): axum::Extension<warkam_security::EmergencyStop>,
+) -> Json<Value> {
+    Json(json!({ "active": stop.is_active() }))
 }
 
 async fn api_set_emergency_stop(
+    axum::Extension(stop): axum::Extension<warkam_security::EmergencyStop>,
     State(k): State<SharedKernel>,
     Json(payload): Json<EmergencyStopPayload>,
 ) -> ApiResult {
-    let kernel = k.lock().await;
     if payload.active {
-        kernel.emergency_stop.trigger();
-    } else {
-        kernel.emergency_stop.reset();
+        stop.trigger();
+    }
+    let kernel = k.lock().await;
+    if !payload.active {
+        stop.reset();
     }
     kernel
         .audit
@@ -827,4 +872,72 @@ async fn api_set_emergency_stop(
         StatusCode::OK,
         Json(json!({ "active": kernel.emergency_stop.is_active() })),
     ))
+}
+
+#[derive(Deserialize)]
+struct LocalModel {
+    name: String,
+}
+
+fn local_adapter(kernel: &WarkamKernel) -> Result<warkam_inference::OllamaAdapter> {
+    let cfg = &kernel.config;
+    if cfg.disabled_providers.iter().any(|id| id == "ollama-local") {
+        return Err(WarkamError::PolicyViolation("Ollama is disabled".into()));
+    }
+    Ok(warkam_inference::OllamaAdapter::new(
+        cfg.ollama_endpoint.clone(),
+        String::new(),
+        true,
+    ))
+}
+
+async fn local_models(State(k): State<SharedKernel>) -> ApiResult {
+    let kernel = k.lock().await;
+    let mut adapter = local_adapter(&kernel).map_err(err_response)?;
+    drop(kernel);
+    let names = adapter.probe().await;
+    Ok((StatusCode::OK, Json(json!({ "models": names }))))
+}
+
+async fn load_local_model(
+    State(k): State<SharedKernel>,
+    Json(input): Json<LocalModel>,
+) -> ApiResult {
+    use warkam_inference::{InferenceAdapter, InferenceRequest, ModelCapabilityKind};
+
+    let mut kernel = k.lock().await;
+    let stop = kernel.emergency_stop.clone();
+    stop.check("load model").map_err(err_response)?;
+    let mut adapter = local_adapter(&kernel).map_err(err_response)?;
+    if !adapter.probe().await.contains(&input.name) {
+        return Err(err_response(WarkamError::NotFound(
+            "Choose an installed local model".into(),
+        )));
+    }
+    adapter.model_name = input.name.clone();
+    let probe = InferenceRequest {
+        objective: "Connection test".into(),
+        prompt: "Reply with OK".into(),
+        disciplines: vec![],
+        required_capability: ModelCapabilityKind::Language,
+        max_tokens: 8,
+        temperature: 0.0,
+    };
+    let reply = tokio::select! {
+        result = adapter.infer(&probe) => result.map_err(err_response)?,
+        _ = async {
+            while !stop.is_active() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        } => return Err(err_response(WarkamError::EmergencyStop("Stopped".into()))),
+    };
+    if reply.output_text.trim().is_empty() {
+        return Err(err_response(WarkamError::Validation(
+            "Local model returned no text".into(),
+        )));
+    }
+    stop.check("select model").map_err(err_response)?;
+    kernel.gateway.set_local_model(adapter);
+    kernel.config.ollama_model = Some(input.name.clone());
+    Ok((StatusCode::OK, Json(json!({ "model": input.name }))))
 }

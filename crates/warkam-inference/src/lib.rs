@@ -10,8 +10,8 @@ pub use adapters::{
     MlcLlmAdapter, OllamaAdapter, OpenAiCompatAdapter, PocketNpuAdapter,
 };
 pub use gateway::{
-    InferenceAdapter, InferenceRequest, InferenceResponse, IntelligentInferenceRouter,
-    ModelCapabilityKind, ProviderDescriptor, RoutingContext, RoutingDecision,
-    UniversalModelGateway,
+    verify_adapter_descriptor, InferenceAdapter, InferenceRequest, InferenceResponse,
+    IntelligentInferenceRouter, ModelCapabilityKind, ProviderDescriptor, ProviderRegistry,
+    RoutingContext, RoutingDecision, UniversalModelGateway,
 };
 pub use math::eval_math_expression;

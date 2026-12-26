@@ -6,7 +6,7 @@ Every entry below reflects actual code present in the workspace as of `v0.1.0`. 
 
 | # | Subsystem | Crate | Status | Notes |
 | --- | --- | --- | --- | --- |
-| 1 | Unified Intelligence Kernel | `warkam-kernel` | tested | End-to-end 12-stage orchestration, hybrid RRF search, prompt-injection isolation, rollback/cancel, 7 milestone scenarios |
+| 1 | Unified Intelligence Kernel | `warkam-kernel` | tested | End-to-end 12-stage orchestration, `ProviderRegistry`, `HookRegistry` (`PreTool`/`PostTool`/`PreModel`/`PostVerify`), hybrid RRF search, prompt-injection isolation, rollback/cancel, 7 milestone scenarios |
 | 2 | Universal Observer Engine | `warkam-observer` | tested | Task observer, hierarchical sub-observer, 7 dimensions, hard gates, loop detection, meta-observer |
 | 3 | Meta-Control Engine | `warkam-kernel` | tested | Reconciles observer, budget, risk, DAG preconditions, and retry/recompilation |
 | 4 | Adaptive Harness Compiler | `warkam-kernel` | tested | Compiles, extracts safe deterministic math calls, and increments revision on retry |
@@ -16,11 +16,11 @@ Every entry below reflects actual code present in the workspace as of `v0.1.0`. 
 | 8 | Multidisciplinary Fusion | `warkam-cognition` | tested | Shared constraints & cross-domain tension integration |
 | 9 | Intelligent Reasoning Router | `warkam-cognition` | tested | Selects across all 14 `ReasoningStrategy` variants |
 | 10 | Adaptive Execution Graph | `warkam-cognition` | tested | Sequential DAG execution with revision & idempotency keys |
-| 11 | Universal Model Gateway | `warkam-inference` | tested | Deterministic, live-verified Ollama (`qwen2.5:1.5b`), experimental PocketNPU (`Sharmapank-j/pocketnpu` v0.1.1 HTTP/CLI), OpenAI HTTP/1.1 adapter with byte-safe chunk decoding, stubs for native FFI/MLC/mesh |
+| 11 | Universal Model Gateway | `warkam-inference` | tested | `ProviderRegistry` seam + descriptor verifier, Deterministic, live-verified Ollama (`qwen2.5:1.5b`), experimental PocketNPU (`Sharmapank-j/pocketnpu` v0.1.1 HTTP/CLI), OpenAI HTTP/1.1 adapter with byte-safe chunk decoding, stubs for native FFI/MLC/mesh |
 | 12 | Intelligent Inference Router | `warkam-inference` | tested | Tier-aware multi-factor scoring (`Deterministic` vs `SmallLocal`+), privacy, offline, cost=0, VRAM, history |
 | 13 | Universal Capability Graph | `warkam-capabilities` | tested | 10 built-in typed versioned manifests + gap detection |
 | 14 | Capability Acquisition Engine | `warkam-capabilities` | experimental | 10-stage lifecycle state machine; automatic download/synthesis pending |
-| 15 | Universal Tool Engine | `warkam-capabilities` | tested | Sandboxed fs/sha256/math/json/text/env/flaky tools + MCP JSON-RPC 2.0 stdio server (`warkam mcp-serve`) |
+| 15 | Universal Tool Engine | `warkam-capabilities` | tested | `ToolProvider` + `WorkspaceSandboxRunner` (`SandboxRunner`) seams, sandboxed fs/sha256/math/json/text/env/flaky tools + MCP JSON-RPC 2.0 stdio server (`warkam mcp-serve`) |
 | 16 | Programmatic Execution Engine | `warkam-capabilities` | tested | Compiled sequential deterministic tool pipelines |
 | 17 | Context Virtualization Engine | `warkam-knowledge` | tested | 8-layer budget, dedup, compaction, cache prefix SHA-256 |
 | 18 | Hierarchical Memory Engine | `warkam-knowledge` | tested | 11 memory classes + inspect/correct/delete/export/retention |

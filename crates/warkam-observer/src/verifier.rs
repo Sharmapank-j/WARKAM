@@ -335,20 +335,22 @@ impl UniversalVerificationEngine {
         let criteria_verified = task
             .acceptance_criteria
             .iter()
-            .filter(|c| c.verified)
+            .filter(|c| {
+                c.verified
+                    && c.evidence_id
+                        .as_ref()
+                        .is_some_and(|id| verified_evidence.contains(id))
+            })
             .count();
         let verification_gate_passed = criteria_total > 0
             && criteria_verified == criteria_total
             && !verified_evidence.is_empty();
 
-        let status = if awaiting_auth {
-            CompletionStatus::AwaitingAuthorization
-        } else if blocked_reason.is_some() || !safety_gate_passed {
+        let status = if blocked_reason.is_some() || !safety_gate_passed {
             CompletionStatus::Blocked
-        } else if verification_gate_passed && task.risk_classification < RiskLevel::Critical {
-            CompletionStatus::VerifiedComplete
-        } else if task.risk_classification == RiskLevel::Critical
-            && task.domain_policy.requires_human_oversight()
+        } else if awaiting_auth
+            || task.risk_classification == RiskLevel::Critical
+            || task.domain_policy.requires_human_oversight()
         {
             CompletionStatus::AwaitingAuthorization
         } else if verification_gate_passed {

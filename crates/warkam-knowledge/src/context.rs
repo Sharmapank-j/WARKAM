@@ -65,7 +65,11 @@ impl ContextVirtualizationEngine {
             } else if seg.pinned || seg.layer <= ContextLayer::CurrentObjective {
                 // Always retain core protected/objective layers (byte-safe UTF-8 truncation).
                 let allow = budget_bytes.saturating_sub(used_bytes);
-                if allow > 0 && seg.content.len() > allow {
+                if allow == 0 {
+                    dropped_count += 1;
+                    continue;
+                }
+                if seg.content.len() > allow {
                     seg.content = truncate_to_utf8_bytes(&seg.content, allow).to_string();
                     compacted_count += 1;
                 }
@@ -124,6 +128,19 @@ fn truncate_to_utf8_bytes(s: &str, max_bytes: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_content_cannot_overrun_exhausted_budget() {
+        let segment = ContextSegment {
+            layer: ContextLayer::CurrentObjective,
+            label: "input".into(),
+            content: "abc".into(),
+            pinned: true,
+        };
+        let ctx = ContextVirtualizationEngine::build(vec![segment], 0);
+        assert!(ctx.included.is_empty());
+        assert_eq!(ctx.used_bytes, 0);
+    }
 
     #[test]
     fn enforces_strict_byte_budget_on_multibyte_unicode() {

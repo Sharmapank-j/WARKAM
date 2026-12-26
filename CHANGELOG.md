@@ -3,8 +3,14 @@
 ## [0.1.1] - Unreleased
 
 ### Added
+- **Definition seams & provider decoupling (`warkam-core`, `warkam-capabilities`, `warkam-inference`, `warkam-kernel`):** Added pure definition traits (`ToolProvider`, `SandboxRunner`, `EnvironmentAdapter`, `VerifierPolicy`, `LifecycleHook`), `WorkspaceSandboxRunner`, `ProviderRegistry`, `verify_adapter_descriptor`, and `WarkamKernel::initialize_with_providers` to replace hardcoded adapter construction in the kernel and honor `disabled_providers` (retaining `deterministic-local` as offline fallback).
+- **Lifecycle hook pipeline (`warkam-kernel`):** Added `HookRegistry` (`ArgValidationHook`, `SecretRedactionHook`, `TelemetryMetricsHook`) executing deterministically across `PreTool` (immediate deny before tool execution without retries, emitting `EventKind::HookRejected` + audit log), `PostTool` (redacting secret token patterns before evidence/context storage), `PreModel`, and `PostVerify`.
+- **Declarative profiles, recipes, and non-weakening patches (`warkam-core`, `profiles/`, `recipes/`, `warkam-cli`, `api.rs`):** Added `CapabilityBundle`, `HarnessProfile` (6 builtins + `profiles/*.toml`), `HarnessRecipe` (`--recipe` / `--var` template interpolation), `HarnessPatch` (`--patch` and automatic `patch.toml` discovery, omitting all `ProtectedPolicyKernel`/`PermissionEngine`/`PathGuard`/`AuditLedger`/Observer hard-gate overrides), `warkam --profile`/`--patch` CLI flags, context-budget capping, and `GET /api/status` profile/hook fields.
 - **Experimental Android on-device inference:** Add a model selector for pinned Qwen2.5 0.5B Instruct GGUF Q4_K_M/Q5_K_M/Q8_0 files, explicit HTTPS downloads with size/SHA-256 verification, live device RAM/storage display, and the PocketNPU ARM64 CLI. The Q4_K_M path was smoke-tested through the WARKAM CLI on POCO X4 Pro and selected `pocketnpu`; this does not establish performance or answer quality. Retain the deterministic offline harness path and disclose that model file size is not runtime memory use.
 - **CLI provider selection:** Add `warkam run --provider` to set the preferred inference provider for an objective.
+
+### Fixed
+- **Deterministic arithmetic phrasing:** Allow `DeterministicEngine` to strip `" deterministically ..."` label suffixes from recipe objectives (such as `recipes/math_verify.toml`) so verified math objectives no longer report false parsing errors when `[ActiveWorkingContext]` already computed the result.
 
 ## [0.1.0] - 2026-12-23
 

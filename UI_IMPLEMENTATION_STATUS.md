@@ -33,7 +33,7 @@ Legacy zero-bundler fallback remains in `frontend/` and is served automatically 
 | --- | --- | --- | --- |
 | Tauri 2 Desktop | `desktop/src-tauri/` | interface-only | Valid config pointing to `../../web/dist` with loopback CSP; excluded from root Cargo workspace so pure-Rust/Android builds stay clean |
 | Responsive Mobile Web | `web/` | functional | Collapsible slide-over drawer, responsive grids, voice-first button (where Web Speech exists), tested across desktop/tablet/mobile viewports |
-| Native Android (Kotlin/Compose) | `docs/development/mobile-ui-evaluation.md` | unimplemented | Evaluation documented; planned for `v0.6` alongside PocketNPU/JNI & ADB tests |
+| Native Android (Kotlin/Compose) | `android/` | experimental | Standalone ARM64 APK bundling `libwarkam_server.so` + `web/dist/` inside loopback-only `WebView` + native Compose `Pulse` (Battery/Thermal/RAM + E-Stop) & `Device` tabs, Share Sheet, Quick Settings Tile, Home Widget, and foreground service; debug-signed (no release keystore yet); out-of-track Java lab PoC remains in `android/experimental/` |
 | Native iOS/iPadOS (SwiftUI) | `docs/development/mobile-ui-evaluation.md` | unimplemented | Evaluation documented; responsive web validated for iPad compatibility first |
 
 ## 3. Not Production-Ready Yet
