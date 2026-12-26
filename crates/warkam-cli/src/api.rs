@@ -832,6 +832,7 @@ async fn api_run_demo(State(k): State<SharedKernel>) -> ApiResult {
     config.data_dir = temp.join("state");
     config.workspace_root = temp.clone();
     config.offline_only = true;
+    config.preferred_provider = Some("deterministic-local".into());
     let result = async {
         let mut isolated = WarkamKernel::initialize(config).await?;
         isolated.run_milestone_suite(&temp).await

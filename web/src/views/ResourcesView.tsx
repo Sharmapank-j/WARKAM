@@ -51,7 +51,7 @@ export function ResourcesView() {
             />
             <MeterBar
               label="RAM Used"
-              valueText={`${formatBytesMb(snap.total_ram_mb - snap.free_ram_mb)} / ${formatBytesMb(snap.total_ram_mb)}`}
+              valueText={snap.total_ram_mb ? `${formatBytesMb(snap.total_ram_mb - snap.free_ram_mb)} / ${formatBytesMb(snap.total_ram_mb)}` : "unavailable"}
               percent={ramPct}
             />
             <MeterBar
@@ -107,7 +107,7 @@ export function ResourcesView() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted">Network State</span>
-                  <Badge variant="outline">{snap.network_available ? "online" : "offline"}</Badge>
+                  <Badge variant="outline">{snap.network_available ? "online" : "unconfirmed"}</Badge>
                 </div>
               </CardContent>
             </Card>

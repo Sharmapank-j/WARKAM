@@ -12,11 +12,14 @@ export function BrowserView() {
 
   const navigate = () => {
     const trimmed = urlInput.trim();
-    if (trimmed.startsWith("/") || trimmed.startsWith("http://127.0.0.1") || trimmed.startsWith("http://localhost")) {
+    let candidate: URL;
+    try { candidate = new URL(trimmed, window.location.href); }
+    catch { setWarning("Enter a valid local address."); return; }
+    if (candidate.origin === window.location.origin && !candidate.username && !candidate.password) {
       setWarning(null);
-      setActiveUrl(trimmed);
+      setActiveUrl(candidate.href);
     } else {
-      setWarning("Offline-first sandbox allows local routes (/, /api/*, localhost) only. External Playwright browser automation requires an authorized backend connector.");
+      setWarning("Only the current local runtime can be previewed. External Playwright browser automation requires an authorized backend connector.");
     }
   };
 

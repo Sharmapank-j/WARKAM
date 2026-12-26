@@ -208,6 +208,11 @@ impl InferenceAdapter for OllamaAdapter {
             .and_then(|c| c.as_str())
             .unwrap_or("")
             .to_string();
+        if content.trim().is_empty() || val["model"].as_str() != Some(self.model_name.as_str()) {
+            return Err(WarkamError::Validation(
+                "Expected a nonempty reply from the selected Ollama model".into(),
+            ));
+        }
         Ok(InferenceResponse {
             provider_id: "ollama-local".to_string(),
             model_name: self.model_name.clone(),
