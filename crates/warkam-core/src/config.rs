@@ -79,6 +79,30 @@ pub struct WarkamConfig {
     #[serde(default)]
     pub pocketnpu_model: Option<PathBuf>,
     pub allow_privileged_actions: bool,
+    #[serde(default = "default_active_profile")]
+    pub active_profile: String,
+    #[serde(default)]
+    pub preferred_provider: Option<String>,
+    #[serde(default)]
+    pub disabled_capabilities: Vec<String>,
+    #[serde(default)]
+    pub disabled_providers: Vec<String>,
+    #[serde(default = "default_enabled_hooks")]
+    pub enabled_hooks: Vec<String>,
+    #[serde(default)]
+    pub applied_patch: Option<String>,
+}
+
+fn default_active_profile() -> String {
+    "balanced".to_string()
+}
+
+fn default_enabled_hooks() -> Vec<String> {
+    vec![
+        "arg_guard".to_string(),
+        "secret_redactor".to_string(),
+        "metrics".to_string(),
+    ]
 }
 
 impl Default for WarkamConfig {
@@ -101,6 +125,12 @@ impl Default for WarkamConfig {
             pocketnpu_binary: None,
             pocketnpu_model: None,
             allow_privileged_actions: false,
+            active_profile: default_active_profile(),
+            preferred_provider: None,
+            disabled_capabilities: Vec::new(),
+            disabled_providers: Vec::new(),
+            enabled_hooks: default_enabled_hooks(),
+            applied_patch: None,
         }
     }
 }
@@ -148,6 +178,12 @@ impl WarkamConfig {
             let trimmed = model.trim();
             if !trimmed.is_empty() {
                 self.pocketnpu_model = Some(PathBuf::from(trimmed));
+            }
+        }
+        if let Ok(prof) = std::env::var("WARKAM_PROFILE") {
+            let trimmed = prof.trim();
+            if !trimmed.is_empty() {
+                self.active_profile = trimmed.to_string();
             }
         }
     }

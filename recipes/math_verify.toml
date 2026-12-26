@@ -1,0 +1,16 @@
+schema_version = 1
+name = "math-verify"
+description = "Deterministic arithmetic verification grounded by compute.eval_math and proof-of-completion"
+default_profile = "minimal"
+mode = "quick"
+objective_template = "Calculate {{expr}} deterministically for {{label}}"
+allow_write = false
+
+[default_vars]
+expr = "12 * (8 + 4)"
+label = "verification"
+
+[[steps]]
+capability_id = "compute.eval_math"
+label = "Evaluate {{expr}}"
+args = { expr = "{{expr}}" }

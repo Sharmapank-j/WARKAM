@@ -4,12 +4,13 @@ mod api;
 
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use warkam_capabilities::McpServer;
 use warkam_core::{
-    canonical_subsystems, EpistemicStatus, MemoryId, OperatingMode, PermissionScope, Result,
-    TaskId, WarkamConfig, WarkamError, CURRENT_VERSION, GENERATION, PRODUCT_NAME,
-    TARGET_MATURE_VERSION,
+    apply_profile_and_patch, canonical_subsystems, EpistemicStatus, HarnessPatch, HarnessProfile,
+    HarnessRecipe, MemoryId, OperatingMode, PermissionScope, Result, TaskId, WarkamConfig,
+    WarkamError, CURRENT_VERSION, GENERATION, PRODUCT_NAME, TARGET_MATURE_VERSION,
 };
 use warkam_environment::{
     default_android_evaluation, default_ecosystem_apps, EnvironmentDiscovery,
@@ -24,6 +25,18 @@ use warkam_resources::{ElasticIntelligenceEngine, HardwareTelemetryCollector};
 struct Cli {
     #[arg(long, default_value = ".warkam")]
     data_dir: PathBuf,
+    #[arg(
+        long,
+        global = true,
+        help = "Harness profile name or .toml/.json path (e.g. minimal, research, balanced)"
+    )]
+    profile: Option<String>,
+    #[arg(
+        long,
+        global = true,
+        help = "Explicit user overlay patch.toml/.json path"
+    )]
+    patch: Option<PathBuf>,
     #[command(subcommand)]
     command: Commands,
 }
@@ -59,9 +72,13 @@ enum Commands {
     },
     /// Execute an objective through the unified kernel vertical slice.
     Run {
-        objective: String,
-        #[arg(long, default_value = "auto_adaptive")]
-        mode: String,
+        #[arg(required_unless_present = "recipe")]
+        objective: Option<String>,
+        #[arg(
+            long,
+            help = "Override operating mode (quick, balanced, deep, research, offline, ...)"
+        )]
+        mode: Option<String>,
         #[arg(long, default_value = ".")]
         workspace: PathBuf,
         #[arg(long)]
@@ -75,6 +92,17 @@ enum Commands {
             help = "Prefer an eligible inference provider (for example: pocketnpu)"
         )]
         provider: Option<String>,
+        #[arg(
+            long,
+            help = "Reusable recipe name or .toml/.json path (e.g. math_verify)"
+        )]
+        recipe: Option<String>,
+        #[arg(
+            long = "var",
+            value_name = "KEY=VALUE",
+            help = "Variable override for --recipe (repeatable)"
+        )]
+        vars: Vec<String>,
     },
     /// Execute all 7 mandatory v0.1 milestone verification scenarios.
     Demo {
@@ -157,13 +185,70 @@ pub(crate) fn parse_mode(s: &str) -> OperatingMode {
     }
 }
 
-fn build_config(data_dir: PathBuf) -> WarkamConfig {
+fn parse_vars(raw_vars: &[String]) -> Result<HashMap<String, String>> {
+    let mut map = HashMap::new();
+    for entry in raw_vars {
+        let Some((k, v)) = entry.split_once('=') else {
+            return Err(WarkamError::Validation(format!(
+                "invalid --var '{entry}'; expected KEY=VALUE"
+            )));
+        };
+        map.insert(k.trim().to_string(), v.to_string());
+    }
+    Ok(map)
+}
+
+fn build_config(
+    data_dir: PathBuf,
+    workspace_hint: &Path,
+    profile_arg: Option<&str>,
+    patch_arg: Option<&Path>,
+) -> Result<WarkamConfig> {
     let mut cfg = WarkamConfig {
-        data_dir,
+        data_dir: data_dir.clone(),
         ..WarkamConfig::default()
     };
     cfg.apply_env_overrides();
-    cfg
+
+    let requested_profile = profile_arg.map(str::to_string).or_else(|| {
+        let env_p = cfg.active_profile.trim();
+        if env_p.is_empty() || env_p == "balanced" {
+            None
+        } else {
+            Some(env_p.to_string())
+        }
+    });
+    let resolved_profile = match requested_profile {
+        Some(name) => Some(HarnessProfile::resolve(&name, workspace_hint, &data_dir)?),
+        None => Some(HarnessProfile::resolve(
+            "balanced",
+            workspace_hint,
+            &data_dir,
+        )?),
+    };
+    let (resolved_patch, patch_source) = if let Some(path) = patch_arg {
+        (
+            Some(HarnessPatch::from_file(path)?),
+            Some(path.display().to_string()),
+        )
+    } else if let Some((found_path, p)) = HarnessPatch::discover_default(workspace_hint, &data_dir)?
+    {
+        (Some(p), Some(found_path.display().to_string()))
+    } else {
+        (None, None)
+    };
+    apply_profile_and_patch(
+        &mut cfg,
+        resolved_profile.as_ref(),
+        resolved_patch.as_ref(),
+        patch_source,
+    );
+    let explicit_profile_id = profile_arg.map(|_| cfg.active_profile.clone());
+    cfg.apply_env_overrides();
+    if let Some(pid) = explicit_profile_id {
+        cfg.active_profile = pid;
+    }
+    Ok(cfg)
 }
 
 #[tokio::main]
@@ -194,7 +279,13 @@ async fn run_cli() -> Result<()> {
             }
         }
         Commands::Status => {
-            let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            let cfg = build_config(
+                cli.data_dir,
+                Path::new("."),
+                cli.profile.as_deref(),
+                cli.patch.as_deref(),
+            )?;
+            let kernel = WarkamKernel::initialize(cfg).await?;
             let audit_len = kernel.audit.verify_chain()?;
             let out = json!({
                 "product": PRODUCT_NAME,
@@ -202,6 +293,12 @@ async fn run_cli() -> Result<()> {
                 "version": CURRENT_VERSION,
                 "backend": "rust-axum-modular-monolith (crates/)",
                 "frontend": "static-html-css-js (frontend/)",
+                "active_profile": kernel.config.active_profile,
+                "preferred_provider": kernel.config.preferred_provider,
+                "applied_patch": kernel.config.applied_patch,
+                "enabled_hooks": kernel.hooks.hook_ids(),
+                "disabled_capabilities": kernel.config.disabled_capabilities,
+                "disabled_providers": kernel.config.disabled_providers,
                 "emergency_stop_active": kernel.emergency_stop.is_active(),
                 "audit_chain_verified": true,
                 "audit_chain_entries": audit_len,
@@ -238,14 +335,26 @@ async fn run_cli() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
         Commands::Capabilities => {
-            let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            let cfg = build_config(
+                cli.data_dir,
+                Path::new("."),
+                cli.profile.as_deref(),
+                cli.patch.as_deref(),
+            )?;
+            let kernel = WarkamKernel::initialize(cfg).await?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(kernel.capabilities.list())?
             );
         }
         Commands::Audit => {
-            let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            let cfg = build_config(
+                cli.data_dir,
+                Path::new("."),
+                cli.profile.as_deref(),
+                cli.patch.as_deref(),
+            )?;
+            let kernel = WarkamKernel::initialize(cfg).await?;
             let verified = kernel.audit.verify_chain()?;
             let entries = kernel.audit.read_all()?;
             let tail: Vec<_> = entries.iter().rev().take(15).cloned().collect();
@@ -257,7 +366,13 @@ async fn run_cli() -> Result<()> {
             );
         }
         Commands::Tasks { action } => {
-            let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            let cfg = build_config(
+                cli.data_dir,
+                Path::new("."),
+                cli.profile.as_deref(),
+                cli.patch.as_deref(),
+            )?;
+            let kernel = WarkamKernel::initialize(cfg).await?;
             match action {
                 TaskAction::List => println!(
                     "{}",
@@ -284,7 +399,13 @@ async fn run_cli() -> Result<()> {
             }
         }
         Commands::Memory { action } => {
-            let mut kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            let cfg = build_config(
+                cli.data_dir,
+                Path::new("."),
+                cli.profile.as_deref(),
+                cli.patch.as_deref(),
+            )?;
+            let mut kernel = WarkamKernel::initialize(cfg).await?;
             match action {
                 MemoryAction::List => println!(
                     "{}",
@@ -327,7 +448,13 @@ async fn run_cli() -> Result<()> {
             }
         }
         Commands::Knowledge { action } => {
-            let mut kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            let cfg = build_config(
+                cli.data_dir,
+                Path::new("."),
+                cli.profile.as_deref(),
+                cli.patch.as_deref(),
+            )?;
+            let mut kernel = WarkamKernel::initialize(cfg).await?;
             match action {
                 KnowledgeAction::List => {
                     println!("{}", serde_json::to_string_pretty(&kernel.knowledge.nodes)?)
@@ -378,14 +505,62 @@ async fn run_cli() -> Result<()> {
             tool,
             args_json,
             provider,
+            recipe,
+            vars,
         } => {
-            let mut kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
-            let mut req = TaskRequest::simple(objective, workspace.clone());
-            req.mode = parse_mode(&mode);
-            req.preferred_provider = provider;
-            if allow_write {
+            let rendered_recipe = if let Some(ref r_name) = recipe {
+                let parsed_vars = parse_vars(&vars)?;
+                let loaded = HarnessRecipe::resolve(r_name, &workspace, &cli.data_dir)?;
+                Some(loaded.render(&parsed_vars)?)
+            } else {
+                None
+            };
+            let effective_profile = cli
+                .profile
+                .as_deref()
+                .or_else(|| rendered_recipe.as_ref().and_then(|r| r.profile.as_deref()));
+            let cfg = build_config(
+                cli.data_dir,
+                &workspace,
+                effective_profile,
+                cli.patch.as_deref(),
+            )?;
+            let mut kernel = WarkamKernel::initialize(cfg).await?;
+
+            let effective_objective = match (objective, &rendered_recipe) {
+                (Some(obj), _) => obj,
+                (None, Some(r)) => r.objective.clone(),
+                (None, None) => {
+                    return Err(WarkamError::Validation(
+                        "either <OBJECTIVE> or --recipe must be specified".into(),
+                    ))
+                }
+            };
+            let mut req = TaskRequest::simple(effective_objective, workspace.clone());
+            req.mode = match mode.as_deref() {
+                Some(m) => parse_mode(m),
+                None => rendered_recipe
+                    .as_ref()
+                    .and_then(|r| r.mode)
+                    .unwrap_or(kernel.config.mode),
+            };
+            req.preferred_provider = provider.or_else(|| kernel.config.preferred_provider.clone());
+            req.budget.max_retries = kernel.config.max_retries;
+            req.budget.max_context_bytes = kernel.config.default_context_budget_bytes;
+            req.budget.max_cost_usd = kernel.config.default_cost_limit_usd;
+
+            if allow_write || rendered_recipe.as_ref().is_some_and(|r| r.allow_write) {
                 req.granted_permissions
                     .push(PermissionScope::FsWrite(workspace));
+            }
+            if let Some(ref rendered) = rendered_recipe {
+                for step in &rendered.steps {
+                    req.planned_tools.push(PlannedToolCall {
+                        capability_id: step.capability_id.clone(),
+                        label: step.label.clone(),
+                        args: step.args.clone(),
+                    });
+                }
             }
             if let Some(cap) = tool {
                 let args: Value = match args_json {
@@ -402,7 +577,13 @@ async fn run_cli() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&outcome)?);
         }
         Commands::Demo { workspace } => {
-            let mut kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            let cfg = build_config(
+                cli.data_dir,
+                &workspace,
+                cli.profile.as_deref(),
+                cli.patch.as_deref(),
+            )?;
+            let mut kernel = WarkamKernel::initialize(cfg).await?;
             let report = kernel.run_milestone_suite(&workspace).await?;
             println!("{}", serde_json::to_string_pretty(&report)?);
             if report.passed != report.total {
@@ -416,7 +597,13 @@ async fn run_cli() -> Result<()> {
             workspace,
             allow_write,
         } => {
-            let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            let cfg = build_config(
+                cli.data_dir,
+                &workspace,
+                cli.profile.as_deref(),
+                cli.patch.as_deref(),
+            )?;
+            let kernel = WarkamKernel::initialize(cfg).await?;
             let mut perms = vec![
                 PermissionScope::FsRead(workspace.clone()),
                 PermissionScope::EnvironmentDiscover,
@@ -428,7 +615,13 @@ async fn run_cli() -> Result<()> {
             server.serve_stdio()?;
         }
         Commands::Serve { bind } => {
-            let kernel = WarkamKernel::initialize(build_config(cli.data_dir)).await?;
+            let cfg = build_config(
+                cli.data_dir,
+                Path::new("."),
+                cli.profile.as_deref(),
+                cli.patch.as_deref(),
+            )?;
+            let kernel = WarkamKernel::initialize(cfg).await?;
             api::serve_http(kernel, &bind).await?;
         }
     }

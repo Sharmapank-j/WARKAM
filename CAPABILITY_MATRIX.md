@@ -40,6 +40,16 @@
 | LanceDB / pgvector | interface-only | `VectorStoreBackend` trait defined |
 | Tantivy | interface-only | `FullTextStoreBackend` trait defined |
 
+## Definition Seams, Profiles, Recipes & Lifecycle Hooks
+
+| Component | Module | Status | Notes |
+| --- | --- | --- | --- |
+| `ToolProvider` & `WorkspaceSandboxRunner` (`SandboxRunner`) | `warkam-core`, `warkam-capabilities` | tested | Pure-Rust provider/consumer decoupling; `PathGuard` + `PermissionEngine` always enforced |
+| `ProviderRegistry` & `verify_adapter_descriptor` | `warkam-inference` | tested | Dynamic inference adapter registration honoring `disabled_providers` (keeping `deterministic-local` safety fallback) |
+| `EnvironmentAdapter` & `VerifierPolicy` traits | `warkam-core` | interface-only | Pure extensible contracts for future environment probes and domain verifiers |
+| `HarnessProfile`, `HarnessPatch`, `HarnessRecipe`, `CapabilityBundle` | `warkam-core`, `profiles/`, `recipes/`, `warkam-cli` | tested | Builtin + TOML/JSON profiles (`--profile`), variable-interpolated recipes (`--recipe --var`), and unpatchable-security `patch.toml` (`--patch`) |
+| `HookRegistry` (`ArgValidationHook`, `SecretRedactionHook`, `TelemetryMetricsHook`) | `warkam-core`, `warkam-kernel` | tested | Deterministic `PreTool` deny/arg-guard, `PostTool` secret redaction, `PreModel` scrubbing, and `PostVerify` hooks |
+
 ## Ecosystem Interoperability Contracts
 
 PocketNPU (`experimental`), UltraLink (`interface-only`), Medimind (`interface-only`), Alice (`interface-only`), eduRave.ai (`interface-only`), PPTmakerAI (`interface-only`), Indica Anime (`interface-only`), God'sEye7 (`interface-only`), Android Launcher (`interface-only`), Future Rust OS (`unimplemented`). Each preserves an isolated data namespace and domain policy boundary.

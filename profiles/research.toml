@@ -1,0 +1,13 @@
+schema_version = 1
+id = "research"
+description = "Expanded context and synthesis budget for scientific and engineering research workflows"
+mode = "research"
+privacy_strict = false
+offline_only = true
+max_parallel_agents = 3
+max_retries = 2
+context_budget_bytes = 32768
+cost_limit_usd = 0.0
+enabled_bundles = ["core-compute", "data-inspect", "workspace-read", "discovery"]
+disabled_capabilities = []
+enabled_hooks = ["arg_guard", "secret_redactor", "metrics"]

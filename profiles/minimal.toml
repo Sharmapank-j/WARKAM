@@ -1,0 +1,13 @@
+schema_version = 1
+id = "minimal"
+description = "Lean <4KB context budget, deterministic-first for small local models and constrained hardware"
+mode = "quick"
+privacy_strict = true
+offline_only = true
+max_parallel_agents = 1
+max_retries = 1
+context_budget_bytes = 4096
+cost_limit_usd = 0.0
+enabled_bundles = ["core-compute", "data-inspect"]
+disabled_capabilities = ["fs.write", "fs.delete"]
+enabled_hooks = ["arg_guard", "secret_redactor", "metrics"]

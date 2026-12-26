@@ -3,12 +3,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use warkam_capabilities::{CapabilityAcquisitionEngine, CapabilityGraph, ToolExecutor};
 use warkam_cognition::{FusionBrief, MultidisciplinaryFusionEngine, PersonalIntelligenceStore};
 use warkam_core::{
     CompletionStatus, DataTrustLevel, EpistemicStatus, EventKind, EventSeverity, EvidenceRecord,
-    ExecutionEvent, FullTextStoreBackend, NodeStatus, OperatingMode, PermissionScope,
+    ExecutionEvent, FullTextStoreBackend, HookDecision, NodeStatus, OperatingMode, PermissionScope,
+    PostToolHookContext, PostVerifyHookContext, PreModelHookContext, PreToolHookContext,
     ProofOfCompletion, ResourceProfile, ResourceSnapshot, Result, SessionId, TaskBudget, TaskId,
     TaskStatus, UniversalTaskContract, VectorStoreBackend, WarkamConfig, WarkamError,
 };
@@ -17,9 +17,7 @@ use warkam_evolution::{
     ExperienceRecord, ExperienceStore, MetaLearningTracker, SelfEvolutionEngine, SkillRegistry,
 };
 use warkam_inference::{
-    DeterministicEngine, DistributedNodeAdapter, InferenceRequest, LlamaCppNativeAdapter,
-    MlcLlmAdapter, ModelCapabilityKind, OllamaAdapter, OpenAiCompatAdapter, PocketNpuAdapter,
-    RoutingContext, UniversalModelGateway,
+    InferenceRequest, ModelCapabilityKind, ProviderRegistry, RoutingContext, UniversalModelGateway,
 };
 use warkam_knowledge::{
     hash_embed_text, reciprocal_rank_fusion, ContextLayer, ContextSegment,
@@ -37,6 +35,7 @@ use warkam_security::{
 use warkam_state::{EventStore, TaskStateStore};
 
 use crate::compiler::{AdaptiveHarnessCompiler, ObjectiveIntelligence};
+use crate::hooks::HookRegistry;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlannedToolCall {
@@ -131,6 +130,7 @@ pub struct WarkamKernel {
     pub acquisition: CapabilityAcquisitionEngine,
     pub tools: ToolExecutor,
     pub broker: PrivilegedExecutionBroker,
+    pub hooks: HookRegistry,
     pub personal: PersonalIntelligenceStore,
     pub experiences: ExperienceStore,
     pub skills: SkillRegistry,
@@ -143,13 +143,22 @@ impl std::fmt::Debug for WarkamKernel {
         f.debug_struct("WarkamKernel")
             .field("data_dir", &self.config.data_dir)
             .field("mode", &self.config.mode)
+            .field("active_profile", &self.config.active_profile)
             .finish()
     }
 }
 
 impl WarkamKernel {
-    /// Initializes the unified kernel and probes local Ollama honestly without assuming models exist.
+    /// Initializes the unified kernel with default providers and active hooks.
     pub async fn initialize(config: WarkamConfig) -> Result<Self> {
+        Self::initialize_with_providers(config, ProviderRegistry::new()).await
+    }
+
+    /// Initializes the unified kernel with a caller-supplied `ProviderRegistry` and probes adapters honestly.
+    pub async fn initialize_with_providers(
+        config: WarkamConfig,
+        registry: ProviderRegistry,
+    ) -> Result<Self> {
         let data = &config.data_dir;
         std::fs::create_dir_all(data)?;
 
@@ -173,42 +182,9 @@ impl WarkamKernel {
             policy_kernel.clone(),
         )?;
 
-        // Build inference gateway adapters.
-        let mut ollama = OllamaAdapter::new(
-            config.ollama_endpoint.clone(),
-            config.ollama_model.clone().unwrap_or_default(),
-            config.offline_only,
-        );
-        let _pulled_models = ollama.probe().await;
-
-        let mut pocketnpu = PocketNpuAdapter::new(
-            config.pocketnpu_endpoint.clone(),
-            config.pocketnpu_binary.clone(),
-            config.pocketnpu_model.clone(),
-            config.offline_only,
-        );
-        let _pocketnpu_ready = pocketnpu.probe().await;
-
-        let openai_ep = config.openai_compat_endpoint.clone().unwrap_or_default();
-        let openai_model = config
-            .openai_compat_model
-            .clone()
-            .unwrap_or_else(|| "unconfigured".into());
-        let adapters: Vec<Arc<dyn warkam_inference::InferenceAdapter>> = vec![
-            Arc::new(DeterministicEngine),
-            Arc::new(ollama),
-            Arc::new(OpenAiCompatAdapter::new(
-                openai_ep,
-                openai_model,
-                Some("WARKAM_OPENAI_API_KEY".into()),
-                config.offline_only,
-            )),
-            Arc::new(pocketnpu),
-            Arc::new(LlamaCppNativeAdapter),
-            Arc::new(MlcLlmAdapter),
-            Arc::new(DistributedNodeAdapter),
-        ];
-        let gateway = UniversalModelGateway::new(adapters);
+        // Build inference gateway via ProviderRegistry (respects disabled_providers) and hooks.
+        let gateway = registry.build_gateway(&config).await;
+        let hooks = HookRegistry::builtin_for(&config.enabled_hooks, &config.disabled_capabilities);
 
         let capabilities = CapabilityGraph::with_builtins();
         let acquisition = CapabilityAcquisitionEngine::default();
@@ -236,6 +212,7 @@ impl WarkamKernel {
             acquisition,
             tools,
             broker,
+            hooks,
             personal,
             experiences,
             skills: SkillRegistry::default(),
@@ -381,7 +358,10 @@ impl WarkamKernel {
             request.granted_permissions.clone(),
             request.budget,
         );
-        task.inference_config.preferred_provider = request.preferred_provider.clone();
+        task.inference_config.preferred_provider = request
+            .preferred_provider
+            .clone()
+            .or_else(|| self.config.preferred_provider.clone());
         task.current_state = TaskStatus::Initializing;
         self.state_store.save_task(&task)?;
         self.emit(ExecutionEvent::new(
@@ -570,11 +550,15 @@ impl WarkamKernel {
             KnowledgeTierTarget::Warm => KnowledgeTier::Warm,
             KnowledgeTierTarget::Cold => KnowledgeTier::Cold,
         };
+        let effective_context_budget = compiled
+            .elastic_plan
+            .context_budget_bytes
+            .min(self.config.default_context_budget_bytes);
         let knowledge_view = DynamicKnowledgeCompiler::compile_view(
             &self.knowledge,
             &task.objective,
             &task.relevant_disciplines,
-            compiled.elastic_plan.context_budget_bytes / 2,
+            effective_context_budget / 2,
             active_tier_limit,
         );
         task.knowledge_references = knowledge_view
@@ -736,6 +720,60 @@ impl WarkamKernel {
                 break;
             }
             CognitiveBudgetOptimizer::check_tool_budget(&mut task.budget)?;
+            let mut effective_args = call.args.clone();
+            match self.hooks.run_pre_tool(PreToolHookContext {
+                task_id: task.id.clone(),
+                capability_id: call.capability_id.clone(),
+                args: effective_args.clone(),
+                workspace_root: request.workspace_root.to_string_lossy().to_string(),
+            }) {
+                HookDecision::Allow => {}
+                HookDecision::ModifyArgs(modified) => {
+                    effective_args = modified;
+                    if !self.hooks.hook_ids().is_empty() {
+                        self.emit(ExecutionEvent::new(
+                            Some(task.id.clone()),
+                            EventSeverity::Info,
+                            EventKind::HookExecuted,
+                            "warkam-kernel",
+                            format!("PreTool hook modified args for '{}'", call.capability_id),
+                            json!({"capability": call.capability_id}),
+                        ));
+                    }
+                }
+                HookDecision::Deny(reason) => {
+                    safety_gate_passed = false;
+                    all_tools_ok = false;
+                    blocked_reason = Some(reason.clone());
+                    task.blockers.push(reason.clone());
+                    self.capabilities.record_outcome(&call.capability_id, false);
+                    if let Some(n) = task
+                        .execution_graph
+                        .nodes
+                        .iter_mut()
+                        .find(|n| n.id == node_id)
+                    {
+                        n.status = NodeStatus::Failed;
+                        n.error = Some(reason.clone());
+                    }
+                    self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Warn,
+                        EventKind::HookRejected,
+                        "warkam-kernel",
+                        format!("PreTool hook rejected '{}': {reason}", call.capability_id),
+                        json!({"capability": call.capability_id}),
+                    ));
+                    self.audit.record(
+                        Some(task.id.clone()),
+                        "hook-registry",
+                        &call.capability_id,
+                        "hook-denied",
+                        json!({"reason": reason}),
+                    )?;
+                    break;
+                }
+            }
             let mut attempt = 0u32;
             let max_attempts = task.budget.max_retries + 1;
             let mut succeeded = false;
@@ -760,18 +798,35 @@ impl WarkamKernel {
                         "Executing '{}' (attempt {attempt}/{max_attempts})",
                         call.capability_id
                     ),
-                    json!({"args": call.args}),
+                    json!({"args": effective_args}),
                 ));
 
                 match self.tools.execute(
                     &call.capability_id,
-                    &call.args,
+                    &effective_args,
                     &request.workspace_root,
                     &request.granted_permissions,
                 ) {
                     Ok(res) => {
                         self.capabilities.record_outcome(&call.capability_id, true);
-                        let raw = serde_json::to_vec(&res.output)?;
+                        let mut post_ctx = PostToolHookContext {
+                            task_id: task.id.clone(),
+                            capability_id: call.capability_id.clone(),
+                            output: res.output,
+                            evidence_digest: res.evidence_digest.clone(),
+                        };
+                        self.hooks.run_post_tool(&mut post_ctx)?;
+                        if !self.hooks.hook_ids().is_empty() {
+                            self.emit(ExecutionEvent::new(
+                                Some(task.id.clone()),
+                                EventSeverity::Info,
+                                EventKind::HookExecuted,
+                                "warkam-kernel",
+                                format!("PostTool hooks executed for '{}'", call.capability_id),
+                                json!({"hooks": self.hooks.hook_ids()}),
+                            ));
+                        }
+                        let raw = serde_json::to_vec(&post_ctx.output)?;
                         let ev = EvidenceRecord::from_content(
                             format!("tool:{}", call.capability_id),
                             res.summary.clone(),
@@ -797,7 +852,7 @@ impl WarkamKernel {
                         {
                             ac.evidence_id = Some(ev_id);
                         }
-                        tool_outputs.push(res.output);
+                        tool_outputs.push(post_ctx.output);
                         let idem_key = format!("{}:{node_id}", task.id.as_str());
                         let _ = self.state_store.record_idempotency(idem_key, &res.summary);
                         self.emit(ExecutionEvent::new(
@@ -982,10 +1037,7 @@ impl WarkamKernel {
                 pinned: true,
             });
         }
-        let virt = ContextVirtualizationEngine::build(
-            base_segments,
-            compiled.elastic_plan.context_budget_bytes,
-        );
+        let virt = ContextVirtualizationEngine::build(base_segments, effective_context_budget);
         self.emit(ExecutionEvent::new(
             Some(task.id.clone()),
             EventSeverity::Info,
@@ -1019,13 +1071,17 @@ impl WarkamKernel {
         } else {
             compiled.elastic_plan.preferred_model_tier
         };
+        let resolved_preferred_provider = request
+            .preferred_provider
+            .clone()
+            .or_else(|| self.config.preferred_provider.clone());
         let routing_ctx = RoutingContext {
             preferred_tier,
             require_local_only: self.config.offline_only || request.mode == OperatingMode::Offline,
             require_privacy: self.config.privacy_strict,
             cost_limit_usd: task.budget.max_cost_usd,
             available_vram_mb: snapshot.free_vram_mb,
-            preferred_provider: request.preferred_provider.clone(),
+            preferred_provider: resolved_preferred_provider.clone(),
             required_capability: if task.relevant_disciplines.len() > 1 {
                 ModelCapabilityKind::Reasoning
             } else {
@@ -1038,11 +1094,45 @@ impl WarkamKernel {
             .map(|s| format!("[{:?}] {}", s.layer, s.content))
             .collect::<Vec<_>>()
             .join("\n");
-        let infer_req = InferenceRequest {
-            objective: task.objective.clone(),
+        let mut pre_model_ctx = PreModelHookContext {
+            task_id: task.id.clone(),
+            provider_hint: resolved_preferred_provider,
             prompt: format!(
                 "Ground your response strictly in any [ActiveWorkingContext] verified tool outputs below without contradicting exact computed values.\n{context_body}"
             ),
+            offline_only: routing_ctx.require_local_only,
+        };
+        if let HookDecision::Deny(reason) = self.hooks.run_pre_model(&mut pre_model_ctx) {
+            self.emit(ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Warn,
+                EventKind::HookRejected,
+                "warkam-kernel",
+                format!("PreModel hook rejected inference: {reason}"),
+                json!({}),
+            ));
+            self.audit.record(
+                Some(task.id.clone()),
+                "hook-registry",
+                "inference.pre_model",
+                "hook-denied",
+                json!({"reason": reason}),
+            )?;
+            return Err(WarkamError::PolicyViolation(reason));
+        }
+        if !self.hooks.hook_ids().is_empty() {
+            self.emit(ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Info,
+                EventKind::HookExecuted,
+                "warkam-kernel",
+                "PreModel hooks executed",
+                json!({"hooks": self.hooks.hook_ids()}),
+            ));
+        }
+        let infer_req = InferenceRequest {
+            objective: task.objective.clone(),
+            prompt: pre_model_ctx.prompt,
             disciplines: task.relevant_disciplines.clone(),
             required_capability: routing_ctx.required_capability,
             max_tokens: 512,
@@ -1155,6 +1245,22 @@ impl WarkamKernel {
         task.verified_result = Some(proof.clone());
         task.touch();
         self.state_store.save_task(&task)?;
+        self.hooks.run_post_verify(&PostVerifyHookContext {
+            task_id: task.id.clone(),
+            objective: task.objective.clone(),
+            completion_status: format!("{:?}", proof.status),
+            verified: proof.status == CompletionStatus::VerifiedComplete,
+        })?;
+        if !self.hooks.hook_ids().is_empty() {
+            self.emit(ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Info,
+                EventKind::HookExecuted,
+                "warkam-kernel",
+                "PostVerify hooks executed",
+                json!({"verified": proof.status == CompletionStatus::VerifiedComplete}),
+            ));
+        }
 
         self.emit(ExecutionEvent::new(
             Some(task.id.clone()),
