@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+The sidebar can resume up to 12 previous chats in the same window. Switching clears the draft and attachments. Removing a recent item leaves runtime task records intact.
+
 Deep and Maximum modes can run two sequential specialist reviews on an eligible local model before synthesis. These reviews are provisional and share a model. The integration fixture tests orchestration without measuring model quality.
 
 The observer now requires linked verified evidence, holds oversight domains for review and prevents generated text from certifying itself. Exact arithmetic is checked against tool output. Other task types may return useful drafts or partial results. No professional approval workflow is implemented.

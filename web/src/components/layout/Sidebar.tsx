@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Eye, EyeOff, Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, EyeOff, Plus, Trash2, X } from "lucide-react";
 import { NAV_GROUPS, NAV_ITEMS } from "@/lib/navigation";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ export function Sidebar({ status }: { status?: StatusResponse }) {
     showAllNav,
     setShowAllNav,
     hiddenNavIds,
-    resetSession,
+    resetSession, turns, recentChats, resumeChat, forgetChat,
   } = useWarkamStore();
 
   const visibleItems = showAllNav
@@ -70,16 +70,38 @@ export function Sidebar({ status }: { status?: StatusResponse }) {
           variant="secondary"
           size={sidebarCollapsed && !isMobile ? "icon" : "default"}
           className={cn(sidebarCollapsed && !isMobile ? "mx-auto flex" : "w-full justify-start")}
+          disabled={turns.some(turn => turn.pending)}
           onClick={resetSession}
-          title="New session"
+          title="New chat"
         >
           <Plus className="h-4 w-4 text-accent" />
-          {(!sidebarCollapsed || isMobile) && <span>New session</span>}
+          {(!sidebarCollapsed || isMobile) && <span>New chat</span>}
         </Button>
       </div>
 
       {/* Customizable Navigation Groups */}
       <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-2 pb-2">
+        {(!sidebarCollapsed || isMobile) && recentChats.length > 0 && (
+          <section className="mb-4" aria-label="Recent chats">
+            <p className="px-2 py-1 text-xs text-muted">Recent chats · this window</p>
+            {recentChats.map(chat => {
+              const first = chat[0];
+              if (!first) return null;
+              const title = first.text.trim().slice(0, 64) || "Conversation";
+              return (
+                <div key={first.id} className="flex items-center rounded-control hover:bg-bg">
+                  <button className="h-11 min-w-0 flex-1 truncate px-2 text-left text-sm"
+                    disabled={turns.some(turn => turn.pending)}
+                    onClick={() => resumeChat(first.id)}>{title}</button>
+                  <button className="grid h-11 w-11 shrink-0 place-items-center text-muted hover:text-text"
+                    aria-label={`Remove ${title} from recent chats`}
+                    title="Remove from recent chats only. Task records remain."
+                    onClick={() => forgetChat(first.id)}><Trash2 size={15} /></button>
+                </div>
+              );
+            })}
+          </section>
+        )}
         {NAV_GROUPS.map((group) => {
           const items = visibleItems.filter((i) => i.group === group.id);
           if (!items.length) return null;

@@ -74,7 +74,7 @@ export function ChatView({
   } = useWarkamStore();
 
   const [copyState, setCopyState] = useState("");
-  const {setActiveView, setTurns} = useWarkamStore();
+  const {setActiveView, resetSession, sessionEpoch} = useWarkamStore();
   const ready = status?.providers.filter(p => p.available && p.id !== "deterministic-local") ?? [];
   const current = ready.find(p => p.id === preferredProvider);
   const pending = turns.some(t => t.pending);
@@ -224,7 +224,7 @@ export function ChatView({
           {current?.model_name ?? (ready.length ? "Auto · Choose model" : "Set up a model")} ▾
         </button>
         <Button variant="ghost" disabled={pending} onClick={() => {
-          setTurns([]); clearAttachments(); setInspectorTurnId(null); setCopyState("");
+          resetSession(); setCopyState("");
         }}>＋ New chat</Button>
       </div>
       <div className="wk-feed flex-1 overflow-y-auto px-4 py-5" role="log" aria-live="polite">
@@ -371,6 +371,7 @@ export function ChatView({
           <Button onClick={() => setActiveView("security")}>Tasks stopped · Review in Security</Button></div>}
         <div className="mx-auto max-w-3xl">
           <UniversalComposer
+            key={sessionEpoch}
             providers={status?.providers ?? []}
             busy={pending || runMutation.isPending}
             offline={!online || !!status?.emergency_stop_active}

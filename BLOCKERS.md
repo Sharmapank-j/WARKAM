@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+Recent chats are window-local. Durable private conversation storage and project retention controls remain open.
+
 Outstanding checks include local session authentication, durable action recovery, project isolation, packaged desktop launch, native model import, physical device QA, and independent review of the combined changes.
 
 

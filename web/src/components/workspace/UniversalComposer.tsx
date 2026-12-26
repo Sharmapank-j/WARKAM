@@ -54,7 +54,7 @@ export function UniversalComposer({
     deviceActionPreview,
     setDeviceActionPreview,
     attachments,
-    addAttachment,
+    addAttachment, sessionEpoch,
     removeAttachment,
     setActiveView,
   } = useWarkamStore();
@@ -73,7 +73,10 @@ export function UniversalComposer({
     typeof window !== "undefined" &&
     ("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
 
+  const captureEpoch = useRef(0);
+  const recognition = useRef<{abort: () => void} | null>(null);
   const stopMedia = () => {
+    captureEpoch.current++;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -81,9 +84,14 @@ export function UniversalComposer({
     if (videoRef.current) videoRef.current.srcObject = null;
   };
 
-  useEffect(() => stopMedia, []);
+  useEffect(() => () => {
+    stopMedia();
+    recognition.current?.abort();
+  }, []);
 
   const openMediaCapture = async (kind: "camera" | "screen") => {
+    stopMedia();
+    const epoch = captureEpoch.current;
     setMediaError(null);
     setMediaDialog(kind);
     try {
@@ -91,6 +99,10 @@ export function UniversalComposer({
         kind === "camera"
           ? await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
           : await navigator.mediaDevices.getDisplayMedia({ video: true });
+      if (epoch !== captureEpoch.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -103,6 +115,11 @@ export function UniversalComposer({
 
   const handleVoice = () => {
     if (!speechSupported) return;
+    if (recognition.current) {
+      recognition.current.abort();
+      return;
+    }
+    if (!window.confirm("Your browser may send audio to an external speech service. Allow dictation for this message?")) return;
     const ctor = (window as unknown as Record<string, unknown>).SpeechRecognition ??
       (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
     if (typeof ctor !== "function") return;
@@ -112,6 +129,7 @@ export function UniversalComposer({
       onerror: (() => void) | null;
       onend: (() => void) | null;
       start: () => void;
+      abort: () => void;
     })();
     rec.lang = "en-US";
     setVoiceListening(true);
@@ -120,9 +138,16 @@ export function UniversalComposer({
       setText((prev) => (prev ? `${prev} ${transcript}` : transcript));
       setVoiceListening(false);
     };
-    rec.onerror = () => setVoiceListening(false);
-    rec.onend = () => setVoiceListening(false);
-    rec.start();
+    const finish = () => {
+      if (recognition.current === rec) {
+        recognition.current = null;
+        setVoiceListening(false);
+      }
+    };
+    rec.onerror = finish;
+    rec.onend = finish;
+    recognition.current = rec;
+    try { rec.start(); } catch { finish(); }
   };
 
   const handleFile = (file: File) => {
@@ -132,6 +157,7 @@ export function UniversalComposer({
     if (isText && file.size <= 64 * 1024) {
       const reader = new FileReader();
       reader.onload = () => {
+        if (sessionEpoch !== useWarkamStore.getState().sessionEpoch) return;
         addAttachment({
           id: `att_${Date.now()}_${file.name}`,
           name: file.name,

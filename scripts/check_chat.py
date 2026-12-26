@@ -59,6 +59,10 @@ def check_chat(url):
                 wait("return document.querySelector('.wk-answer')?.innerText.includes('fixture reply')")
                 button("New chat")
                 wait("return document.body.innerText.includes('What can I help with?')")
+                if width > 1000:
+                    button("Explain typography")
+                    wait("return document.querySelector('.wk-answer')?.innerText.includes('fixture reply')")
+                    button("New chat")
                 print(f"PASS {width}px model setup, chat, new conversation")
         finally:
             driver.terminate()

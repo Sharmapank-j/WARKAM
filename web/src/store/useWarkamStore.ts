@@ -106,6 +106,10 @@ interface WarkamState {
 
   // Active conversation & selection
   turns: ChatTurn[];
+  recentChats: ChatTurn[][];
+  sessionEpoch: number;
+  resumeChat: (id: string) => void;
+  forgetChat: (id: string) => void;
   selectedTaskId: string | null;
   inspectorTurnId: string | null;
   studioCode: string;
@@ -151,6 +155,24 @@ interface WarkamState {
   resetPreferences: () => void;
 }
 
+// Keep only a bounded set of conversations in this window. Never persist prompts in preferences.
+function switchChat(state: WarkamState, id?: string): Partial<WarkamState> {
+  if (state.turns.some(turn => turn.pending)) return {};
+  const next = id ? state.recentChats.find(chat => chat[0]?.id === id) : [];
+  if (!next) return {};
+  const others = state.recentChats.filter(chat => chat !== next);
+  return {
+    recentChats: state.turns.length ? [state.turns, ...others].slice(0, 12) : others,
+    turns: next,
+    sessionEpoch: state.sessionEpoch + 1,
+    attachments: [],
+    selectedTaskId: next.slice().reverse().find(turn => turn.outcome)?.outcome?.task.id ?? null,
+    inspectorTurnId: null,
+    mobileDrawerOpen: false,
+    activeView: "chat",
+  };
+}
+
 const DEFAULT_HIDDEN = ALL_NAV_IDS.filter((id) => !DEFAULT_PINNED_NAV.includes(id));
 
 export const useWarkamStore = create<WarkamState>()(
@@ -181,6 +203,8 @@ export const useWarkamStore = create<WarkamState>()(
       attachments: [],
 
       turns: [],
+      recentChats: [],
+      sessionEpoch: 0,
       selectedTaskId: null,
       inspectorTurnId: null,
       studioCode: `// warkam Studio Artifact\nexport function computeThermalBudget(powerMw: number, resistanceCPerW: number): number {\n  return Number((powerMw * 0.001 * resistanceCPerW).toFixed(3));\n}\n`,
@@ -226,13 +250,11 @@ export const useWarkamStore = create<WarkamState>()(
           turns: s.turns.map((t) => (t.id === id ? { ...t, ...next } : t)),
         })),
       setTurns: (turns) => set({ turns }),
-      resetSession: () =>
-        set({
-          turns: [],
-          inspectorTurnId: null,
-          attachments: [],
-          activeView: "chat",
-        }),
+      resetSession: () => set((s) => switchChat(s)),
+      resumeChat: (id) => set((s) => switchChat(s, id)),
+      forgetChat: (id) => set((s) => ({
+        recentChats: s.recentChats.filter(chat => chat[0]?.id !== id),
+      })),
       setSelectedTaskId: (selectedTaskId) => set({ selectedTaskId }),
       setInspectorTurnId: (inspectorTurnId) => set({ inspectorTurnId }),
       setStudioCode: (studioCode) => set({ studioCode }),

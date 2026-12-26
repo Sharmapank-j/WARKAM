@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+Chat uses session-only navigation and bounded local context. Browser dictation is optional and may contact a remote speech service after confirmation.
+
 Current limits override earlier coverage labels. The local Ollama picker lists installed models and tests a selection for this server session. No general model import, resident memory guarantee, or automatic cloud fallback is provided. Generated multidisciplinary briefs remain provisional.
 
 

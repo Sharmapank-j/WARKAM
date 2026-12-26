@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+Added recent chats, a permission warning for browser dictation and cleanup of pending capture requests when switching chats.
+
 Integrated the Compose workspace and profile hooks. Added a local Ollama model test, bounded chat history and stricter evidence gates. Automatic skill promotion is paused. Recipes require a separate user grant for writes.
 
 
