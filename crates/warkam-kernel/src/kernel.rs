@@ -17,7 +17,7 @@ use warkam_evolution::{
     ExperienceRecord, ExperienceStore, MetaLearningTracker, SelfEvolutionEngine, SkillRegistry,
 };
 use warkam_inference::{
-    InferenceRequest, ModelCapabilityKind, ProviderRegistry, RoutingContext, UniversalModelGateway,
+    InferenceAdapter, InferenceRequest, ModelCapabilityKind, ProviderRegistry, RoutingContext, UniversalModelGateway,
 };
 use warkam_knowledge::{
     hash_embed_text, reciprocal_rank_fusion, ContextLayer, ContextSegment,
@@ -128,6 +128,7 @@ pub struct WarkamKernel {
     pub vector_index: InMemoryVectorStore,
     pub user_profile: UserKnowledgeProfile,
     pub gateway: UniversalModelGateway,
+    pub specialists: Option<[warkam_inference::OllamaAdapter; 2]>,
     pub capabilities: CapabilityGraph,
     pub acquisition: CapabilityAcquisitionEngine,
     pub tools: ToolExecutor,
@@ -161,11 +162,18 @@ impl WarkamKernel {
         config: WarkamConfig,
         registry: ProviderRegistry,
     ) -> Result<Self> {
+        Self::with_stop(config, registry, EmergencyStop::new()).await
+    }
+
+    pub async fn with_stop(
+        config: WarkamConfig,
+        registry: ProviderRegistry,
+        emergency_stop: EmergencyStop,
+    ) -> Result<Self> {
         let data = &config.data_dir;
         std::fs::create_dir_all(data)?;
 
         let policy_kernel = ProtectedPolicyKernel::default();
-        let emergency_stop = EmergencyStop::new();
         let mut permission_engine =
             PermissionEngine::new(policy_kernel.clone(), emergency_stop.clone());
         permission_engine.allow_privileged = config.allow_privileged_actions;
@@ -210,6 +218,7 @@ impl WarkamKernel {
             vector_index,
             user_profile,
             gateway,
+            specialists: None,
             capabilities,
             acquisition,
             tools,
@@ -1179,7 +1188,7 @@ impl WarkamKernel {
                 && blocked_reason.is_none()
                 && infer_req.prompt.len() + 1500 < effective_context_budget
             {
-                for domain in task.relevant_disciplines.iter().take(2) {
+                for (slot, domain) in task.relevant_disciplines.iter().take(2).enumerate() {
                     self.emergency_stop.check("specialist")?;
                     CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
                     let mut pass = infer_req.clone();
@@ -1198,7 +1207,12 @@ impl WarkamKernel {
                     pass.prompt = ctx.prompt;
                     pass.disciplines = vec![domain.clone()];
                     pass.max_tokens = 128;
-                    let (_, reply) = self.gateway.infer_routed(&routing_ctx, &pass).await?;
+                    let reply = match &self.specialists {
+                        Some(pair) if route.selected_provider_id == "ollama-local" => {
+                            pair[slot].infer(&pass).await?
+                        }
+                        _ => self.gateway.infer_routed(&routing_ctx, &pass).await?.1,
+                    };
                     task.budget.cost_usd_used += reply.estimated_cost_usd;
                     if reply.output_text.trim().is_empty() {
                         return Err(WarkamError::VerificationFailed("Empty review".into()));

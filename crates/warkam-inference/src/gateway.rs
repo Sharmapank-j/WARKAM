@@ -230,6 +230,11 @@ impl UniversalModelGateway {
         }
     }
 
+    pub fn set_pocket_model(&mut self, adapter: PocketNpuAdapter) {
+        self.adapters.retain(|a| a.descriptor().id != "pocketnpu");
+        self.adapters.push(Arc::new(adapter));
+    }
+
     pub fn set_local_model(&mut self, adapter: OllamaAdapter) {
         self.adapters
             .retain(|a| a.descriptor().id != "ollama-local");

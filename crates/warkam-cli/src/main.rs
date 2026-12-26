@@ -1,6 +1,9 @@
 //! `warkam` CLI entrypoint (delegates HTTP API + frontend serving to `mod api`).
 
 mod api;
+mod models;
+mod projects;
+mod records;
 
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
