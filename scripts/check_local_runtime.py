@@ -37,7 +37,7 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         assert self.path == "/api/chat"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        prompt = body["messages"][0]["content"]
+        prompt = next(m["content"] for m in body["messages"] if m["role"] == "user")
         prompts.append(prompt)
         models.append(body["model"])
         if "slow-test" in prompt:
