@@ -22,6 +22,7 @@ export function EvolutionView() {
   const [desc, setDesc] = useState("");
   const [rationale, setRationale] = useState("");
   const [errMsg, setErrMsg] = useState<{ text: string; status?: number } | null>(null);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
   const evoQuery = useQuery({ queryKey: ["evolution"], queryFn: warkamApi.evolution });
 
@@ -36,10 +37,13 @@ export function EvolutionView() {
       setDesc("");
       setRationale("");
       setErrMsg(null);
+      setSavedMsg("Candidate proposal queued for independent validation.");
+      window.setTimeout(() => setSavedMsg(null), 3000);
       qc.invalidateQueries({ queryKey: ["evolution"] });
       qc.invalidateQueries({ queryKey: ["audit"] });
     },
     onError: (err) => {
+      setSavedMsg(null);
       setErrMsg({
         text: err.message,
         status: err instanceof ApiError ? err.status : undefined,
@@ -120,6 +124,11 @@ export function EvolutionView() {
                 placeholder="Observed weakness & expected measurable gain..."
               />
               {errMsg && <ErrorState message={errMsg.text} status={errMsg.status} />}
+              {savedMsg && (
+                <div className="rounded-control border border-verified/40 bg-verified/10 px-3 py-2 text-xs text-verified">
+                  {savedMsg}
+                </div>
+              )}
               <Button
                 variant="default"
                 disabled={proposeMut.isPending || !target.trim() || !desc.trim()}
@@ -175,6 +184,34 @@ export function EvolutionView() {
               </CardContent>
             </Card>
           </div>
+
+          {data.skills.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Promoted Skills ({data.skills.length})</CardTitle>
+              </CardHeader>
+              <CardContent className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+                {data.skills.map((s) => (
+                  <div key={s.id} className="rounded-control border border-border bg-bg p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold text-text">{s.name}</span>
+                      <Badge variant={s.verified ? "verified" : "outline"}>v{s.version}</Badge>
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {s.disciplines.map((d) => (
+                        <Badge key={d} variant="outline">{d}</Badge>
+                      ))}
+                    </div>
+                    {s.tool_sequence.length > 0 && (
+                      <div className="mt-1 font-mono text-[10px] text-muted">
+                        tools: {s.tool_sequence.join(" → ")}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
         </>
       ) : null}
     </div>

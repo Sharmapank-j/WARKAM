@@ -5,9 +5,10 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::process::Command;
+use std::time::Duration;
 use warkam_core::{
-    DeviceId, DevicePeerDescriptor, EcosystemAppDescriptor, ImplementationStatus, PermissionScope,
-    Result, RiskLevel, UltraLinkContract, WarkamError,
+    run_command_with_timeout, DeviceId, DevicePeerDescriptor, EcosystemAppDescriptor,
+    ImplementationStatus, PermissionScope, Result, RiskLevel, UltraLinkContract, WarkamError,
 };
 use warkam_security::{AuditLedger, PermissionEngine};
 
@@ -65,22 +66,27 @@ impl EnvironmentDiscovery {
 }
 
 fn cmd_exists(bin: &str) -> bool {
-    Command::new(bin)
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-        || Command::new(if cfg!(target_os = "windows") {
-            "where"
-        } else {
-            "which"
-        })
-        .arg(bin)
-        .output()
-        .is_ok_and(|o| o.status.success())
+    let mut probe = Command::new(bin);
+    probe.arg("--version");
+    if run_command_with_timeout(&mut probe, Duration::from_secs(3))
+        .is_some_and(|o| o.status.success())
+    {
+        return true;
+    }
+    let mut locator = Command::new(if cfg!(target_os = "windows") {
+        "where"
+    } else {
+        "which"
+    });
+    locator.arg(bin);
+    run_command_with_timeout(&mut locator, Duration::from_secs(2))
+        .is_some_and(|o| o.status.success())
 }
 
 fn probe_adb_devices() -> Vec<String> {
-    let Ok(out) = Command::new("adb").arg("devices").output() else {
+    let mut cmd = Command::new("adb");
+    cmd.arg("devices");
+    let Some(out) = run_command_with_timeout(&mut cmd, Duration::from_secs(4)) else {
         return Vec::new();
     };
     if !out.status.success() {
@@ -349,4 +355,82 @@ pub fn default_ecosystem_apps() -> Vec<EcosystemAppDescriptor> {
             integration_status: ImplementationStatus::Unimplemented,
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use warkam_security::{EmergencyStop, ProtectedPolicyKernel};
+
+    #[test]
+    fn privileged_broker_blocks_root_unlisted_and_unapproved_actions() {
+        let dir = std::env::temp_dir().join(format!(
+            "warkam_broker_{}",
+            warkam_core::TaskId::new().as_str()
+        ));
+        let audit = AuditLedger::open(dir.join("audit.jsonl")).unwrap();
+        let perms = PermissionEngine::new(ProtectedPolicyKernel::default(), EmergencyStop::new());
+        let broker = PrivilegedExecutionBroker::new(perms);
+        let granted = vec![PermissionScope::PrivilegedAction(
+            "android.getprop.model".into(),
+        )];
+
+        let root_req = PrivilegedActionRequest {
+            action: "su".into(),
+            target_device: "lab".into(),
+            rationale: "test".into(),
+            human_approved: true,
+        };
+        assert!(matches!(
+            broker.request(&root_req, &granted, &audit),
+            Err(WarkamError::PolicyViolation(_))
+        ));
+
+        let unlisted = PrivilegedActionRequest {
+            action: "android.rm_system".into(),
+            ..root_req.clone()
+        };
+        assert!(matches!(
+            broker.request(&unlisted, &granted, &audit),
+            Err(WarkamError::Unauthorized(_))
+        ));
+
+        let unapproved = PrivilegedActionRequest {
+            action: "android.getprop.model".into(),
+            human_approved: false,
+            ..root_req.clone()
+        };
+        assert!(matches!(
+            broker.request(&unapproved, &granted, &audit),
+            Err(WarkamError::AwaitingAuthorization(_))
+        ));
+
+        // Even with human_approved=true, default PermissionEngine (allow_privileged=false) holds for explicit broker opt-in.
+        let ok_req = PrivilegedActionRequest {
+            action: "android.getprop.model".into(),
+            human_approved: true,
+            ..root_req.clone()
+        };
+        assert!(matches!(
+            broker.request(&ok_req, &granted, &audit),
+            Err(WarkamError::AwaitingAuthorization(_))
+        ));
+
+        // When broker explicitly enables allow_privileged=true, allowlisted + approved yields a dry-run receipt,
+        // while unrestricted `su` remains unconditionally denied.
+        let mut enabled_perms =
+            PermissionEngine::new(ProtectedPolicyKernel::default(), EmergencyStop::new());
+        enabled_perms.allow_privileged = true;
+        let enabled_broker = PrivilegedExecutionBroker::new(enabled_perms);
+        assert!(matches!(
+            enabled_broker.request(&root_req, &granted, &audit),
+            Err(WarkamError::PolicyViolation(_))
+        ));
+        let receipt = enabled_broker.request(&ok_req, &granted, &audit).unwrap();
+        assert!(receipt.approved);
+        assert!(!receipt.executed);
+        assert_eq!(audit.verify_chain().unwrap(), 4);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

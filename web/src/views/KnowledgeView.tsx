@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Search, Trash2 } from "lucide-react";
+import { Plus, Search, Trash2, X } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -93,8 +93,21 @@ export function KnowledgeView() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Hybrid RRF search across knowledge nodes and personal memory..."
-            className="pl-8"
+            className="pl-8 pr-8"
           />
+          {(query || submittedQ) && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery("");
+                setSubmittedQ("");
+              }}
+              className="absolute right-2.5 top-2.5 text-muted hover:text-text"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
         <Button type="submit" variant="default">Search</Button>
       </form>
@@ -131,7 +144,12 @@ export function KnowledgeView() {
                   <Badge variant="outline">Lexical TF-IDF + Hash Vector RRF</Badge>
                 </CardHeader>
                 <CardContent className="overflow-x-auto">
-                  {submittedQ && hits.length > 0 ? (
+                  {submittedQ && hits.length === 0 ? (
+                    <EmptyState
+                      title={`No matches for "${submittedQ}"`}
+                      description="Try different keywords or clear search to view all indexed knowledge nodes."
+                    />
+                  ) : submittedQ && hits.length > 0 ? (
                     <table className="w-full text-left text-xs">
                       <thead className="border-b border-border text-[11px] uppercase text-muted">
                         <tr>
@@ -233,6 +251,11 @@ export function KnowledgeView() {
                     value={memContent}
                     onChange={(e) => setMemContent(e.target.value)}
                   />
+                  {(addMem.isError || delMem.isError) && (
+                    <div className="mt-2">
+                      <ErrorState message={((addMem.error ?? delMem.error) as Error).message} />
+                    </div>
+                  )}
                 </CardContent>
               </Card>
 
@@ -277,10 +300,11 @@ export function KnowledgeView() {
                     <svg width={Math.max(600, nodes.length * 190)} height={220} role="img" aria-label="Knowledge graph">
                       {nodes.map((n, i) => (
                         <g key={n.id} transform={`translate(${24 + i * 190}, 70)`}>
-                          <rect width="164" height="72" rx="10" fill="#1B1D22" stroke="#A5BAFF" strokeWidth="1.2" />
-                          <text x="10" y="24" fill="#ECEDF0" fontSize="11" fontWeight="600">{n.subject.slice(0, 20)}</text>
-                          <text x="10" y="42" fill="#A5BAFF" fontSize="10" fontFamily="JetBrains Mono, monospace">{n.predicate.slice(0, 20)}</text>
-                          <text x="10" y="59" fill="#9A9EA8" fontSize="10">{n.tier} · v{n.version}</text>
+                          <title>{`${n.subject} · ${n.predicate}: ${n.content}`}</title>
+                          <rect width="164" height="72" rx="10" fill="var(--wk-surface)" stroke="var(--wk-accent)" strokeWidth="1.2" />
+                          <text x="10" y="24" fill="var(--wk-text)" fontSize="11" fontWeight="600">{n.subject.slice(0, 20)}</text>
+                          <text x="10" y="42" fill="var(--wk-accent)" fontSize="10" fontFamily="JetBrains Mono, monospace">{n.predicate.slice(0, 20)}</text>
+                          <text x="10" y="59" fill="var(--wk-muted)" fontSize="10">{n.tier} · v{n.version}</text>
                         </g>
                       ))}
                     </svg>
@@ -307,6 +331,9 @@ export function KnowledgeView() {
                   >
                     Record &amp; Reindex
                   </Button>
+                  {addKnw.isError && (
+                    <ErrorState message={(addKnw.error as Error).message} />
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>

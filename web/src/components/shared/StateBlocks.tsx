@@ -124,14 +124,14 @@ export function MeterBar({
 }) {
   const p = percent == null || !Number.isFinite(percent) ? 0 : Math.max(0, Math.min(100, percent));
   return (
-    <div className="flex flex-col gap-1.5 rounded-control border border-border bg-bg p-3">
+    <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-bg p-3">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="text-muted">{label}</span>
-        <span className="font-mono font-medium text-text">{valueText}</span>
+        <span className="font-mono font-medium tabular-nums text-text">{valueText}</span>
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-elevated">
         <div
-          className={cn("h-full rounded-full transition-all", accentClass)}
+          className={cn("h-full rounded-full transition-all duration-300", accentClass)}
           style={{ width: `${percent == null ? 0 : p}%` }}
         />
       </div>
@@ -151,17 +151,40 @@ export function PageHeading({
   actions?: React.ReactNode;
 }) {
   return (
-    <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
+    <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-lg font-semibold tracking-tight text-text">{title}</h1>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-text">{title}</h1>
           {badge}
         </div>
-        <p className="mt-0.5 max-w-2xl text-xs text-muted">{description}</p>
+        <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted">{description}</p>
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </header>
   );
+}
+
+function renderInlineMarkdown(text: string) {
+  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).map((part, pIdx) => {
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return (
+        <code
+          key={pIdx}
+          className="rounded bg-elevated px-1 py-0.5 font-mono text-[12px] text-accent"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return (
+        <strong key={pIdx} className="font-semibold text-text">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <span key={pIdx}>{part}</span>;
+  });
 }
 
 export function SafeProse({ content }: { content: string }) {
@@ -170,40 +193,107 @@ export function SafeProse({ content }: { content: string }) {
     <div className="space-y-2 text-sm leading-relaxed text-text">
       {blocks.map((block, idx) => {
         if (block.startsWith("```") && block.endsWith("```")) {
-          const inner = block.slice(3, -3).replace(/^[a-zA-Z0-9_-]+\n/, "");
+          const match = block.slice(3, -3).match(/^([a-zA-Z0-9_-]+)\n([\s\S]*)$/);
+          const lang = match?.[1];
+          const inner = (match ? match[2] : block.slice(3, -3)).trim();
           return (
-            <pre
-              key={idx}
-              className="overflow-x-auto rounded-control border border-border bg-bg p-3 font-mono text-xs text-text"
-            >
-              <code>{inner.trim()}</code>
-            </pre>
+            <div key={idx} className="overflow-hidden rounded-control border border-border bg-bg">
+              {lang ? (
+                <div className="border-b border-border/70 bg-elevated/50 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted">
+                  {lang}
+                </div>
+              ) : null}
+              <pre className="overflow-x-auto p-3 font-mono text-xs text-text">
+                <code>{inner}</code>
+              </pre>
+            </div>
           );
         }
-        return (
-          <div key={idx} className="whitespace-pre-wrap break-words">
-            {block.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).map((part, pIdx) => {
-              if (part.startsWith("`") && part.endsWith("`")) {
-                return (
-                  <code
-                    key={pIdx}
-                    className="rounded bg-elevated px-1 py-0.5 font-mono text-[12px] text-accent"
-                  >
-                    {part.slice(1, -1)}
-                  </code>
-                );
-              }
-              if (part.startsWith("**") && part.endsWith("**")) {
-                return (
-                  <strong key={pIdx} className="font-semibold text-text">
-                    {part.slice(2, -2)}
-                  </strong>
-                );
-              }
-              return <span key={pIdx}>{part}</span>;
-            })}
-          </div>
-        );
+
+        const lines = block.split("\n");
+        const nodes: React.ReactNode[] = [];
+        let listItems: string[] = [];
+        let orderedItems: string[] = [];
+
+        const flushLists = (keyPrefix: string) => {
+          if (listItems.length > 0) {
+            nodes.push(
+              <ul key={`${keyPrefix}-ul`} className="list-disc space-y-1 pl-5">
+                {listItems.map((item, li) => (
+                  <li key={li}>{renderInlineMarkdown(item)}</li>
+                ))}
+              </ul>
+            );
+            listItems = [];
+          }
+          if (orderedItems.length > 0) {
+            nodes.push(
+              <ol key={`${keyPrefix}-ol`} className="list-decimal space-y-1 pl-5">
+                {orderedItems.map((item, li) => (
+                  <li key={li}>{renderInlineMarkdown(item)}</li>
+                ))}
+              </ol>
+            );
+            orderedItems = [];
+          }
+        };
+
+        lines.forEach((raw, lIdx) => {
+          const line = raw.trimEnd();
+          const trimmed = line.trim();
+          if (!trimmed) {
+            flushLists(`${idx}-${lIdx}`);
+            return;
+          }
+          const headingMatch = trimmed.match(/^(#{1,3})\s+(.*)$/);
+          if (headingMatch) {
+            flushLists(`${idx}-${lIdx}`);
+            const level = headingMatch[1].length;
+            const cls =
+              level === 1
+                ? "mt-2 text-base font-semibold tracking-tight text-text"
+                : level === 2
+                  ? "mt-1.5 text-sm font-semibold text-text"
+                  : "mt-1 text-xs font-semibold uppercase tracking-wide text-muted";
+            nodes.push(
+              <div key={`${idx}-${lIdx}`} className={cls}>
+                {renderInlineMarkdown(headingMatch[2])}
+              </div>
+            );
+            return;
+          }
+          const ulMatch = trimmed.match(/^[-*]\s+(.*)$/);
+          if (ulMatch) {
+            if (orderedItems.length > 0) flushLists(`${idx}-${lIdx}-pre`);
+            listItems.push(ulMatch[1]);
+            return;
+          }
+          const olMatch = trimmed.match(/^\d+\.\s+(.*)$/);
+          if (olMatch) {
+            if (listItems.length > 0) flushLists(`${idx}-${lIdx}-pre`);
+            orderedItems.push(olMatch[1]);
+            return;
+          }
+          flushLists(`${idx}-${lIdx}`);
+          if (trimmed.startsWith("> ")) {
+            nodes.push(
+              <blockquote
+                key={`${idx}-${lIdx}`}
+                className="border-l-2 border-accent/60 pl-3 text-muted"
+              >
+                {renderInlineMarkdown(trimmed.slice(2))}
+              </blockquote>
+            );
+          } else {
+            nodes.push(
+              <p key={`${idx}-${lIdx}`} className="break-words">
+                {renderInlineMarkdown(line)}
+              </p>
+            );
+          }
+        });
+        flushLists(`${idx}-end`);
+        return <div key={idx} className="space-y-1.5">{nodes}</div>;
       })}
     </div>
   );

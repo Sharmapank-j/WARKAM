@@ -62,10 +62,18 @@ impl UserKnowledgeProfile {
                 updated_at: Utc::now(),
             });
         }
-        let tmp = self.path.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&self.items)?)?;
-        fs::rename(&tmp, &self.path)?;
-        Ok(())
+        warkam_core::atomic_write_json(&self.path, &self.items)
+    }
+
+    pub fn remove(&mut self, category: &str, key: &str) -> Result<bool> {
+        let before = self.items.len();
+        self.items
+            .retain(|i| !(i.category == category && i.key == key));
+        let removed = self.items.len() != before;
+        if removed {
+            warkam_core::atomic_write_json(&self.path, &self.items)?;
+        }
+        Ok(removed)
     }
 
     pub fn verified_facts(&self) -> Vec<&UserKnowledgeItem> {

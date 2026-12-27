@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Download } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Download, Trash2 } from "lucide-react";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -36,6 +36,12 @@ export function StudioView() {
   ]);
 
   const [mediaInfo, setMediaInfo] = useState<{ name: string; type: string; size: number; url: string } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (mediaInfo?.url) URL.revokeObjectURL(mediaInfo.url);
+    };
+  }, [mediaInfo]);
 
   const exportCsv = () => {
     const csv = cells.map((row) => row.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n");
@@ -125,12 +131,19 @@ export function StudioView() {
           <Card>
             <CardHeader>
               <CardTitle>Spreadsheet Grid</CardTitle>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   size="sm"
                   onClick={() => setCells((prev) => [...prev, prev[0].map(() => "")])}
                 >
                   Add Row
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setCells((prev) => prev.map((rw, idx) => [...rw, idx === 0 ? `Col ${rw.length + 1}` : ""]))}
+                >
+                  Add Column
                 </Button>
                 <Button size="sm" onClick={exportCsv}>
                   <Download className="h-3.5 w-3.5" /> Export CSV
@@ -155,6 +168,18 @@ export function StudioView() {
                           />
                         </td>
                       ))}
+                      <td className="w-8 border border-border p-0.5 text-center">
+                        {r > 0 && (
+                          <button
+                            type="button"
+                            aria-label={`Remove row ${r}`}
+                            onClick={() => setCells((prev) => prev.filter((_, idx) => idx !== r))}
+                            className="rounded p-1 text-muted hover:text-danger"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -185,15 +210,27 @@ export function StudioView() {
             <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {slides.map((sl, i) => (
                 <div key={i} className="space-y-2 rounded-control border border-border bg-bg p-3">
-                  <Input
-                    value={sl.title}
-                    onChange={(e) => {
-                      const next = [...slides];
-                      next[i] = { ...next[i], title: e.target.value };
-                      setSlides(next);
-                    }}
-                    className="font-semibold"
-                  />
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={sl.title}
+                      onChange={(e) => {
+                        const next = [...slides];
+                        next[i] = { ...next[i], title: e.target.value };
+                        setSlides(next);
+                      }}
+                      className="font-semibold"
+                    />
+                    {slides.length > 1 && (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={`Remove slide ${i + 1}`}
+                        onClick={() => setSlides((prev) => prev.filter((_, idx) => idx !== i))}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-muted hover:text-danger" />
+                      </Button>
+                    )}
+                  </div>
                   <Textarea
                     rows={4}
                     value={sl.bullets}

@@ -97,10 +97,7 @@ impl ExperienceStore {
     }
 
     fn persist(&self) -> Result<()> {
-        let tmp = self.path.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&self.records)?)?;
-        fs::rename(&tmp, &self.path)?;
-        Ok(())
+        warkam_core::atomic_write_json(&self.path, &self.records)
     }
 }
 
@@ -118,16 +115,52 @@ pub struct SkillManifest {
 
 #[derive(Debug, Clone, Default)]
 pub struct SkillRegistry {
+    path: Option<PathBuf>,
     pub skills: Vec<SkillManifest>,
 }
 
 impl SkillRegistry {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let skills = if path.exists() {
+            let bytes = fs::read(&path)?;
+            if bytes.is_empty() {
+                Vec::new()
+            } else {
+                serde_json::from_slice(&bytes)?
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            path: Some(path),
+            skills,
+        })
+    }
+
+    pub fn persist(&self) -> Result<()> {
+        if let Some(path) = &self.path {
+            warkam_core::atomic_write_json(path, &self.skills)?;
+        }
+        Ok(())
+    }
+
     pub fn promote_from_experience(&mut self, exp: &ExperienceRecord) -> Result<SkillManifest> {
         if !exp.succeeded || exp.observer_score < 0.75 {
             return Err(WarkamError::VerificationFailed(
                 "only verified high-scoring experiences may be promoted to reusable skills"
                     .to_string(),
             ));
+        }
+        if let Some(existing) = self
+            .skills
+            .iter()
+            .find(|s| s.source_experience_id == exp.id)
+        {
+            return Ok(existing.clone());
         }
         let skill = SkillManifest {
             id: SkillId::new(),
@@ -140,16 +173,45 @@ impl SkillRegistry {
             promoted_at: Utc::now(),
         };
         self.skills.push(skill.clone());
+        self.persist()?;
         Ok(skill)
     }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MetaLearningTracker {
+    #[serde(skip)]
+    path: Option<PathBuf>,
     pub strategy_stats: HashMap<String, (u64, u64)>,
 }
 
 impl MetaLearningTracker {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut tracker = if path.exists() {
+            let bytes = fs::read(&path)?;
+            if bytes.is_empty() {
+                Self::default()
+            } else {
+                serde_json::from_slice(&bytes)?
+            }
+        } else {
+            Self::default()
+        };
+        tracker.path = Some(path);
+        Ok(tracker)
+    }
+
+    pub fn persist(&self) -> Result<()> {
+        if let Some(path) = &self.path {
+            warkam_core::atomic_write_json(path, self)?;
+        }
+        Ok(())
+    }
+
     pub fn record(&mut self, strategy: &str, succeeded: bool) {
         let entry = self
             .strategy_stats
@@ -159,6 +221,7 @@ impl MetaLearningTracker {
         if succeeded {
             entry.0 += 1;
         }
+        let _ = self.persist();
     }
 }
 
@@ -257,6 +320,55 @@ impl SelfEvolutionEngine {
         Ok(proposal)
     }
 
+    pub fn advance_stage(
+        &mut self,
+        id: &ProposalId,
+        human_authorize: bool,
+        benchmark_delta: Option<f64>,
+    ) -> Result<EvolutionProposal> {
+        let idx = self
+            .proposals
+            .iter()
+            .position(|p| &p.id == id)
+            .ok_or_else(|| WarkamError::NotFound(format!("evolution proposal {id}")))?;
+        let mut candidate = self.proposals[idx].clone();
+        if human_authorize {
+            candidate.human_authorized = true;
+        }
+        if let Some(delta) = benchmark_delta {
+            candidate.benchmark_delta = Some(delta);
+        }
+        let next = match candidate.stage {
+            EvolutionStage::Observed => EvolutionStage::WeaknessIdentified,
+            EvolutionStage::WeaknessIdentified => EvolutionStage::Proposed,
+            EvolutionStage::Proposed => EvolutionStage::IsolatedCandidate,
+            EvolutionStage::IsolatedCandidate => EvolutionStage::Tested,
+            EvolutionStage::Tested => EvolutionStage::Benchmarked,
+            EvolutionStage::Benchmarked => EvolutionStage::SecurityEvaluated,
+            EvolutionStage::SecurityEvaluated => EvolutionStage::AwaitingAuthorization,
+            EvolutionStage::AwaitingAuthorization => {
+                if !candidate.human_authorized {
+                    return Err(WarkamError::AwaitingAuthorization(format!(
+                        "proposal {id} requires explicit human authorization before integration"
+                    )));
+                }
+                EvolutionStage::Integrated
+            }
+            EvolutionStage::Integrated => EvolutionStage::Monitored,
+            EvolutionStage::Monitored => EvolutionStage::Monitored,
+            EvolutionStage::RolledBack => {
+                return Err(WarkamError::Validation(format!(
+                    "rolled-back proposal {id} cannot advance"
+                )))
+            }
+        };
+        candidate.stage = next;
+        self.governance.validate_proposal(&candidate)?;
+        self.proposals[idx] = candidate.clone();
+        self.persist()?;
+        Ok(candidate)
+    }
+
     pub fn rollback(&mut self, id: &ProposalId) -> Result<()> {
         if let Some(p) = self.proposals.iter_mut().find(|p| &p.id == id) {
             p.stage = EvolutionStage::RolledBack;
@@ -266,9 +378,71 @@ impl SelfEvolutionEngine {
     }
 
     fn persist(&self) -> Result<()> {
-        let tmp = self.path.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&self.proposals)?)?;
-        fs::rename(&tmp, &self.path)?;
-        Ok(())
+        warkam_core::atomic_write_json(&self.path, &self.proposals)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn experience_reuse_skill_threshold_and_protected_governance_work() {
+        let dir = std::env::temp_dir().join(format!("warkam_evo_{}", TaskId::new().as_str()));
+        let mut exp_store = ExperienceStore::open(dir.join("exp.json")).unwrap();
+        let good = ExperienceRecord {
+            id: ExperienceId::new(),
+            task_id: TaskId::new(),
+            objective_pattern: "optimize battery thermal schedule".into(),
+            disciplines: vec!["engineering".into()],
+            strategy_summary: "reduce polling under load".into(),
+            tool_sequence: vec!["hardware.probe".into()],
+            succeeded: true,
+            observer_score: 0.88,
+            failure_lesson: None,
+            reuse_count: 0,
+            recorded_at: Utc::now(),
+        };
+        let low = ExperienceRecord {
+            id: ExperienceId::new(),
+            observer_score: 0.50,
+            ..good.clone()
+        };
+        exp_store.record(good.clone()).unwrap();
+        let reused = exp_store
+            .find_reusable("check battery thermal curve", &["engineering".into()])
+            .expect("should match");
+        assert_eq!(reused.reuse_count, 1);
+
+        let mut skills = SkillRegistry::open(dir.join("skills.json")).unwrap();
+        assert!(skills.promote_from_experience(&low).is_err());
+        let promoted = skills.promote_from_experience(&good).unwrap();
+        assert!(promoted.verified);
+        // Re-promoting same experience deduplicates cleanly
+        let promoted_again = skills.promote_from_experience(&good).unwrap();
+        assert_eq!(promoted_again.id, promoted.id);
+        // Skills & meta-learning survive reload
+        let reloaded_skills = SkillRegistry::open(dir.join("skills.json")).unwrap();
+        assert_eq!(reloaded_skills.skills.len(), 1);
+
+        let mut meta = MetaLearningTracker::open(dir.join("meta.json")).unwrap();
+        meta.record("deterministic-local", true);
+        let reloaded_meta = MetaLearningTracker::open(dir.join("meta.json")).unwrap();
+        assert_eq!(
+            reloaded_meta.strategy_stats.get("deterministic-local"),
+            Some(&(1, 1))
+        );
+
+        let mut evo =
+            SelfEvolutionEngine::open(dir.join("evo.json"), ProtectedPolicyKernel::default())
+                .unwrap();
+        assert!(evo
+            .propose("ProtectedPolicyKernel", "weaken gate", "speed")
+            .is_err());
+        assert!(evo
+            .propose("ui/theme_spacing", "tighten grid", "readability")
+            .is_ok());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { MonitorSmartphone, Shield } from "lucide-react";
+import { MonitorSmartphone, RefreshCw, Shield } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   CapabilityTag,
   ErrorState,
@@ -23,6 +24,17 @@ export function DevicesView() {
         title="Devices & Distributed Mesh"
         description="Host discovery, ADB-connected Android hardware, restricted Privileged Execution Broker evaluation, and UltraLink interface-only contracts."
         badge={<CapabilityTag kind="live" text="OS & ADB Probe" />}
+        actions={
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={envQuery.isFetching}
+            onClick={() => envQuery.refetch()}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${envQuery.isFetching ? "animate-spin" : ""}`} />
+            Re-probe
+          </Button>
+        }
       />
 
       {envQuery.isLoading ? (
@@ -84,7 +96,7 @@ export function DevicesView() {
                   Unrestricted root/su access is unconditionally denied by <code className="font-mono text-text">PrivilegedExecutionBroker</code>. Elevated Android experiments require allowlisted scopes, explicit human approval, and audit receipts.
                 </p>
                 <div className="rounded-control border border-warn/40 bg-warn/10 p-2.5 text-warn">
-                  <strong>Distributed UltraLink Mesh:</strong> interface-only stub (`B-004`). No distributed RAM or VRAM pooling is claimed.
+                  <strong>Distributed UltraLink Mesh:</strong> interface-only stub (<code className="font-mono">B-004</code>). No distributed RAM or VRAM pooling is claimed.
                 </div>
               </CardContent>
             </Card>
@@ -107,11 +119,15 @@ export function DevicesView() {
                   </thead>
                   <tbody>
                     {androidEval.map((item, i) => (
-                      <tr key={i} className="border-b border-border/60 last:border-0">
-                        <td className="px-4 py-2 font-medium text-text">{item.component ?? item.name}</td>
-                        <td className="px-3 py-2"><Badge variant="outline">{item.status ?? "evaluated"}</Badge></td>
-                        <td className="px-3 py-2 text-muted">{item.risk ?? "—"}</td>
-                        <td className="px-4 py-2 text-muted">{item.notes ?? ""}</td>
+                      <tr key={`${item.mechanism}-${i}`} className="border-b border-border/60 last:border-0">
+                        <td className="px-4 py-2 font-medium text-text">{item.mechanism}</td>
+                        <td className="px-3 py-2"><Badge variant={statusBadgeVariant(item.status)}>{item.status}</Badge></td>
+                        <td className="px-3 py-2">
+                          <Badge variant={item.requires_root ? "warn" : "outline"}>
+                            {item.requires_root ? "Root required" : "Standard"}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-2 text-muted">{item.security_notes}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -1,11 +1,19 @@
-import { useFormatLearning, suggestion } from "@/store/formatLearning";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Check,
   CheckCircle2,
+  Compass,
+  Copy,
   Eye,
+  FlaskConical,
+  FolderKanban,
+  Lightbulb,
+  RefreshCw,
   RotateCcw,
   Sparkles,
+  Target,
+  UserRound,
   X,
 } from "lucide-react";
 import { warkamApi, ApiError } from "@/lib/api";
@@ -25,12 +33,62 @@ import { CodeArtifactEditor, KernelEventTerminal } from "@/components/editors/La
 import { formatBytesMb, formatPct } from "@/lib/utils";
 import type { StatusResponse } from "@/types/contracts";
 
-const STARTERS = [
-  { title: "Calculate", sub: "Check a result offline", prompt: "Calculate -(2 + 3) * 4" },
-  { title: "Write", sub: "Draft a project brief", prompt: "Draft a one-page brief for a community library." },
-  { title: "Explore", sub: "Combine two perspectives", prompt: "Use design and psychology to make a study space easier to focus in." },
-  { title: "Compare", sub: "Weigh two approaches", prompt: "Compare local and hosted models for offline writing." },
-];
+function greetingFor(name: string): string {
+  const clean = name.trim();
+  if (!clean) return "What would you like to work on?";
+  const hr = new Date().getHours();
+  const timeWord = hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+  return `${timeWord}, ${clean}`;
+}
+
+function seededShuffle<T>(arr: T[], seed: number): T[] {
+  const out = [...arr];
+  let s = (seed * 1664525 + 1013904223) >>> 0;
+  for (let i = out.length - 1; i > 0; i--) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const j = Math.floor((s / 0x100000000) * (i + 1));
+    const tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
+  }
+  return out;
+}
+
+const PROMPT_VARIANTS: Record<string, Array<{ label: string; prompt: (val: string) => string }>> = {
+  project: [
+    { label: "Next step", prompt: (v) => `Help me plan the smartest next step for my project "${v}".` },
+    { label: "Review risks", prompt: (v) => `What potential risks or bottlenecks should I watch for in "${v}"?` },
+    { label: "Quick win", prompt: (v) => `Suggest one high-impact, low-effort improvement I can ship for "${v}".` },
+    { label: "Architecture", prompt: (v) => `Help me simplify or refine the structure of "${v}".` },
+  ],
+  interest: [
+    { label: "Explore", prompt: (v) => `Share something practical and surprising about ${v}.` },
+    { label: "Fresh angle", prompt: (v) => `What is an underappreciated idea or tradeoff in ${v}?` },
+    { label: "Hands-on", prompt: (v) => `Suggest a small weekend idea or experiment related to ${v}.` },
+    { label: "Deep question", prompt: (v) => `Give me a thought-provoking question to investigate in ${v}.` },
+  ],
+  knowledge_gap: [
+    { label: "Learn", prompt: (v) => `Teach me the core concepts of ${v} clearly, starting from first principles.` },
+    { label: "Practice", prompt: (v) => `Give me a concise hands-on exercise to build intuition for ${v}.` },
+    { label: "Pitfalls", prompt: (v) => `What common misconceptions or mistakes should I avoid when learning ${v}?` },
+    { label: "Roadmap", prompt: (v) => `Build a short step-by-step roadmap to get comfortable with ${v}.` },
+  ],
+  research: [
+    { label: "Research", prompt: (v) => `Outline key open questions and evidence needs for: ${v}.` },
+    { label: "Compare", prompt: (v) => `Compare the main competing approaches to: ${v}.` },
+    { label: "Hypothesis", prompt: (v) => `Draft testable hypotheses and falsification criteria for: ${v}.` },
+  ],
+  goal: [
+    { label: "Plan", prompt: (v) => `Break down concrete milestones for my goal: ${v}.` },
+    { label: "Unblock", prompt: (v) => `Help me identify the biggest blocker and first move for: ${v}.` },
+    { label: "Prioritize", prompt: (v) => `What should I focus on first — and what can wait — for: ${v}?` },
+  ],
+  expertise: [
+    { label: "Deep dive", prompt: (v) => `Give me an advanced perspective or fresh challenge in ${v}.` },
+    { label: "Critique", prompt: (v) => `Challenge conventional best practices in ${v} and examine where they break down.` },
+    { label: "Cross-domain", prompt: (v) => `Connect ${v} with an unexpected adjacent field for fresh ideas.` },
+  ],
+};
 
 function inferAutoLayout(text: string): "conversational" | "professional" | "advanced" {
   const l = text.toLowerCase();
@@ -72,20 +130,42 @@ export function ChatView({
     studioMarkdown,
     setStudioMarkdown,
     setSelectedTaskId,
+    setActiveView,
+    userDisplayName,
+    contentWidth,
+    showStarterCards,
+    customStarters,
+    homeRefreshSeed,
+    activeProjectId,
+    activeSessionId,
+    projects,
+    setSelectedProjectId,
+    assignSessionProject,
   } = useWarkamStore();
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
-  const [copyState, setCopyState] = useState("");
-  const {setActiveView, resetSession, sessionEpoch} = useWarkamStore();
-  const ready = status?.providers.filter(p => p.available && p.id !== "deterministic-local") ?? [];
-  const current = ready.find(p => p.id === preferredProvider);
-  const pending = turns.some(t => t.pending);
-  const stop = useMutation({
-    mutationFn: () => warkamApi.setEmergencyStop(true),
-    onSuccess: () => qc.invalidateQueries({queryKey: ["status"]}),
-  });
   const [splitPct, setSplitPct] = useState(52);
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  const [localRefreshBump, setLocalRefreshBump] = useState(0);
   const draggingRef = useRef(false);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const effectiveSeed = homeRefreshSeed + localRefreshBump;
+
+  const widthClass =
+    contentWidth === "full"
+      ? "max-w-none"
+      : contentWidth === "wide"
+        ? "max-w-5xl"
+        : "max-w-3xl";
+
+  const handleCopy = (turnId: string, text: string) => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedTurnId(turnId);
+      window.setTimeout(() => {
+        setCopiedTurnId((cur) => (cur === turnId ? null : cur));
+      }, 1500);
+    });
+  };
 
   const hwQuery = useQuery({
     queryKey: ["hardware"],
@@ -101,9 +181,32 @@ export function ChatView({
     refetchInterval: 8000,
   });
 
+  const userProfileQuery = useQuery({
+    queryKey: ["user-profile"],
+    queryFn: warkamApi.userProfile,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+
+  const automationQuery = useQuery({
+    queryKey: ["automation"],
+    queryFn: warkamApi.automation,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+
+  const refetchProfile = userProfileQuery.refetch;
+  const refetchAutomation = automationQuery.refetch;
+  useEffect(() => {
+    if (turns.length === 0) {
+      void refetchProfile();
+      void refetchAutomation();
+    }
+  }, [homeRefreshSeed, turns.length, refetchProfile, refetchAutomation]);
+
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [turns.length, pending]);
+  }, [turns.length]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -122,6 +225,12 @@ export function ChatView({
     };
   }, []);
 
+  const pending = turns.some((t) => t.pending);
+  const stopMut = useMutation({
+    mutationFn: () => warkamApi.setEmergencyStop(true),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["status"] }),
+  });
+
   const runMutation = useMutation({
     mutationFn: warkamApi.runTask,
   });
@@ -138,10 +247,18 @@ export function ChatView({
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["audit"] });
     },
+    onError: (err) => {
+      addTurn({
+        id: `rbe_${Date.now()}`,
+        role: "assistant",
+        createdAt: new Date().toISOString(),
+        text: "",
+        error: `Rollback failed: ${err.message}`,
+        errorStatus: err instanceof ApiError ? err.status : undefined,
+      });
+    },
   });
 
-  const learning = useFormatLearning();
-  const learned = learning.enabled ? suggestion(learning.history) : "auto";
   const handleSubmit = (rawText: string) => {
     if (pending || !online || status?.emergency_stop_active) return;
     const attachMeta = attachments.map((a) => ({ name: a.name, size: a.size, kind: a.kind }));
@@ -181,39 +298,40 @@ export function ChatView({
     });
     clearAttachments();
 
-    void runMutation.mutateAsync(
+    runMutation.mutate(
       {
         objective: promptText,
-        session: turns.map(t => t.outcome?.task.session_id ?? t.saved?.session).find(Boolean),
         intelligence_depth: intelligenceDepth,
         preferred_provider: preferredProvider,
-        output_format: outputFormat === "auto" ? learned : outputFormat,
-        history: turns.filter(t => !t.pending && !t.error && !t.attachments?.length)
-          .slice(-8).map(t => t.role + " " + t.text.slice(0, 900)).join("\n"),
-      }
-    ).then((outcome) => {
+        output_format: outputFormat,
+        history: turns
+          .filter((t) => !t.pending && !t.error && !t.attachments?.length)
+          .slice(-8)
+          .map((t) => `${t.role} ${t.text.slice(0, 900)}`)
+          .join("\n"),
+      },
+      {
+        onSuccess: (outcome) => {
           replaceTurn(assistantId, {
             pending: false,
             text: outcome.output_text || "(verified without text output)",
             outcome,
           });
-          if (learning.enabled && ["verified_complete","partially_complete","unverified"].includes(outcome.proof.status)) {
-            learning.record(outputFormat);
-          }
           setSelectedTaskId(outcome.task.id);
-          qc.invalidateQueries({ queryKey: ["conversations"] });
           qc.invalidateQueries({ queryKey: ["tasks"] });
           qc.invalidateQueries({ queryKey: ["status"] });
           qc.invalidateQueries({ queryKey: ["audit"] });
           qc.invalidateQueries({ queryKey: ["events"] });
-    }).catch((err: unknown) => {
+        },
+        onError: (err) => {
           replaceTurn(assistantId, {
             pending: false,
-            error: err instanceof Error ? err.message : "Request failed",
+            error: err.message,
             errorStatus: err instanceof ApiError ? err.status : undefined,
           });
-          void qc.invalidateQueries({ queryKey: ["status"] });
-    });
+        },
+      }
+    );
   };
 
   const inspectedTurn: ChatTurn | undefined =
@@ -225,172 +343,381 @@ export function ChatView({
     .reverse()
     .map((e) => `[${e.severity.toUpperCase()}] ${e.source} · ${e.kind}: ${e.message}`);
 
-  const chatPane = (
-    <div className="flex h-full min-h-0 flex-1 flex-col">
-      <div className="mx-auto flex w-full max-w-3xl shrink-0 items-center justify-between gap-2 px-4 py-2">
-        <button className="wk-model" onClick={() => setActiveView("models")}>
-          {current?.model_name ?? (ready.length ? "Auto · Choose model" : "Set up a model")} ▾
+  const profileItems = userProfileQuery.data?.items ?? [];
+  const profileName =
+    userDisplayName.trim() ||
+    profileItems.find((i) => i.category === "name" || i.category === "display_name")?.value ||
+    "";
+
+  const automationObjectives = automationQuery.data?.objectives ?? [];
+  const visiblePersonalized = useMemo(() => {
+    type PersonalizedOption = {
+      id: string;
+      label: string;
+      title: string;
+      prompt: string;
+      icon: typeof Sparkles;
+    };
+    const pool: PersonalizedOption[] = [];
+    if (!showStarterCards) return pool;
+
+    const iconForCategory = (cat: string) => {
+      switch (cat) {
+        case "project":
+          return FolderKanban;
+        case "interest":
+          return Compass;
+        case "knowledge_gap":
+          return Lightbulb;
+        case "research":
+          return FlaskConical;
+        case "goal":
+          return Target;
+        default:
+          return Sparkles;
+      }
+    };
+
+    customStarters.forEach((s) => {
+      pool.push({
+        id: `custom_${s.id}`,
+        label: "Shortcut",
+        title: s.title,
+        prompt: s.prompt,
+        icon: Sparkles,
+      });
+    });
+
+    profileItems.forEach((item, idx) => {
+      const val = item.value.trim();
+      if (!val) return;
+      const variants = PROMPT_VARIANTS[item.category];
+      if (!variants) return;
+      const pick = variants[(effectiveSeed + idx) % variants.length];
+      pool.push({
+        id: `prof_${item.category}_${item.key}_${effectiveSeed}`,
+        label: pick.label,
+        title: val,
+        prompt: pick.prompt(val),
+        icon: iconForCategory(item.category),
+      });
+    });
+
+    automationObjectives.forEach((obj, idx) => {
+      const title = obj.title.trim();
+      if (!title) return;
+      if (pool.some((o) => o.title.toLowerCase() === title.toLowerCase())) return;
+      const variants = PROMPT_VARIANTS.goal;
+      const pick = variants[(effectiveSeed + idx) % variants.length];
+      pool.push({
+        id: `obj_${obj.id}_${effectiveSeed}`,
+        label: pick.label,
+        title,
+        prompt: pick.prompt(title),
+        icon: Target,
+      });
+    });
+
+    return seededShuffle(pool, effectiveSeed).slice(0, 4);
+  }, [showStarterCards, customStarters, profileItems, automationObjectives, effectiveSeed]);
+
+  const readyModelLabel =
+    status?.providers.find((p) => p.available && p.id !== "deterministic-local")?.model_name ??
+    status?.providers.find((p) => p.available)?.model_name;
+
+  const isEmptyHome = turns.length === 0;
+
+  const composerEl = (
+    <div className="space-y-2">
+      {pending && (
+        <div className="flex items-center justify-center gap-2">
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={stopMut.isPending}
+            onClick={() => stopMut.mutate()}
+          >
+            Stop all tasks
+          </Button>
+          {stopMut.error && (
+            <span role="alert" className="text-xs text-danger">
+              {(stopMut.error as Error).message}
+            </span>
+          )}
+        </div>
+      )}
+      {status?.emergency_stop_active && (
+        <div className="flex justify-center">
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() => setActiveView("security")}
+          >
+            Tasks stopped · Review in Security
+          </Button>
+        </div>
+      )}
+      <UniversalComposer
+        providers={status?.providers ?? []}
+        busy={pending || runMutation.isPending}
+        offline={!online || !!status?.emergency_stop_active}
+        onSubmit={handleSubmit}
+      />
+    </div>
+  );
+
+  const projectBarEl = activeProject ? (
+    <div className="flex shrink-0 items-center justify-center px-4 pb-1 pt-2 text-xs">
+      <div className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-surface/90 px-3 py-1 shadow-[var(--wk-shadow-card)]">
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedProjectId(activeProject.id);
+            setActiveView("projects");
+          }}
+          className="inline-flex items-center gap-1.5 font-medium text-text transition-colors hover:text-accent"
+        >
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: activeProject.color }}
+          />
+          <span>{activeProject.name}</span>
         </button>
-        <Button variant="ghost" disabled={pending} onClick={() => {
-          resetSession(); setCopyState("");
-        }}>＋ New chat</Button>
+        {activeSessionId && (
+          <button
+            type="button"
+            aria-label="Detach chat from project"
+            onClick={() => assignSessionProject(activeSessionId, null)}
+            className="text-muted transition-colors hover:text-text"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
       </div>
-      <div className="wk-feed flex-1 overflow-y-auto px-4 py-5" role="log" aria-live="polite">
-        <div className="mx-auto flex max-w-3xl flex-col gap-5">
-          {turns.length === 0 ? (
-            <div className="flex wk-welcome flex-col items-center justify-center py-6 text-center">
-              <img src="/logo.svg" alt="warkam" className="mb-3 h-11 w-11" />
-              <h1 className="text-2xl font-semibold tracking-tight text-text">
-                What can I help with?
-              </h1>
-              <p className="mt-1.5 max-w-lg text-sm text-muted">
-                {!status ? "Connecting to the local runtime…" : ready.length ? "Choose a starting point or write your own prompt." : "Calculate offline, or connect a model for writing and analysis."}
-              </p>
-              <div className="mt-6 grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {STARTERS.map((s) => (
-                  <button
-                    key={s.title}
-                    type="button"
-                    disabled={!online || !!status?.emergency_stop_active}
-                    onClick={() => s.title !== "Calculate" && !ready.length ? setActiveView("models") : handleSubmit(s.prompt)}
-                    className="rounded-card border border-border bg-surface p-3.5 text-left transition-colors hover:border-accent/60 hover:bg-elevated/40"
-                  >
-                    <div className="text-sm font-medium text-text">{s.title}</div>
-                    <div className="mt-0.5 text-xs text-muted">{s.sub}</div>
-                  </button>
-                ))}
+    </div>
+  ) : null;
+
+  const chatPane = isEmptyHome ? (
+    <div className="flex h-full min-h-0 flex-1 flex-col">
+      {projectBarEl}
+      <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-10 pt-4">
+        <div className="wk-enter flex w-full max-w-[680px] flex-col items-center text-center">
+          <img
+            src="/logo.svg"
+            alt="warkam"
+            className="wk-hero-glow mb-5 h-16 w-16 object-contain"
+          />
+          <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.03em] text-text sm:text-[32px]">
+            {greetingFor(profileName)}
+          </h1>
+
+          <div className="mt-7 w-full text-left">{composerEl}</div>
+
+          {visiblePersonalized.length > 0 ? (
+            <div className="mt-5 w-full space-y-2.5 text-left">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {visiblePersonalized.map((opt) => {
+                  const Icon = opt.icon;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSubmit(opt.prompt)}
+                      className="group rounded-xl border border-border/80 bg-surface/70 px-3.5 py-2.5 text-left transition-all duration-150 hover:border-muted/35 hover:bg-surface"
+                    >
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted/85">
+                        <Icon className="h-3 w-3 text-accent/80 transition-colors group-hover:text-accent" />
+                        <span>{opt.label}</span>
+                      </div>
+                      <div className="mt-0.5 truncate text-[13px] font-medium text-text">
+                        {opt.title}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setLocalRefreshBump((n) => n + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] text-muted/80 transition-colors hover:bg-elevated/60 hover:text-text"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>Refresh options</span>
+                </button>
               </div>
             </div>
           ) : (
-            turns.map((turn) => {
-              if (turn.role === "user") {
-                return (
-                  <div key={turn.id} className="flex justify-end">
-                    <div className="max-w-[82%] rounded-card border border-accent/30 bg-accent/10 px-4 py-2.5 text-sm text-text">
-                      <div className="whitespace-pre-wrap break-words">{turn.text}</div>
-                      {turn.attachments && turn.attachments.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {turn.attachments.map((a) => (
-                            <Badge key={a.name} variant="outline">
-                              {a.name}
-                            </Badge>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+            <button
+              type="button"
+              onClick={() => setActiveView("settings")}
+              className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-surface/60 px-3.5 py-1.5 text-xs text-muted transition-all duration-150 hover:border-muted/35 hover:bg-surface hover:text-text"
+            >
+              <UserRound className="h-3.5 w-3.5 text-accent" />
+              <span>Tell warkam about you for tailored suggestions</span>
+            </button>
+          )}
+
+          <p className="mt-6 text-[11px] text-muted/60">
+            {readyModelLabel && online
+              ? `${readyModelLabel} · local · Shift+Enter for newline`
+              : online
+                ? "Local-first workspace · Shift+Enter for newline"
+                : "Offline · reconnect to execute"}
+          </p>
+        </div>
+      </div>
+    </div>
+  ) : (
+    <div className="flex h-full min-h-0 flex-1 flex-col">
+      {projectBarEl}
+      <div className="flex-1 overflow-y-auto px-4 py-6">
+        <div className={`mx-auto flex ${widthClass} flex-col gap-7`}>
+          {turns.map((turn) => {
+            if (turn.role === "user") {
+              return (
+                <div key={turn.id} className="wk-enter flex justify-end">
+                  <div className="max-w-[78%] rounded-2xl bg-elevated px-4 py-2.5 text-[14.5px] leading-relaxed text-text">
+                    <div className="whitespace-pre-wrap break-words">{turn.text}</div>
+                    {turn.attachments && turn.attachments.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {turn.attachments.map((a) => (
+                          <Badge key={a.name} variant="outline">
+                            {a.name}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                );
-              }
-              if (turn.pending) {
-                return (
-                  <div key={turn.id} className="rounded-card border border-border bg-surface p-4 text-sm text-muted">
-                    <div className="flex items-center gap-2">
-                      <Sparkles className="h-4 w-4 animate-pulse text-accent" />
-                      <span>Working on your request…</span>
-                    </div>
+                </div>
+              );
+            }
+            if (turn.pending) {
+              return (
+                <div key={turn.id} className="wk-enter flex items-start gap-3">
+                  <img
+                    src="/logo.svg"
+                    alt=""
+                    aria-hidden="true"
+                    className="mt-0.5 h-6 w-6 shrink-0 animate-pulse object-contain opacity-90"
+                  />
+                  <div className="flex items-center gap-2 pt-1 text-[13.5px] text-muted">
+                    <span>Thinking…</span>
                   </div>
-                );
-              }
-              if (turn.error) {
-                return (
-                  <div key={turn.id} className="rounded-card border border-danger/40 bg-danger/10 p-4 text-sm text-danger">
+                </div>
+              );
+            }
+            if (turn.error) {
+              return (
+                <div key={turn.id} className="wk-enter flex items-start gap-3">
+                  <img
+                    src="/logo.svg"
+                    alt=""
+                    aria-hidden="true"
+                    className="mt-0.5 h-6 w-6 shrink-0 object-contain opacity-75"
+                  />
+                  <div className="min-w-0 flex-1 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
                     <div className="font-medium">
                       {turn.errorStatus === 403 || turn.errorStatus === 423
                         ? "Blocked by safety / permission boundary"
                         : "Execution failed"}
                     </div>
-                    <p className="mt-1 text-xs">{turn.error}</p>
-                    <Button className="mt-2" disabled={pending || !online || !!status?.emergency_stop_active} onClick={() => {
-                      const previous = turns[turns.indexOf(turn) - 1];
-                      if (previous?.role === "user") handleSubmit(previous.text);
-                    }}>Retry text</Button>
+                    <p className="mt-1 text-xs opacity-90">{turn.error}</p>
                   </div>
-                );
-              }
-              const o = turn.outcome;
-              const reports = o?.task.grading_reports ?? [];
-              const score = reports.length ? reports[reports.length - 1].aggregate_score : undefined;
-              return (
-                <div key={turn.id} className="wk-answer space-y-2.5 py-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold lowercase tracking-wide text-muted">
-                      warkam
-                    </span>
-                    {o && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant={statusBadgeVariant(o.proof.status)}>
-                          {o.proof.status === "verified_complete" ? (
-                            <CheckCircle2 className="h-3 w-3" />
-                          ) : null}
-                          {o.proof.status}
-                        </Badge>
-                        <Badge variant="outline">
-                          {o.inference_provider} · {o.inference_model}
-                        </Badge>
-                      </div>
-                    )}
-                  </div>
+                </div>
+              );
+            }
+            const o = turn.outcome;
+            const reports = o?.task.grading_reports ?? [];
+            const score = reports.length ? reports[reports.length - 1].aggregate_score : undefined;
+            const statusVal = o?.proof.status ?? "";
+            const isVerified = statusVal === "verified_complete";
+            const isAlert =
+              statusVal === "blocked" ||
+              statusVal === "failed" ||
+              statusVal === "awaiting_authorization";
+            const hasToolsOrCheckpoints =
+              Boolean(
+                o?.task.execution_graph.nodes.some(
+                  (n) => n.id.startsWith("tool") || n.id.startsWith("n_tool")
+                )
+              ) || (o?.task.checkpoints.length ?? 0) > 1;
+            const showElevatedStatus = Boolean(o && (isVerified || isAlert || hasToolsOrCheckpoints));
 
-                  {turn.saved && <Button size="sm" onClick={() => {
-                    setSelectedTaskId(turn.id); setActiveView("observer");
-                  }}>{turn.saved.state} · Review</Button>}
-                  <SafeProse content={turn.text} />
-                  <Button size="sm" variant="ghost" onClick={async () => {
-                    try { await navigator.clipboard.writeText(turn.text); setCopyState(turn.id); }
-                    catch { setCopyState("failed-" + turn.id); }
-                  }}>{copyState === turn.id ? "Copied" : copyState === "failed-" + turn.id ? "Select the text to copy" : "Copy"}</Button>
+            return (
+              <div key={turn.id} className="wk-enter group flex items-start gap-3">
+                <img
+                  src="/logo.svg"
+                  alt=""
+                  aria-hidden="true"
+                  className="mt-0.5 h-6 w-6 shrink-0 object-contain"
+                />
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="text-[14.5px] leading-[1.68] text-text">
+                    <SafeProse content={turn.text} />
+                  </div>
 
                   {o && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => setInspectorTurnId(turn.id)}
-                        >
-                          <Eye className="h-3.5 w-3.5 text-accent" />
-                          Observer {score != null ? `(${formatPct(score)})` : ""}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {showElevatedStatus && (
+                        <Badge variant={statusBadgeVariant(o.proof.status)}>
+                          {isVerified ? <CheckCircle2 className="h-3 w-3" /> : null}
+                          {isVerified ? "Verified" : o.proof.status.replace(/_/g, " ")}
+                        </Badge>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(turn.id, turn.text)}
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text"
+                        title="Copy reply"
+                      >
+                        {copiedTurnId === turn.id ? (
+                          <Check className="h-3.5 w-3.5 text-verified" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copiedTurnId === turn.id ? "Copied" : "Copy"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInspectorTurnId(turn.id)}
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text"
+                        title="Inspect Observer evidence & task proof"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>
+                          {showElevatedStatus && score != null
+                            ? `Observer ${formatPct(score)}`
+                            : "Inspect"}
+                        </span>
+                      </button>
+                      {hasToolsOrCheckpoints && (
+                        <button
+                          type="button"
                           onClick={() => rollbackMutation.mutate(o.task.id)}
                           disabled={rollbackMutation.isPending}
+                          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text disabled:opacity-45"
+                          title="Rollback to previous checkpoint"
                         >
-                          <RotateCcw className="h-3.5 w-3.5" /> Rollback
-                        </Button>
-                      </div>
-                      <span className="text-[11px] text-muted">
-                        {o.task.relevant_disciplines.join(" · ")}
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Rollback</span>
+                        </button>
+                      )}
+                      <span className="ml-auto font-mono text-[10.5px] text-muted/60">
+                        {o.inference_model}
                       </span>
                     </div>
                   )}
                 </div>
-              );
-            })
-          )}
+              </div>
+            );
+          })}
           <div ref={feedEndRef} />
         </div>
       </div>
 
-      <div className="wk-dock shrink-0 bg-bg px-4 py-3">
-        {pending && <div className="mb-2 text-center">
-          <Button variant="danger" disabled={stop.isPending} onClick={() => stop.mutate()}>Stop all tasks</Button>
-          {stop.error && <p role="alert">{stop.error.message}</p>}
-        </div>}
-        {status?.emergency_stop_active && <div className="mb-2 text-center">
-          <Button onClick={() => setActiveView("security")}>Tasks stopped · Review in Security</Button></div>}
-        <div className="mx-auto max-w-3xl">
-          {outputFormat === "auto" && learned !== "auto" && <button className="mb-1 text-xs text-muted"
-            onClick={() => setActiveView("evolution")}>Learned format · {learned} · Manage</button>}
-          <UniversalComposer
-            key={sessionEpoch}
-            providers={status?.providers ?? []}
-            busy={pending || runMutation.isPending}
-            offline={!online || !!status?.emergency_stop_active}
-            onSubmit={handleSubmit}
-          />
-        </div>
+      <div className="shrink-0 bg-gradient-to-t from-bg via-bg to-transparent px-4 pb-4 pt-2">
+        <div className={`mx-auto ${widthClass}`}>{composerEl}</div>
       </div>
     </div>
   );
@@ -401,9 +728,9 @@ export function ChatView({
       <div className="relative flex h-full min-h-0">
         {chatPane}
         {inspectorTurnId && inspectedTurn?.outcome && (
-          <aside className="absolute inset-y-0 right-0 z-20 flex w-[min(94vw,390px)] flex-col border-l border-border bg-surface shadow-2xl xl:static xl:shadow-none">
-            <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
-              <span className="text-xs font-semibold uppercase tracking-wider text-muted">
+          <aside className="absolute inset-y-0 right-0 z-20 flex w-[min(94vw,400px)] flex-col border-l border-border/80 bg-surface shadow-[var(--wk-shadow-pop)] xl:static xl:shadow-none">
+            <div className="flex h-14 shrink-0 items-center justify-between border-b border-border/70 px-4">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
                 Observer &amp; Proof
               </span>
               <Button
@@ -454,7 +781,7 @@ export function ChatView({
                 value={studioCode}
                 language={studioLanguage}
                 onChange={setStudioCode}
-                height="calc(100vh - 180px)"
+                height="100%"
               />
             </TabsContent>
             <TabsContent value="doc" className="min-h-0 flex-1 overflow-y-auto">

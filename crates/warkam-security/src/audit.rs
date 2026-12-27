@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use warkam_core::{Result, TaskId, WarkamError};
 
 const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -49,6 +50,7 @@ impl AuditEntry {
 #[derive(Debug, Clone)]
 pub struct AuditLedger {
     path: PathBuf,
+    tail: Arc<Mutex<(u64, String)>>,
 }
 
 impl AuditLedger {
@@ -57,7 +59,26 @@ impl AuditLedger {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        Ok(Self { path })
+        let initial_tail = if path.exists() {
+            let file = fs::File::open(&path)?;
+            let mut last = (0u64, GENESIS_HASH.to_string());
+            for line in BufReader::new(file).lines() {
+                let line = line?;
+                if line.trim().is_empty() {
+                    continue;
+                }
+                if let Ok(entry) = serde_json::from_str::<AuditEntry>(&line) {
+                    last = (entry.sequence, entry.entry_hash);
+                }
+            }
+            last
+        } else {
+            (0u64, GENESIS_HASH.to_string())
+        };
+        Ok(Self {
+            path,
+            tail: Arc::new(Mutex::new(initial_tail)),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -72,11 +93,12 @@ impl AuditLedger {
         outcome: impl Into<String>,
         details: serde_json::Value,
     ) -> Result<AuditEntry> {
-        let existing = self.read_all()?;
-        let (sequence, prev_hash) = match existing.last() {
-            Some(last) => (last.sequence + 1, last.entry_hash.clone()),
-            None => (1, GENESIS_HASH.to_string()),
-        };
+        let mut tail = self
+            .tail
+            .lock()
+            .map_err(|_| WarkamError::StorageError("audit ledger mutex poisoned".to_string()))?;
+        let sequence = tail.0 + 1;
+        let prev_hash = tail.1.clone();
 
         let timestamp = Utc::now();
         let actor = actor.into();
@@ -95,7 +117,7 @@ impl AuditLedger {
             outcome,
             details,
             prev_hash,
-            entry_hash,
+            entry_hash: entry_hash.clone(),
         };
 
         let mut file = OpenOptions::new()
@@ -106,6 +128,7 @@ impl AuditLedger {
         writeln!(file, "{line}")?;
         file.sync_data()?;
 
+        *tail = (sequence, entry_hash);
         Ok(entry)
     }
 

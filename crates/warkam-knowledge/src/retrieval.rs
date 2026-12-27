@@ -151,6 +151,30 @@ impl FullTextStoreBackend for InMemoryFullTextStore {
         scores.truncate(top_k);
         Ok(scores)
     }
+
+    async fn remove_document(&self, id: &str) -> Result<()> {
+        self.docs
+            .write()
+            .map_err(|_| WarkamError::StorageError("full-text lock poisoned".to_string()))?
+            .remove(id);
+        self.doc_lens
+            .write()
+            .map_err(|_| WarkamError::StorageError("full-text lens lock poisoned".to_string()))?
+            .remove(id);
+        Ok(())
+    }
+
+    async fn clear(&self) -> Result<()> {
+        self.docs
+            .write()
+            .map_err(|_| WarkamError::StorageError("full-text lock poisoned".to_string()))?
+            .clear();
+        self.doc_lens
+            .write()
+            .map_err(|_| WarkamError::StorageError("full-text lens lock poisoned".to_string()))?
+            .clear();
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -228,6 +252,22 @@ impl VectorStoreBackend for InMemoryVectorStore {
         scores.truncate(top_k);
         Ok(scores)
     }
+
+    async fn remove_document(&self, id: &str) -> Result<()> {
+        self.entries
+            .write()
+            .map_err(|_| WarkamError::StorageError("vector lock poisoned".to_string()))?
+            .remove(id);
+        Ok(())
+    }
+
+    async fn clear(&self) -> Result<()> {
+        self.entries
+            .write()
+            .map_err(|_| WarkamError::StorageError("vector lock poisoned".to_string()))?
+            .clear();
+        Ok(())
+    }
 }
 
 /// Combines full-text and vector rankings using Reciprocal Rank Fusion (k = 60).
@@ -288,5 +328,22 @@ mod tests {
             .upsert("bad", &[1.0, 2.0], json!({}))
             .await
             .is_err());
+
+        fts.remove_document("d1").await.unwrap();
+        vec_store.remove_document("d1").await.unwrap();
+        assert!(fts
+            .search(q, 3)
+            .await
+            .unwrap()
+            .iter()
+            .all(|(id, _)| id != "d1"));
+        fts.clear().await.unwrap();
+        vec_store.clear().await.unwrap();
+        assert!(fts.search(q, 3).await.unwrap().is_empty());
+        assert!(vec_store
+            .query(&hash_embed_text(q, 64), 3)
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

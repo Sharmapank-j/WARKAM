@@ -25,6 +25,7 @@ export type WorkspaceLayout = "conversational" | "professional" | "advanced";
 export type NavId =
   | "chat"
   | "projects"
+  | "history"
   | "tasks"
   | "observer"
   | "agents"
@@ -80,6 +81,12 @@ export interface StatusResponse {
   contract_version?: string;
   backend: string;
   frontend: string;
+  active_profile?: string;
+  preferred_provider?: string | null;
+  applied_patch?: string | null;
+  enabled_hooks?: string[];
+  disabled_capabilities?: string[];
+  disabled_providers?: string[];
   offline_only?: boolean;
   privacy_strict?: boolean;
   emergency_stop_active: boolean;
@@ -404,11 +411,10 @@ export interface EcosystemApp {
 export interface EnvResponse {
   environment: EnvironmentReport;
   android_evaluation: Array<{
-    component?: string;
-    name?: string;
-    status?: string;
-    notes?: string;
-    risk?: string;
+    mechanism: string;
+    requires_root: boolean;
+    security_notes: string;
+    status: string;
   }>;
   ecosystem_contracts: EcosystemApp[];
 }
@@ -451,6 +457,19 @@ export interface EvolutionResponse {
     benchmark_delta: number | null;
     created_at: string;
   }>;
+}
+
+export interface UserKnowledgeItem {
+  category: string;
+  key: string;
+  value: string;
+  epistemic_status: string;
+  updated_at: string;
+}
+
+export interface UserProfileResponse {
+  count: number;
+  items: UserKnowledgeItem[];
 }
 
 export interface AutomationResponse {

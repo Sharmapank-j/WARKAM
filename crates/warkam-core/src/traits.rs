@@ -57,6 +57,12 @@ pub trait VectorStoreBackend: Send + Sync {
     fn status(&self) -> ImplementationStatus;
     async fn upsert(&self, id: &str, embedding: &[f32], metadata: Value) -> Result<()>;
     async fn query(&self, embedding: &[f32], top_k: usize) -> Result<Vec<(String, f32)>>;
+    async fn remove_document(&self, _id: &str) -> Result<()> {
+        Ok(())
+    }
+    async fn clear(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Contract for optional full-text retrieval adapters (e.g., Tantivy).
@@ -66,6 +72,12 @@ pub trait FullTextStoreBackend: Send + Sync {
     fn status(&self) -> ImplementationStatus;
     async fn index_document(&self, id: &str, text: &str) -> Result<()>;
     async fn search(&self, query: &str, top_k: usize) -> Result<Vec<(String, f32)>>;
+    async fn remove_document(&self, _id: &str) -> Result<()> {
+        Ok(())
+    }
+    async fn clear(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Optional integration contract for UltraLink distributed device mesh (Section 20 & 36).

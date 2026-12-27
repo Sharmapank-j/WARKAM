@@ -2,8 +2,9 @@
 //! serving the React/TS/Vite SPA from `web/dist/` when built (with embedded `frontend/` fallback).
 
 use axum::{
-    extract::{Path, Query},
-    http::{header, StatusCode, Uri},
+    extract::{Path, Query, Request},
+    http::{header, HeaderValue, StatusCode, Uri},
+    middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{delete, get, post},
     Extension, Json, Router,
@@ -219,6 +220,14 @@ struct ResearchDraftPayload {
 }
 
 #[derive(Debug, Deserialize)]
+struct UpsertUserProfilePayload {
+    category: String,
+    key: String,
+    value: String,
+    epistemic_status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct EmergencyStopPayload {
     active: bool,
 }
@@ -282,6 +291,14 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         .route("/api/memory", get(api_list_memory).post(api_add_memory))
         .route("/api/memory/{id}", delete(api_delete_memory))
         .route("/api/knowledge", get(api_knowledge).post(api_add_knowledge))
+        .route(
+            "/api/user-profile",
+            get(api_get_user_profile).post(api_upsert_user_profile),
+        )
+        .route(
+            "/api/user-profile/{category}/{key}",
+            delete(api_delete_user_profile),
+        )
         .route("/api/evolution", get(api_evolution))
         .route("/api/evolution/proposals", post(api_propose_evolution))
         .route("/api/automation", get(api_automation))
@@ -300,6 +317,25 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
             crate::projects::scope,
         ))
         .layer(Extension(projects))
+        .layer(middleware::from_fn(security_headers_middleware))
+}
+
+async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    resp
 }
 
 pub async fn serve_http(kernel: WarkamKernel, bind: &str, web_dir: Option<PathBuf>) -> Result<()> {
@@ -741,6 +777,68 @@ async fn api_add_knowledge(
     ))
 }
 
+async fn api_get_user_profile(Extension(k): Extension<SharedKernel>) -> Json<Value> {
+    let kernel = k.lock().await;
+    Json(json!({
+        "count": kernel.user_profile.items.len(),
+        "items": kernel.user_profile.items,
+    }))
+}
+
+async fn api_upsert_user_profile(
+    Extension(k): Extension<SharedKernel>,
+    Json(payload): Json<UpsertUserProfilePayload>,
+) -> ApiResult {
+    let category = payload.category.trim().to_lowercase();
+    let key = payload.key.trim().to_string();
+    let value = payload.value.trim().to_string();
+    if category.is_empty() || key.is_empty() || value.is_empty() {
+        return Err(err_response(WarkamError::Validation(
+            "category, key, and value must not be empty".to_string(),
+        )));
+    }
+    let epistemic = parse_epistemic(
+        payload.epistemic_status.as_deref(),
+        EpistemicStatus::UserPreference,
+    );
+    let mut kernel = k.lock().await;
+    kernel
+        .user_profile
+        .upsert(category, key, value, epistemic)
+        .map_err(err_response)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "count": kernel.user_profile.items.len(),
+            "items": kernel.user_profile.items,
+        })),
+    ))
+}
+
+async fn api_delete_user_profile(
+    Extension(k): Extension<SharedKernel>,
+    Path((category, key)): Path<(String, String)>,
+) -> ApiResult {
+    let mut kernel = k.lock().await;
+    let removed = kernel
+        .user_profile
+        .remove(&category, &key)
+        .map_err(err_response)?;
+    if !removed {
+        return Err(err_response(WarkamError::NotFound(format!(
+            "user profile entry {category}/{key}"
+        ))));
+    }
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "deleted": true,
+            "count": kernel.user_profile.items.len(),
+            "items": kernel.user_profile.items,
+        })),
+    ))
+}
+
 async fn api_evolution(Extension(k): Extension<SharedKernel>) -> Json<Value> {
     let kernel = k.lock().await;
     Json(json!({
@@ -870,6 +968,17 @@ async fn api_research_draft(Json(payload): Json<ResearchDraftPayload>) -> ApiRes
 
 async fn api_run_demo(Extension(k): Extension<SharedKernel>) -> ApiResult {
     let mut config = k.lock().await.config.clone();
+    if config.disabled_capabilities.iter().any(|c| c == "fs.write") {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": format!(
+                    "Active profile '{}' disables 'fs.write', which Scenario 3 of the 7-scenario milestone suite requires.",
+                    config.active_profile
+                )
+            })),
+        ));
+    }
     let temp = std::env::temp_dir().join(format!("warkam_api_demo_{}", uuid::Uuid::new_v4()));
     config.data_dir = temp.join("state");
     config.workspace_root = temp.clone();
@@ -882,8 +991,13 @@ async fn api_run_demo(Extension(k): Extension<SharedKernel>) -> ApiResult {
     .await;
     let _ = std::fs::remove_dir_all(&temp);
     let report = result.map_err(err_response)?;
+    let status = if report.passed == report.total {
+        StatusCode::OK
+    } else {
+        StatusCode::CONFLICT
+    };
     Ok((
-        StatusCode::OK,
+        status,
         Json(serde_json::to_value(report).unwrap_or_else(|_| json!({}))),
     ))
 }

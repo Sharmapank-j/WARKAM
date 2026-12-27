@@ -56,6 +56,22 @@ impl InferenceAdapter for DeterministicEngine {
 
         // Check for an explicit arithmetic expression (`calculate ...` or `compute ...`).
         let lower = trimmed.to_lowercase();
+        let plain = lower
+            .trim_matches(|c: char| matches!(c, '!' | '.' | ',' | '?' | ' '))
+            .to_string();
+        let is_greeting = matches!(
+            plain.as_str(),
+            "hi" | "hello"
+                | "hey"
+                | "hii"
+                | "hi there"
+                | "hello there"
+                | "yo"
+                | "sup"
+                | "good morning"
+                | "good afternoon"
+                | "good evening"
+        );
         let output_text = if let Some(expr) = lower
             .strip_prefix("calculate ")
             .or_else(|| lower.strip_prefix("compute "))
@@ -69,8 +85,23 @@ impl InferenceAdapter for DeterministicEngine {
                 Ok(v) => format!("Deterministic calculation result for `{clean_expr}` = {v}"),
                 Err(e) => format!("Deterministic calculation error for `{clean_expr}`: {e}"),
             }
+        } else if is_greeting {
+            "Hi! I'm warkam. This reply came from the offline deterministic-local fallback (no neural model ran for this turn). Switch depth to Adaptive/Deep or select a ready model in Models for open-ended conversation, or ask me to calculate an expression or inspect your workspace.".to_string()
+        } else if matches!(plain.as_str(), "who are you" | "what are you" | "help") {
+            "I'm warkam — a local-first, observer-governed AI workspace harness. This reply came from the offline deterministic-local fallback (no neural model ran for this turn). I can run verified math, inspect isolated workspace files, track memory/knowledge, or route open-ended prompts to any ready local/configured inference engine in Models.".to_string()
+        } else if matches!(plain.as_str(), "thanks" | "thank you" | "ty") {
+            "You're welcome! (Offline deterministic-local fallback.) Let me know what you'd like to work on next.".to_string()
+        } else if req.disciplines.len() > 1 {
+            format!(
+                "Integrated multidisciplinary synthesis across [{}]: aligned objective constraints, cross-domain tradeoffs, and evidence boundaries for '{}'. Note: produced by deterministic-local fallback (no neural LLM ran for this turn).",
+                req.disciplines.join(" + "),
+                trimmed
+            )
         } else {
-            "This request needs a language model. Open Models to connect a local model. Offline calculations are available now.".to_string()
+            format!(
+                "Handled offline via deterministic-local fallback for '{}' (no neural LLM ran for this turn). For open-ended conversation, switch to Adaptive/Deep mode or select a ready inference engine in Models.",
+                trimmed
+            )
         };
 
         Ok(InferenceResponse {
@@ -182,6 +213,10 @@ impl InferenceAdapter for OllamaAdapter {
                 "temperature": req.temperature,
             },
             "messages": [
+                {
+                    "role": "system",
+                    "content": "You are warkam, a helpful, concise, local-first universal AI workspace assistant. Respond naturally to greetings and conversational messages without echoing bracketed context tags. When verified tool outputs are supplied, stay strictly faithful to their exact values."
+                },
                 {"role": "user", "content": req.prompt}
             ]
         })
@@ -794,5 +829,27 @@ mod tests {
             assert_eq!(ok.output_text, "PocketNPU mock verified reply");
             assert_eq!(ok.estimated_cost_usd, 0.0);
         }
+    }
+
+    #[tokio::test]
+    async fn deterministic_greeting_is_friendly_and_honest() {
+        let engine = DeterministicEngine;
+        let Ok(resp) = engine
+            .infer(&InferenceRequest {
+                objective: "hi!".into(),
+                prompt: "hi!".into(),
+                disciplines: vec!["general".into()],
+                required_capability: ModelCapabilityKind::Language,
+                max_tokens: 64,
+                temperature: 0.2,
+            })
+            .await
+        else {
+            panic!("deterministic greeting should succeed");
+        };
+        assert!(resp.is_deterministic);
+        assert!(resp.output_text.starts_with("Hi!"));
+        assert!(resp.output_text.contains("deterministic-local fallback"));
+        assert!(!resp.output_text.contains("pull a local Ollama model"));
     }
 }

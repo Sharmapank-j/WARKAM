@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import {
   CapabilityTag,
+  EmptyState,
   ErrorState,
   PageHeading,
 } from "@/components/shared/StateBlocks";
@@ -46,16 +47,18 @@ export function ResearchView() {
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="space-y-1">
-            <label className="text-xs text-muted">Research question</label>
+            <label htmlFor="research-question" className="text-xs text-muted">Research question</label>
             <Textarea
+              id="research-question"
               rows={2}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
             />
           </div>
           <div className="space-y-1">
-            <label className="text-xs text-muted">Concepts for cross-domain recombination (comma-separated)</label>
+            <label htmlFor="research-concepts" className="text-xs text-muted">Concepts for cross-domain recombination (comma-separated)</label>
             <Input
+              id="research-concepts"
               value={conceptsRaw}
               onChange={(e) => setConceptsRaw(e.target.value)}
             />
@@ -72,7 +75,7 @@ export function ResearchView() {
         </CardContent>
       </Card>
 
-      {data && (
+      {data ? (
         <div className="space-y-4">
           <div className="rounded-control border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
             {data.note}
@@ -122,6 +125,11 @@ export function ResearchView() {
             </Card>
           )}
         </div>
+      ) : (
+        <EmptyState
+          title="No draft generated yet"
+          description="Enter a falsifiable research question above to generate competing hypotheses, a reproducible protocol, and cross-domain synthetic recombinations."
+        />
       )}
     </div>
   );
