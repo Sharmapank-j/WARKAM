@@ -9,7 +9,7 @@ on:
       - "android/**"
       - ".github/workflows/android.yml"
   push:
-    branches: ["main", "develop"]
+    branches: ["main"]
     paths:
       - "android/**"
       - ".github/workflows/android.yml"
