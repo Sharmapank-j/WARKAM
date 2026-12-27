@@ -54,7 +54,7 @@ export function UniversalComposer({
     deviceActionPreview,
     setDeviceActionPreview,
     attachments,
-    addAttachment,
+    addAttachment, sessionEpoch,
     removeAttachment,
     setActiveView,
   } = useWarkamStore();
@@ -73,7 +73,10 @@ export function UniversalComposer({
     typeof window !== "undefined" &&
     ("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
 
+  const captureEpoch = useRef(0);
+  const recognition = useRef<{abort: () => void} | null>(null);
   const stopMedia = () => {
+    captureEpoch.current++;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -81,9 +84,14 @@ export function UniversalComposer({
     if (videoRef.current) videoRef.current.srcObject = null;
   };
 
-  useEffect(() => stopMedia, []);
+  useEffect(() => () => {
+    stopMedia();
+    recognition.current?.abort();
+  }, []);
 
   const openMediaCapture = async (kind: "camera" | "screen") => {
+    stopMedia();
+    const epoch = captureEpoch.current;
     setMediaError(null);
     setMediaDialog(kind);
     try {
@@ -91,6 +99,10 @@ export function UniversalComposer({
         kind === "camera"
           ? await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
           : await navigator.mediaDevices.getDisplayMedia({ video: true });
+      if (epoch !== captureEpoch.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -103,6 +115,11 @@ export function UniversalComposer({
 
   const handleVoice = () => {
     if (!speechSupported) return;
+    if (recognition.current) {
+      recognition.current.abort();
+      return;
+    }
+    if (!window.confirm("Your browser may send audio to an external speech service. Allow dictation for this message?")) return;
     const ctor = (window as unknown as Record<string, unknown>).SpeechRecognition ??
       (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
     if (typeof ctor !== "function") return;
@@ -112,6 +129,7 @@ export function UniversalComposer({
       onerror: (() => void) | null;
       onend: (() => void) | null;
       start: () => void;
+      abort: () => void;
     })();
     rec.lang = "en-US";
     setVoiceListening(true);
@@ -120,9 +138,16 @@ export function UniversalComposer({
       setText((prev) => (prev ? `${prev} ${transcript}` : transcript));
       setVoiceListening(false);
     };
-    rec.onerror = () => setVoiceListening(false);
-    rec.onend = () => setVoiceListening(false);
-    rec.start();
+    const finish = () => {
+      if (recognition.current === rec) {
+        recognition.current = null;
+        setVoiceListening(false);
+      }
+    };
+    rec.onerror = finish;
+    rec.onend = finish;
+    recognition.current = rec;
+    try { rec.start(); } catch { finish(); }
   };
 
   const handleFile = (file: File) => {
@@ -132,6 +157,7 @@ export function UniversalComposer({
     if (isText && file.size <= 64 * 1024) {
       const reader = new FileReader();
       reader.onload = () => {
+        if (sessionEpoch !== useWarkamStore.getState().sessionEpoch) return;
         addAttachment({
           id: `att_${Date.now()}_${file.name}`,
           name: file.name,
@@ -153,7 +179,7 @@ export function UniversalComposer({
 
   const send = () => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || busy) return;
+    if ((!trimmed && attachments.length === 0) || busy || offline) return;
     onSubmit(trimmed);
     setText("");
   };
@@ -187,18 +213,18 @@ export function UniversalComposer({
       )}
 
       {/* Main Composer Card */}
-      <div className="rounded-card border border-border bg-surface p-2.5 transition-colors focus-within:border-accent/70">
+      <div className="wk-compose rounded-card border border-border bg-surface p-2.5 transition-colors focus-within:border-accent/70">
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               send();
             }
           }}
           rows={2}
-          placeholder="Ask, design, analyze, calculate, or orchestrate a task... (Enter to send)"
+          placeholder="Message warkam"
           aria-label="Objective composer"
           className="w-full resize-none bg-transparent px-1.5 py-1 text-sm text-text placeholder:text-muted/70 focus:outline-none"
         />
@@ -240,7 +266,7 @@ export function UniversalComposer({
               >
                 <option value="auto">Auto (adaptive routing)</option>
                 {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
+                  <option key={p.id} value={p.id} disabled={!p.available}>
                     {p.display_name} ({p.available ? "ready" : p.status})
                   </option>
                 ))}
@@ -270,7 +296,7 @@ export function UniversalComposer({
 
         {/* Composer Action Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="wk-tools flex flex-wrap items-center gap-1" data-open={showControls}>
             <input
               ref={fileRef}
               type="file"
@@ -351,6 +377,8 @@ export function UniversalComposer({
             <Button
               variant={showControls ? "secondary" : "ghost"}
               size="sm"
+              aria-expanded={showControls}
+              aria-label="More tools and response settings"
               onClick={() => setShowControls(!showControls)}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />

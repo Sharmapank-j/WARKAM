@@ -41,7 +41,7 @@ export function CommandPalette({ onToggleEstop }: { onToggleEstop: () => void })
       run: () => setActiveView(item.id),
     }));
     const quick = [
-      { id: "act:new", label: "New Session", hint: "Clear current chat thread", run: () => resetSession() },
+      { id: "act:new", label: "New Session", hint: "Keep the current chat in this window", run: () => resetSession() },
       { id: "lay:conv", label: "Layout: Conversational", hint: "Calm minimal home view", run: () => { setWorkspaceLayout("conversational"); setActiveView("chat"); } },
       { id: "lay:pro", label: "Layout: Professional Artifact", hint: "Split chat + Studio + console", run: () => { setWorkspaceLayout("professional"); setActiveView("chat"); } },
       { id: "lay:adv", label: "Layout: Advanced Control", hint: "Chat + Observer + Graph + Resources", run: () => { setWorkspaceLayout("advanced"); setActiveView("chat"); } },

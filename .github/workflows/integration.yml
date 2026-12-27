@@ -2,9 +2,9 @@ name: Integration
 
 on:
   pull_request:
-    branches: ["main", "develop"]
+    branches: ["main"]
   push:
-    branches: ["main", "develop"]
+    branches: ["main"]
 
 permissions:
   contents: read
@@ -38,9 +38,28 @@ jobs:
           cargo run -p warkam-cli --locked -- --data-dir ci-artifacts/state demo > ci-artifacts/milestone-report.json
           cargo run -p warkam-cli --locked -- --data-dir ci-artifacts/state audit > ci-artifacts/audit-verification.json
 
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Compile the production app for Chrome
+        run: npm --prefix web run build
+
+      - name: Exercise local model selection, synthesis, history and live interruption
+        run: CHECK_CHAT=1 python3 scripts/check_local_runtime.py
+
       - name: Upload verification artifacts (7-day retention)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: integration-reports
-          path: ci-artifacts/*.json
+          path: |
+            ci-artifacts/*.json
+            ci-artifacts/*.png
           retention-days: 7

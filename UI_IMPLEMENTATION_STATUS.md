@@ -1,5 +1,10 @@
 # WARKAM UI Implementation Status (`UI_IMPLEMENTATION_STATUS.md`)
 
+## Unreleased integration branch
+
+Open Models to refresh the local Ollama list, then load and test an installed model. Chat sends up to eight recent non-attachment turns as optional context in offline mode. New chat clears the conversation display. Persisted task records remain separate. Stop is runtime-wide and requires reset in Security.
+
+
 Taxonomy: `unimplemented` · `interface-only` · `experimental` · `functional` · `tested` · `validated`.  
 Primary web app lives in `web/` (React 18, TypeScript, Vite, Tailwind CSS, Radix UI / shadcn primitives, Zustand, TanStack Query, Lucide, bundled `@fontsource/inter` & `@fontsource/jetbrains-mono`, lazy Monaco Editor, lazy `xterm.js`).  
 Legacy zero-bundler fallback remains in `frontend/` and is served automatically only when `web/dist/` has not been built.
@@ -33,7 +38,7 @@ Legacy zero-bundler fallback remains in `frontend/` and is served automatically 
 | --- | --- | --- | --- |
 | Tauri 2 Desktop | `desktop/src-tauri/` | interface-only | Valid config pointing to `../../web/dist` with loopback CSP; excluded from root Cargo workspace so pure-Rust/Android builds stay clean |
 | Responsive Mobile Web | `web/` | functional | Collapsible slide-over drawer, responsive grids, voice-first button (where Web Speech exists), tested across desktop/tablet/mobile viewports |
-| Native Android (Kotlin/Compose) | `docs/development/mobile-ui-evaluation.md` | unimplemented | Evaluation documented; planned for `v0.6` alongside PocketNPU/JNI & ADB tests |
+| Native Android (Kotlin/Compose) | `android/` | experimental | Standalone ARM64 APK bundling `libwarkam_server.so` + `web/dist/` inside loopback-only `WebView` + native Compose `Pulse` (Battery/Thermal/RAM + E-Stop) & `Device` tabs, Share Sheet, Quick Settings Tile, Home Widget, and foreground service; debug-signed (no release keystore yet); out-of-track Java lab PoC remains in `android/experimental/` |
 | Native iOS/iPadOS (SwiftUI) | `docs/development/mobile-ui-evaluation.md` | unimplemented | Evaluation documented; responsive web validated for iPad compatibility first |
 
 ## 3. Not Production-Ready Yet

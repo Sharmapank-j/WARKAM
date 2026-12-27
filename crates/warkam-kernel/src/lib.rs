@@ -2,11 +2,13 @@
 //! and Objective & Expectation Intelligence (5).
 
 pub mod compiler;
+pub mod hooks;
 pub mod kernel;
 
 pub use compiler::{
     AdaptiveHarnessCompiler, CompiledHarness, ObjectiveIntelligence, ObjectiveProfile,
 };
+pub use hooks::{ArgValidationHook, HookRegistry, SecretRedactionHook, TelemetryMetricsHook};
 pub use kernel::{
     MilestoneScenarioResult, MilestoneSuiteReport, PlannedToolCall, TaskOutcome, TaskRequest,
     WarkamKernel,

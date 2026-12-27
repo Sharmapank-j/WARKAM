@@ -1,5 +1,10 @@
 # Capability Matrix (v0.1.0)
 
+## Unreleased integration branch
+
+Experimental features include saved sessions, distinct Ollama reviewer pairs, GGUF file selection, preference learning from explicit output formats, and an append-only review log. Specialist slots run sequentially on eligible local Ollama tasks. No credentials are verified.
+
+
 ## Built-in Native Tools (`warkam-capabilities`)
 
 | Capability ID | Risk | Sandbox | Status |
@@ -39,6 +44,16 @@
 | PostgreSQL (`sqlx`) | unimplemented | Planned for multi-user deployments |
 | LanceDB / pgvector | interface-only | `VectorStoreBackend` trait defined |
 | Tantivy | interface-only | `FullTextStoreBackend` trait defined |
+
+## Definition Seams, Profiles, Recipes & Lifecycle Hooks
+
+| Component | Module | Status | Notes |
+| --- | --- | --- | --- |
+| `ToolProvider` & `WorkspaceSandboxRunner` (`SandboxRunner`) | `warkam-core`, `warkam-capabilities` | tested | Pure-Rust provider/consumer decoupling; `PathGuard` + `PermissionEngine` always enforced |
+| `ProviderRegistry` & `verify_adapter_descriptor` | `warkam-inference` | tested | Dynamic inference adapter registration honoring `disabled_providers` (keeping `deterministic-local` safety fallback) |
+| `EnvironmentAdapter` & `VerifierPolicy` traits | `warkam-core` | interface-only | Pure extensible contracts for future environment probes and domain verifiers |
+| `HarnessProfile`, `HarnessPatch`, `HarnessRecipe`, `CapabilityBundle` | `warkam-core`, `profiles/`, `recipes/`, `warkam-cli` | tested | Builtin + TOML/JSON profiles (`--profile`), variable-interpolated recipes (`--recipe --var`), and unpatchable-security `patch.toml` (`--patch`) |
+| `HookRegistry` (`ArgValidationHook`, `SecretRedactionHook`, `TelemetryMetricsHook`) | `warkam-core`, `warkam-kernel` | tested | Deterministic `PreTool` deny/arg-guard, `PostTool` secret redaction, `PreModel` scrubbing, and `PostVerify` hooks |
 
 ## Ecosystem Interoperability Contracts
 

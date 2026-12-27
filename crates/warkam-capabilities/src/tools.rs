@@ -7,7 +7,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use warkam_core::{eval_math_expression, PermissionScope, Result, WarkamError};
+use std::time::Instant;
+use warkam_core::{
+    eval_math_expression, ImplementationStatus, PermissionScope, Result, SandboxOutcome,
+    SandboxRequest, SandboxRunner, ToolProvider, WarkamError,
+};
 use warkam_security::{PathGuard, PermissionEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -174,6 +178,91 @@ impl ToolExecutor {
             ),
             output,
             evidence_digest,
+        })
+    }
+}
+
+impl ToolProvider for ToolExecutor {
+    fn provider_id(&self) -> &str {
+        "warkam-builtin-tools"
+    }
+
+    fn status(&self) -> ImplementationStatus {
+        ImplementationStatus::Tested
+    }
+
+    fn provided_capabilities(&self) -> Vec<String> {
+        vec![
+            "fs.list".into(),
+            "fs.read".into(),
+            "fs.write".into(),
+            "fs.delete".into(),
+            "compute.sha256".into(),
+            "compute.eval_math".into(),
+            "json.inspect".into(),
+            "text.analyze".into(),
+            "env.probe_os".into(),
+            "sim.flaky_probe".into(),
+        ]
+    }
+
+    fn execute_tool(
+        &self,
+        capability_id: &str,
+        args: &Value,
+        workspace_root: &Path,
+        granted: &[PermissionScope],
+    ) -> Result<Value> {
+        self.execute(capability_id, args, workspace_root, granted)
+            .map(|r| r.output)
+    }
+}
+
+/// Pure-Rust workspace-isolated sandbox runner implementing `SandboxRunner` seam.
+/// Note: Wasmtime/WASI & OS-native process sandboxes plug into this same trait when enabled.
+#[derive(Debug, Clone)]
+pub struct WorkspaceSandboxRunner {
+    executor: ToolExecutor,
+    workspace_root: std::path::PathBuf,
+    granted: Vec<PermissionScope>,
+}
+
+impl WorkspaceSandboxRunner {
+    pub fn new(
+        executor: ToolExecutor,
+        workspace_root: std::path::PathBuf,
+        granted: Vec<PermissionScope>,
+    ) -> Self {
+        Self {
+            executor,
+            workspace_root,
+            granted,
+        }
+    }
+}
+
+impl SandboxRunner for WorkspaceSandboxRunner {
+    fn runner_id(&self) -> &str {
+        "warkam-workspace-pathguard"
+    }
+
+    fn status(&self) -> ImplementationStatus {
+        ImplementationStatus::Tested
+    }
+
+    fn execute_sandboxed(&self, req: &SandboxRequest) -> Result<SandboxOutcome> {
+        let start = Instant::now();
+        let res = self.executor.execute(
+            &req.capability_id,
+            &req.args,
+            &self.workspace_root,
+            &self.granted,
+        )?;
+        Ok(SandboxOutcome {
+            runner_id: self.runner_id().to_string(),
+            succeeded: res.succeeded,
+            output: res.output,
+            duration_ms: start.elapsed().as_millis() as u64,
         })
     }
 }

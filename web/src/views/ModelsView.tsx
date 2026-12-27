@@ -1,5 +1,6 @@
+import { LocalRouting } from "./LocalRouting";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Sparkles } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { useWarkamStore } from "@/store/useWarkamStore";
@@ -21,6 +22,16 @@ export function ModelsView() {
   const [filter, setFilter] = useState<ProviderFilter>("all");
   const statusQuery = useQuery({ queryKey: ["status"], queryFn: warkamApi.status });
 
+  const local = useQuery({queryKey: ["installed-models"], queryFn: warkamApi.localModels, retry: false});
+  const [choice, setChoice] = useState("");
+  const selectedName = choice || local.data?.models?.[0] || "";
+  const load = useMutation({
+    mutationFn: warkamApi.loadModel,
+    onSuccess: () => {
+      setPreferredProvider("ollama-local");
+      void statusQuery.refetch();
+    },
+  });
   const providers = statusQuery.data?.providers ?? [];
   const activeObj = providers.find((p) => p.id === preferredProvider);
   const readyCount = providers.filter((p) => p.available).length;
@@ -43,6 +54,30 @@ export function ModelsView() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+      <section className="rounded-card border border-border bg-surface p-5" aria-label="Local model setup">
+        <h1 className="text-lg font-semibold">Run a model on this device</h1>
+        <p className="my-2 text-sm text-muted">Choose a model installed in local Ollama. WARKAM sends a short test prompt before switching this runtime. Loading can use significant memory.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Installed Ollama models" value={selectedName} disabled={load.isPending}
+            onChange={e => {setChoice(e.target.value); load.reset();}}
+            className="min-w-0 max-w-full flex-1 rounded-control border border-border bg-bg p-2">
+            {!local.data?.models?.length && <option value="">{local.isFetching ? "Searching…" : "No models found"}</option>}
+            {local.data?.models?.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>
+          <Button disabled={load.isPending || local.isFetching} onClick={() => {setChoice(""); load.reset(); void local.refetch();}}>Refresh</Button>
+          <Button variant="default" disabled={!selectedName || load.isPending || local.isFetching || !!statusQuery.data?.emergency_stop_active}
+            onClick={() => load.mutate(selectedName)}>{load.isPending ? "Testing…" : "Load and test"}</Button>
+        </div>
+        <div role="status" className="mt-3 text-sm">
+          {local.error?.message || load.error?.message || (load.data ? (
+            <div className="flex flex-wrap items-center gap-3 text-verified">
+              {load.data.model} answered the test.
+              <Button onClick={() => useWarkamStore.getState().setActiveView("chat")}>Open chat</Button>
+            </div>
+          ) : !local.isFetching && !selectedName ? "Start Ollama on this device and install a model, then refresh. You can still use the offline calculator." : null)}
+        </div>
+      </section>
+      <LocalRouting names={local.data?.models ?? []} />
       <PageHeading
         title="Models & Inference Engines"
         description="Provider-agnostic harness routing. Choose automatic adaptive selection or pin any connected local, self-hosted, or compatible inference engine."

@@ -10,6 +10,7 @@ description = "Unified Intelligence Kernel, Adaptive Harness Compiler, Objective
 workspace = true
 
 [dependencies]
+tokio.workspace = true
 warkam-core.workspace = true
 warkam-security.workspace = true
 warkam-state.workspace = true
@@ -27,4 +28,4 @@ chrono.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
+async-trait.workspace = true

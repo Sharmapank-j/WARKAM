@@ -1,3 +1,4 @@
+import { useFormatLearning, suggestion } from "@/store/formatLearning";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -25,26 +26,10 @@ import { formatBytesMb, formatPct } from "@/lib/utils";
 import type { StatusResponse } from "@/types/contracts";
 
 const STARTERS = [
-  {
-    title: "Multidisciplinary synthesis",
-    sub: "Implantable medical telemetry sensor: thermal safety + cybersecurity",
-    prompt: "Design an implantable medical telemetry sensor balancing battery thermal limits and encryption security",
-  },
-  {
-    title: "Deterministic math",
-    sub: "Verified exact parser execution: -(2 + 3) * 4",
-    prompt: "Calculate -(2 + 3) * 4",
-  },
-  {
-    title: "Safety invariants",
-    sub: "Reason through least-privilege and mandatory verification gates",
-    prompt: "Summarize key architectural safety invariants for autonomous tool execution",
-  },
-  {
-    title: "Hardware tradeoffs",
-    sub: "Compare quantized CPU decode vs local GPU acceleration",
-    prompt: "Compare energy efficiency vs accuracy across CPU quantized inference and local GPU acceleration",
-  },
+  { title: "Calculate", sub: "Check a result offline", prompt: "Calculate -(2 + 3) * 4" },
+  { title: "Write", sub: "Draft a project brief", prompt: "Draft a one-page brief for a community library." },
+  { title: "Explore", sub: "Combine two perspectives", prompt: "Use design and psychology to make a study space easier to focus in." },
+  { title: "Compare", sub: "Weigh two approaches", prompt: "Compare local and hosted models for offline writing." },
 ];
 
 function inferAutoLayout(text: string): "conversational" | "professional" | "advanced" {
@@ -89,6 +74,15 @@ export function ChatView({
     setSelectedTaskId,
   } = useWarkamStore();
 
+  const [copyState, setCopyState] = useState("");
+  const {setActiveView, resetSession, sessionEpoch} = useWarkamStore();
+  const ready = status?.providers.filter(p => p.available && p.id !== "deterministic-local") ?? [];
+  const current = ready.find(p => p.id === preferredProvider);
+  const pending = turns.some(t => t.pending);
+  const stop = useMutation({
+    mutationFn: () => warkamApi.setEmergencyStop(true),
+    onSuccess: () => qc.invalidateQueries({queryKey: ["status"]}),
+  });
   const [splitPct, setSplitPct] = useState(52);
   const draggingRef = useRef(false);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
@@ -109,7 +103,7 @@ export function ChatView({
 
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [turns.length]);
+  }, [turns.length, pending]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -146,7 +140,10 @@ export function ChatView({
     },
   });
 
+  const learning = useFormatLearning();
+  const learned = learning.enabled ? suggestion(learning.history) : "auto";
   const handleSubmit = (rawText: string) => {
+    if (pending || !online || status?.emergency_stop_active) return;
     const attachMeta = attachments.map((a) => ({ name: a.name, size: a.size, kind: a.kind }));
     const attachContext = attachments
       .map((a) =>
@@ -184,35 +181,39 @@ export function ChatView({
     });
     clearAttachments();
 
-    runMutation.mutate(
+    void runMutation.mutateAsync(
       {
         objective: promptText,
+        session: turns.map(t => t.outcome?.task.session_id ?? t.saved?.session).find(Boolean),
         intelligence_depth: intelligenceDepth,
         preferred_provider: preferredProvider,
-        output_format: outputFormat,
-      },
-      {
-        onSuccess: (outcome) => {
+        output_format: outputFormat === "auto" ? learned : outputFormat,
+        history: turns.filter(t => !t.pending && !t.error && !t.attachments?.length)
+          .slice(-8).map(t => t.role + " " + t.text.slice(0, 900)).join("\n"),
+      }
+    ).then((outcome) => {
           replaceTurn(assistantId, {
             pending: false,
             text: outcome.output_text || "(verified without text output)",
             outcome,
           });
+          if (learning.enabled && ["verified_complete","partially_complete","unverified"].includes(outcome.proof.status)) {
+            learning.record(outputFormat);
+          }
           setSelectedTaskId(outcome.task.id);
+          qc.invalidateQueries({ queryKey: ["conversations"] });
           qc.invalidateQueries({ queryKey: ["tasks"] });
           qc.invalidateQueries({ queryKey: ["status"] });
           qc.invalidateQueries({ queryKey: ["audit"] });
           qc.invalidateQueries({ queryKey: ["events"] });
-        },
-        onError: (err) => {
+    }).catch((err: unknown) => {
           replaceTurn(assistantId, {
             pending: false,
-            error: err.message,
+            error: err instanceof Error ? err.message : "Request failed",
             errorStatus: err instanceof ApiError ? err.status : undefined,
           });
-        },
-      }
-    );
+          void qc.invalidateQueries({ queryKey: ["status"] });
+    });
   };
 
   const inspectedTurn: ChatTurn | undefined =
@@ -226,23 +227,32 @@ export function ChatView({
 
   const chatPane = (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <div className="flex-1 overflow-y-auto px-4 py-5">
+      <div className="mx-auto flex w-full max-w-3xl shrink-0 items-center justify-between gap-2 px-4 py-2">
+        <button className="wk-model" onClick={() => setActiveView("models")}>
+          {current?.model_name ?? (ready.length ? "Auto · Choose model" : "Set up a model")} ▾
+        </button>
+        <Button variant="ghost" disabled={pending} onClick={() => {
+          resetSession(); setCopyState("");
+        }}>＋ New chat</Button>
+      </div>
+      <div className="wk-feed flex-1 overflow-y-auto px-4 py-5" role="log" aria-live="polite">
         <div className="mx-auto flex max-w-3xl flex-col gap-5">
           {turns.length === 0 ? (
-            <div className="flex min-h-[52vh] flex-col items-center justify-center py-6 text-center">
+            <div className="flex wk-welcome flex-col items-center justify-center py-6 text-center">
               <img src="/logo.svg" alt="warkam" className="mb-3 h-11 w-11" />
               <h1 className="text-2xl font-semibold tracking-tight text-text">
-                What would you like to work on?
+                What can I help with?
               </h1>
               <p className="mt-1.5 max-w-lg text-sm text-muted">
-                Simple outside, observer-governed inside. Type any objective below — internal complexity stays hidden until you inspect it.
+                {!status ? "Connecting to the local runtime…" : ready.length ? "Choose a starting point or write your own prompt." : "Calculate offline, or connect a model for writing and analysis."}
               </p>
               <div className="mt-6 grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {STARTERS.map((s) => (
                   <button
                     key={s.title}
                     type="button"
-                    onClick={() => handleSubmit(s.prompt)}
+                    disabled={!online || !!status?.emergency_stop_active}
+                    onClick={() => s.title !== "Calculate" && !ready.length ? setActiveView("models") : handleSubmit(s.prompt)}
                     className="rounded-card border border-border bg-surface p-3.5 text-left transition-colors hover:border-accent/60 hover:bg-elevated/40"
                   >
                     <div className="text-sm font-medium text-text">{s.title}</div>
@@ -276,7 +286,7 @@ export function ChatView({
                   <div key={turn.id} className="rounded-card border border-border bg-surface p-4 text-sm text-muted">
                     <div className="flex items-center gap-2">
                       <Sparkles className="h-4 w-4 animate-pulse text-accent" />
-                      <span>Compiling adaptive harness, routing inference, and verifying output…</span>
+                      <span>Working on your request…</span>
                     </div>
                   </div>
                 );
@@ -290,6 +300,10 @@ export function ChatView({
                         : "Execution failed"}
                     </div>
                     <p className="mt-1 text-xs">{turn.error}</p>
+                    <Button className="mt-2" disabled={pending || !online || !!status?.emergency_stop_active} onClick={() => {
+                      const previous = turns[turns.indexOf(turn) - 1];
+                      if (previous?.role === "user") handleSubmit(previous.text);
+                    }}>Retry text</Button>
                   </div>
                 );
               }
@@ -297,7 +311,7 @@ export function ChatView({
               const reports = o?.task.grading_reports ?? [];
               const score = reports.length ? reports[reports.length - 1].aggregate_score : undefined;
               return (
-                <div key={turn.id} className="space-y-2.5 rounded-card border border-border bg-surface p-4">
+                <div key={turn.id} className="wk-answer space-y-2.5 py-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold lowercase tracking-wide text-muted">
                       warkam
@@ -317,7 +331,14 @@ export function ChatView({
                     )}
                   </div>
 
+                  {turn.saved && <Button size="sm" onClick={() => {
+                    setSelectedTaskId(turn.id); setActiveView("observer");
+                  }}>{turn.saved.state} · Review</Button>}
                   <SafeProse content={turn.text} />
+                  <Button size="sm" variant="ghost" onClick={async () => {
+                    try { await navigator.clipboard.writeText(turn.text); setCopyState(turn.id); }
+                    catch { setCopyState("failed-" + turn.id); }
+                  }}>{copyState === turn.id ? "Copied" : copyState === "failed-" + turn.id ? "Select the text to copy" : "Copy"}</Button>
 
                   {o && (
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
@@ -352,12 +373,21 @@ export function ChatView({
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-border/60 bg-bg px-4 py-3">
+      <div className="wk-dock shrink-0 bg-bg px-4 py-3">
+        {pending && <div className="mb-2 text-center">
+          <Button variant="danger" disabled={stop.isPending} onClick={() => stop.mutate()}>Stop all tasks</Button>
+          {stop.error && <p role="alert">{stop.error.message}</p>}
+        </div>}
+        {status?.emergency_stop_active && <div className="mb-2 text-center">
+          <Button onClick={() => setActiveView("security")}>Tasks stopped · Review in Security</Button></div>}
         <div className="mx-auto max-w-3xl">
+          {outputFormat === "auto" && learned !== "auto" && <button className="mb-1 text-xs text-muted"
+            onClick={() => setActiveView("evolution")}>Learned format · {learned} · Manage</button>}
           <UniversalComposer
+            key={sessionEpoch}
             providers={status?.providers ?? []}
-            busy={runMutation.isPending}
-            offline={!online}
+            busy={pending || runMutation.isPending}
+            offline={!online || !!status?.emergency_stop_active}
             onSubmit={handleSubmit}
           />
         </div>

@@ -49,12 +49,12 @@ export function SecurityView() {
               <CardTitle>Emergency Stop Kill-Switch</CardTitle>
             </div>
             <Badge variant={estopActive ? "danger" : "verified"}>
-              {estopActive ? "ACTIVE — ALL ACTIONS HALTED" : "armed & ready"}
+              {estopActive ? "STOP REQUESTED" : "armed & ready"}
             </Badge>
           </CardHeader>
           <CardContent className="space-y-3 text-xs">
             <p className="text-muted">
-              Immediately halts task execution, tool calls, and privileged actions across the Rust kernel until explicitly reset.
+              Blocks new tasks and signals active inference to stop. An external operation already in progress may finish.
             </p>
             <Button
               variant={estopActive ? "verified" : "danger"}
@@ -76,8 +76,8 @@ export function SecurityView() {
                 <div className="font-medium text-text">Offline-Only Mode</div>
                 <div className="text-muted">Blocks non-local HTTP egress</div>
               </div>
-              <Badge variant={statusQuery.data?.offline_only !== false ? "verified" : "warn"}>
-                {statusQuery.data?.offline_only !== false ? "enforced" : "off"}
+              <Badge variant={statusQuery.data?.offline_only === true ? "verified" : "warn"}>
+                {statusQuery.data?.offline_only === true ? "enforced" : statusQuery.data ? "off" : "unknown"}
               </Badge>
             </div>
             <div className="flex items-center justify-between">

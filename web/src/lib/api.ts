@@ -29,8 +29,20 @@ export class ApiError extends Error {
 }
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
-  const body = await res.json().catch(() => ({}));
+  const headers = new Headers(init?.headers);
+  headers.set("X-Warkam-Project", project);
+  const res = await fetch(path, {...init, headers, cache: "no-store"});
+  const json = res.headers.get("content-type")?.toLowerCase().includes("application/json");
+  const body = json ? await res.json().catch(() => null) : null;
+  if (!body || typeof body !== "object") {
+    throw new ApiError("Invalid server response. Check the WARKAM runtime and retry.", res.status);
+  }
+  if (res.ok && (
+    (path === "/api/status" && !Array.isArray(body.providers)) ||
+    (path === "/api/health" && typeof body.status !== "string") ||
+    (path === "/api/tasks" && init?.method === "POST" &&
+      (!body.task?.id || !body.proof?.status || typeof body.output_text !== "string"))
+  )) throw new ApiError("Incompatible runtime response. Check the server version.", res.status);
   if (!res.ok) {
     const msg =
       typeof (body as { error?: string }).error === "string"
@@ -41,7 +53,24 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+export const project = new URLSearchParams(location.search).get("project") || "default";
+export type SavedMessage = {session: string; id: string; objective: string; answer: string; created: string; state: string};
+type Entry = {sequence: number; timestamp: string; outcome: string; details: {proof: string; reviewer: string; basis: string}};
+const post = (body: unknown) => ({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+
 export const warkamApi = {
+  projects: () => apiJson<{names: string[]}>("/api/projects"),
+  createProject: (name: string) => apiJson<{name: string}>("/api/projects", post({name})),
+  history: () => apiJson<{messages: SavedMessage[]}>("/api/conversations"),
+  reviews: (id: string) => apiJson<{entries: Entry[]}>(`/api/tasks/${encodeURIComponent(id)}/reviews`),
+  review: (id: string, body: unknown) => apiJson<Entry>(`/api/tasks/${encodeURIComponent(id)}/reviews`,post(body)),
+  gguf: () => apiJson<{models: string[]; ready: boolean}>("/api/models/gguf"),
+  loadGGUF: (name: string) => apiJson<{model: string}>("/api/models/gguf",post({name})),
+  specialists: (models: string[]) => apiJson<{models: string[]}>("/api/models/specialists",post({models})),
+  localModels: () => apiJson<{models: string[]}>("/api/models/local"),
+  loadModel: (name: string) => apiJson<{model: string}>("/api/models/local", {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name}),
+  }),
   health: () => apiJson<{ status: string; version: string; ui_bundle: string }>("/api/health"),
   status: () => apiJson<StatusResponse>("/api/status"),
   hardware: () => apiJson<HardwareResponse>("/api/hardware"),
@@ -57,6 +86,8 @@ export const warkamApi = {
     objective: string;
     mode?: string;
     preferred_provider?: string;
+    history?: string;
+    session?: string;
     intelligence_depth?: IntelligenceDepth;
     output_format?: OutputFormat;
   }) =>

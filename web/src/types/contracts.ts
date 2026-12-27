@@ -259,6 +259,7 @@ export interface EvidenceRecord {
 }
 
 export interface UniversalTaskContract {
+  session_id: string;
   schema_version: number;
   id: string;
   created_at: string;

@@ -52,3 +52,39 @@
 ::-webkit-scrollbar-thumb:hover {
   background: var(--wk-muted);
 }
+
+
+/* Keep the input reachable in small windows and mobile WebViews. */
+.wk-window {
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+.wk-feed { overscroll-behavior: contain; overflow-wrap: anywhere; }
+.wk-welcome { min-height: min(55dvh, 34rem); }
+.wk-welcome h1 { font-size: clamp(1.65rem, 3.6vw, 2.5rem); line-height: 1.2; letter-spacing: -.045em; }
+.wk-welcome button { border-radius: 1.2rem; padding: 1.1rem 1.3rem; }
+.wk-model {
+  display: block; min-width: 0; max-width: 70%; border-radius: 2rem;
+  padding: .6rem 1rem; font-weight: 600; text-overflow: ellipsis;
+  white-space: nowrap; overflow: hidden; background: var(--wk-surface);
+}
+.wk-model:hover { background: var(--wk-elevated); }
+.wk-answer { font-size: 1.06rem; line-height: 1.75; max-width: 100%; }
+.wk-answer pre { max-width: 100%; overflow: auto; }
+.wk-dock { padding-bottom: max(1rem, env(safe-area-inset-bottom)); max-height: 56dvh; overflow-y: auto; }
+.wk-compose { border-radius: 1.75rem; box-shadow: 0 5px 22px #00000012; padding: .85rem 1rem; }
+.wk-compose textarea { font-size: 16px; line-height: 1.55; }
+.wk-compose button { border-radius: 1.5rem; min-height: 36px; }
+.wk-compose button[aria-label="Send objective"] { padding-inline: 1.1rem; }
+@media(max-width: 680px) {
+  .wk-dock { padding-inline: .65rem; }
+  .wk-compose { padding: .6rem .75rem; }
+  .wk-tools[data-open="false"] button:not(:first-of-type):not(:nth-of-type(2)) { display: none; }
+  .wk-compose button, .wk-model { min-height: 44px; min-width: 40px; }
+  .wk-welcome { padding-top: .6rem; }
+  .wk-welcome button { padding: .75rem 1rem; }
+  .wk-answer { overflow-wrap: anywhere; }
+}
+@media(prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

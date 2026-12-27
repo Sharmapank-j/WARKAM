@@ -1,98 +1,68 @@
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { FolderKanban, ArrowRight } from "lucide-react";
-import { warkamApi } from "@/lib/api";
-import { useWarkamStore } from "@/store/useWarkamStore";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { project, warkamApi, type SavedMessage } from "@/lib/api";
+import { useWarkamStore, type ChatTurn } from "@/store/useWarkamStore";
 import { Button } from "@/components/ui/button";
-import {
-  CapabilityTag,
-  EmptyState,
-  ErrorState,
-  LoadingState,
-  PageHeading,
-} from "@/components/shared/StateBlocks";
 
 export function ProjectsView() {
-  const { setActiveView, setSelectedTaskId } = useWarkamStore();
-  const tasksQuery = useQuery({ queryKey: ["tasks"], queryFn: warkamApi.tasks });
-
-  const groups = useMemo(() => {
-    const map = new Map<string, typeof tasks>();
-    const tasks = tasksQuery.data?.tasks ?? [];
-    for (const t of tasks) {
-      const key = t.disciplines[0] ?? t.domain_policy ?? "general";
-      const list = map.get(key) ?? [];
-      list.push(t);
-      map.set(key, list);
+  const [name, setName] = useState("");
+  const { turns, resetSession, setTurns, setSelectedTaskId } = useWarkamStore();
+  const busy = turns.some(t => t.pending);
+  const projects = useQuery({queryKey: ["projects"], queryFn: warkamApi.projects});
+  const history = useQuery({queryKey: ["conversations"], queryFn: warkamApi.history, staleTime: 0});
+  const open = (id: string) => {
+    if (!useWarkamStore.getState().turns.some(t => t.pending)) {
+      location.assign("/?project=" + encodeURIComponent(id));
     }
-    return [...map.entries()].sort((a, b) => b[1].length - a[1].length);
-  }, [tasksQuery.data]);
-
+  };
+  const create = useMutation({
+    mutationFn: warkamApi.createProject,
+    onSuccess: result => open(result.name),
+  });
+  const groups = new Map<string, SavedMessage[]>();
+  for (const message of history.data?.messages ?? []) {
+    if (!groups.has(message.session)) groups.set(message.session, []);
+    groups.get(message.session)!.push(message);
+  }
+  function resume(messages: SavedMessage[]) {
+    if (busy) return;
+    const restored = messages.flatMap<ChatTurn>(m => [
+      { role: "user", id: m.id + "-q", text: m.objective, createdAt: m.created },
+      { role: "assistant", id: m.id, text: m.answer, createdAt: m.created, saved: m },
+    ]);
+    resetSession();
+    setTurns(restored);
+    setSelectedTaskId(messages[messages.length - 1].id);
+  }
   return (
-    <div className="mx-auto max-w-6xl p-4 sm:p-6">
-      <PageHeading
-        title="Projects"
-        description="Persistent objectives grouped dynamically by primary discipline and domain policy from real task contracts."
-        badge={<CapabilityTag kind="live" text="Derived from /api/tasks" />}
-      />
-
-      {tasksQuery.isLoading ? (
-        <LoadingState />
-      ) : tasksQuery.isError ? (
-        <ErrorState message={(tasksQuery.error as Error).message} onRetry={() => tasksQuery.refetch()} />
-      ) : groups.length === 0 ? (
-        <EmptyState
-          title="No project groups yet"
-          description="Execute an objective in Chat to initialize persistent task contracts grouped by domain."
-          action={<Button onClick={() => setActiveView("chat")}>Open Chat</Button>}
-        />
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {groups.map(([domain, list]) => {
-            const verified = list.filter((t) => t.state === "verified_complete").length;
-            return (
-              <Card key={domain} className="flex flex-col">
-                <CardHeader>
-                  <div className="flex items-center gap-2">
-                    <FolderKanban className="h-4 w-4 text-accent" />
-                    <CardTitle className="capitalize">{domain}</CardTitle>
-                  </div>
-                  <Badge variant="verified">{verified}/{list.length}</Badge>
-                </CardHeader>
-                <CardContent className="flex flex-1 flex-col gap-2">
-                  {list.slice(0, 4).map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedTaskId(t.id);
-                        setActiveView("observer");
-                      }}
-                      className="flex items-center justify-between gap-2 rounded-control border border-border bg-bg px-2.5 py-2 text-left text-xs hover:border-accent/50"
-                    >
-                      <span className="truncate text-text">{t.objective}</span>
-                      <Badge variant={statusBadgeVariant(t.state)}>{t.state}</Badge>
-                    </button>
-                  ))}
-                  <div className="mt-auto pt-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="w-full justify-between"
-                      onClick={() => setActiveView("tasks")}
-                    >
-                      <span>View all in Tasks</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+    <div className="mx-auto max-w-3xl space-y-6 p-5 sm:p-8">
+      <h1 className="text-2xl font-semibold">Projects</h1>
+      <p className="text-sm text-muted">Each project keeps its own chats, tasks, knowledge and audit history on this device. Anyone with access to this runtime can open a project. Switching clears unsent drafts.</p>
+      <div className="flex flex-wrap gap-2">
+        {projects.data?.names.map(id =>
+          <Button key={id} disabled={busy || project === id} onClick={() => open(id)}>
+            {project === id ? "✓ " : ""}{id}
+          </Button>)}
+      </div>
+      <form className="flex flex-wrap gap-2" onSubmit={e => {e.preventDefault(); create.mutate(name);}}>
+        <input aria-label="Project name" className="min-w-0 flex-1 rounded-control border border-border bg-surface p-2"
+          required pattern="[a-z0-9\-]{1,40}" placeholder="new-project" value={name} onChange={e => setName(e.target.value)} />
+        <Button type="submit" disabled={busy || create.isPending}>Create project</Button>
+      </form>
+      <div role="alert" className="text-sm text-danger">{create.error?.message || projects.error?.message || history.error?.message}</div>
+      <section className="space-y-2">
+        <h2 className="text-lg font-medium">Saved conversations</h2>
+        <p className="text-xs text-muted">Restored from local task records, including any attached text sent in the objective.</p>
+        {history.isLoading ? "Loading…" : !groups.size && !history.isError && "No completed messages yet."}
+        {Array.from(groups, ([id, messages]) => {
+          const ordered = [...messages].sort((a,b) => a.created.localeCompare(b.created));
+          return <button key={id} disabled={busy} onClick={() => resume(ordered)}
+            className="flex w-full items-center gap-3 rounded-card border border-border bg-surface p-4 text-left hover:border-accent">
+            <span className="min-w-0 flex-1 truncate">{ordered[0].objective}</span>
+            <span className="text-xs text-muted">{ordered.length} · {new Date(messages[0].created).toLocaleDateString()}</span>
+          </button>;
+        })}
+      </section>
     </div>
   );
 }

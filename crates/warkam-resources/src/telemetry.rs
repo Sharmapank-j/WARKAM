@@ -68,7 +68,7 @@ impl HardwareTelemetryCollector {
             cpu_usage_pct: Some(if free_ram_mb < 2048 { 91.0 } else { 32.0 }),
             total_ram_mb,
             free_ram_mb,
-            gpu_name: free_vram_mb.map(|_| "NVIDIA GeForce RTX 3050 6GB Laptop GPU".to_string()),
+            gpu_name: free_vram_mb.map(|_| "Synthetic GPU".to_string()),
             total_vram_mb: free_vram_mb.map(|_| 6144),
             free_vram_mb,
             npu_detected: false,
@@ -85,11 +85,14 @@ impl HardwareTelemetryCollector {
 }
 
 pub fn classify_profile(
-    _total_ram_mb: u64,
+    total_ram_mb: u64,
     free_ram_mb: u64,
     free_vram_mb: Option<u64>,
     thermal_throttling: bool,
 ) -> ResourceProfile {
+    if total_ram_mb == 0 && !thermal_throttling {
+        return ResourceProfile::Constrained;
+    }
     if thermal_throttling || free_ram_mb < 1536 {
         return ResourceProfile::Critical;
     }
@@ -130,7 +133,7 @@ fn probe_memory_and_cpu() -> (u64, u64, Option<f32>, String) {
     (0, 0, None, "unavailable".to_string())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn probe_memory_and_cpu() -> (u64, u64, Option<f32>, String) {
     if let Ok(content) = std::fs::read_to_string("/proc/meminfo") {
         let mut total_kb = 0u64;
@@ -151,18 +154,18 @@ fn probe_memory_and_cpu() -> (u64, u64, Option<f32>, String) {
             }
         }
         if total_kb > 0 {
-            return (
-                total_kb / 1024,
-                avail_kb / 1024,
-                None,
-                "linux-proc-meminfo".to_string(),
-            );
+            let source = if cfg!(target_os = "android") {
+                "android-proc-meminfo"
+            } else {
+                "linux-proc-meminfo"
+            };
+            return (total_kb / 1024, avail_kb / 1024, None, source.to_string());
         }
     }
     (0, 0, None, "unavailable".to_string())
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
 fn probe_memory_and_cpu() -> (u64, u64, Option<f32>, String) {
     (0, 0, None, "unsupported-os-probe".to_string())
 }
@@ -207,7 +210,7 @@ fn probe_npu() -> (bool, Option<String>) {
     {
         (
             false,
-            Some("no native NPU device probed (Intel i5-13450HX / RTX 3050 baseline has no dedicated NPU)".to_string()),
+            Some("NPU probe unavailable on this platform".to_string()),
         )
     }
 }

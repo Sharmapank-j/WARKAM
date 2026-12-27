@@ -43,7 +43,7 @@ export function AutomationView() {
       <PageHeading
         title="Automation & Personal Objectives"
         description="Persistent long-term objectives and scheduled task definitions backed by PersonalIntelligenceStore."
-        badge={<CapabilityTag kind="experimental" text="Cron daemon pending v0.8" />}
+        badge={<CapabilityTag kind="experimental" text="Saved schedules only · automatic runs unavailable" />}
       />
 
       {autoQuery.isLoading ? (

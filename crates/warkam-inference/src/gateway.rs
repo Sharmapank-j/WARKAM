@@ -4,8 +4,13 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
-use warkam_core::{ImplementationStatus, Result, WarkamError};
+use warkam_core::{ImplementationStatus, Result, WarkamConfig, WarkamError};
 use warkam_resources::ModelTier;
+
+use crate::adapters::{
+    DeterministicEngine, DistributedNodeAdapter, LlamaCppNativeAdapter, MlcLlmAdapter,
+    OllamaAdapter, OpenAiCompatAdapter, PocketNpuAdapter,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -133,14 +138,7 @@ impl IntelligentInferenceRouter {
                     continue;
                 }
             }
-            if !p.supported_capabilities.contains(&ctx.required_capability)
-                && !p
-                    .supported_capabilities
-                    .contains(&ModelCapabilityKind::Language)
-                && !p
-                    .supported_capabilities
-                    .contains(&ModelCapabilityKind::Deterministic)
-            {
+            if !p.supported_capabilities.contains(&ctx.required_capability) {
                 continue;
             }
 
@@ -232,6 +230,17 @@ impl UniversalModelGateway {
         }
     }
 
+    pub fn set_pocket_model(&mut self, adapter: PocketNpuAdapter) {
+        self.adapters.retain(|a| a.descriptor().id != "pocketnpu");
+        self.adapters.push(Arc::new(adapter));
+    }
+
+    pub fn set_local_model(&mut self, adapter: OllamaAdapter) {
+        self.adapters
+            .retain(|a| a.descriptor().id != "ollama-local");
+        self.adapters.push(Arc::new(adapter));
+    }
+
     pub fn list_providers(&self) -> Vec<ProviderDescriptor> {
         self.adapters.iter().map(|a| a.descriptor()).collect()
     }
@@ -267,6 +276,103 @@ impl UniversalModelGateway {
             }
         }
     }
+}
+
+/// Pluggable registry building `UniversalModelGateway` without hardcoding adapters inside kernel init.
+#[derive(Default)]
+pub struct ProviderRegistry {
+    custom_adapters: Vec<Arc<dyn InferenceAdapter>>,
+}
+
+impl std::fmt::Debug for ProviderRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderRegistry")
+            .field("custom_count", &self.custom_adapters.len())
+            .finish()
+    }
+}
+
+impl ProviderRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&mut self, adapter: Arc<dyn InferenceAdapter>) {
+        self.custom_adapters.push(adapter);
+    }
+
+    /// Probes local adapters and assembles the gateway while honoring `disabled_providers`.
+    pub async fn build_gateway(self, config: &WarkamConfig) -> UniversalModelGateway {
+        let mut ollama = OllamaAdapter::new(
+            config.ollama_endpoint.clone(),
+            config.ollama_model.clone().unwrap_or_default(),
+            config.offline_only,
+        );
+        let _pulled_models = ollama.probe().await;
+
+        let mut pocketnpu = PocketNpuAdapter::new(
+            config.pocketnpu_endpoint.clone(),
+            config.pocketnpu_binary.clone(),
+            config.pocketnpu_model.clone(),
+            config.offline_only,
+        );
+        let _pocketnpu_ready = pocketnpu.probe().await;
+
+        let openai_ep = config.openai_compat_endpoint.clone().unwrap_or_default();
+        let openai_model = config
+            .openai_compat_model
+            .clone()
+            .unwrap_or_else(|| "unconfigured".into());
+
+        let builtins: Vec<Arc<dyn InferenceAdapter>> = vec![
+            Arc::new(DeterministicEngine),
+            Arc::new(ollama),
+            Arc::new(OpenAiCompatAdapter::new(
+                openai_ep,
+                openai_model,
+                Some("WARKAM_OPENAI_API_KEY".into()),
+                config.offline_only,
+            )),
+            Arc::new(pocketnpu),
+            Arc::new(LlamaCppNativeAdapter),
+            Arc::new(MlcLlmAdapter),
+            Arc::new(DistributedNodeAdapter),
+        ];
+
+        let mut adapters = Vec::new();
+        for adapter in builtins.into_iter().chain(self.custom_adapters) {
+            let desc = adapter.descriptor();
+            // Deterministic local engine stays available as offline safety fallback unless shadowed intentionally.
+            let is_disabled = desc.id != "deterministic-local"
+                && config.disabled_providers.iter().any(|d| d == &desc.id);
+            if !is_disabled {
+                adapters.push(adapter);
+            }
+        }
+        UniversalModelGateway::new(adapters)
+    }
+}
+
+/// Shared contract check ensuring any `InferenceAdapter` provides valid metadata and consistent bounds.
+pub fn verify_adapter_descriptor(desc: &ProviderDescriptor) -> Result<()> {
+    if desc.id.trim().is_empty() || desc.display_name.trim().is_empty() {
+        return Err(WarkamError::Validation(
+            "InferenceAdapter descriptor requires non-empty id and display_name".into(),
+        ));
+    }
+    if desc.cost_per_1k_tokens_usd < 0.0 || !(0.0..=1.0).contains(&desc.relative_accuracy) {
+        return Err(WarkamError::Validation(format!(
+            "InferenceAdapter '{}' reported out-of-range cost or relative_accuracy",
+            desc.id
+        )));
+    }
+    if desc.supported_capabilities.is_empty() {
+        return Err(WarkamError::Validation(format!(
+            "InferenceAdapter '{}' must declare at least one ModelCapabilityKind",
+            desc.id
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

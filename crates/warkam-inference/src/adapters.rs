@@ -14,6 +14,10 @@ use crate::gateway::{
 use crate::http::http_request;
 use crate::math::eval_math_expression;
 
+fn is_loopback(endpoint: &str) -> bool {
+    crate::http::parse_http_url(endpoint).is_ok_and(|(_, _, _, local)| local)
+}
+
 /// Always-available deterministic offline engine (never misrepresented as a neural LLM).
 #[derive(Debug, Clone, Default)]
 pub struct DeterministicEngine;
@@ -56,22 +60,17 @@ impl InferenceAdapter for DeterministicEngine {
             .strip_prefix("calculate ")
             .or_else(|| lower.strip_prefix("compute "))
         {
-            let clean_expr = expr.trim().trim_end_matches(" deterministically").trim();
+            let clean_expr = expr
+                .split(" deterministically")
+                .next()
+                .unwrap_or(expr)
+                .trim();
             match eval_math_expression(clean_expr) {
                 Ok(v) => format!("Deterministic calculation result for `{clean_expr}` = {v}"),
                 Err(e) => format!("Deterministic calculation error for `{clean_expr}`: {e}"),
             }
-        } else if req.disciplines.len() > 1 {
-            format!(
-                "Integrated multidisciplinary synthesis across [{}]: aligned objective constraints, cross-domain tradeoffs, and evidence boundaries for '{}'. Note: produced by deterministic-local engine (no neural LLM model loaded).",
-                req.disciplines.join(" + "),
-                trimmed
-            )
         } else {
-            format!(
-                "Deterministic structured analysis completed for '{}'. Context and constraints processed offline with zero cloud cost. Note: produced by deterministic-local engine (pull a local Ollama model or configure an OpenAI-compatible endpoint for neural generation).",
-                trimmed
-            )
+            "This request needs a language model. Open Models to connect a local model. Offline calculations are available now.".to_string()
         };
 
         Ok(InferenceResponse {
@@ -133,7 +132,7 @@ impl OllamaAdapter {
             if self.model_name.is_empty() {
                 self.model_name = models[0].clone();
             }
-            self.available = true;
+            self.available = models.contains(&self.model_name);
         } else {
             self.available = false;
         }
@@ -148,11 +147,11 @@ impl InferenceAdapter for OllamaAdapter {
             id: "ollama-local".to_string(),
             display_name: "Ollama Local Server".to_string(),
             status: ImplementationStatus::Functional,
-            local: true,
-            requires_network: false,
-            privacy_preserving: true,
+            local: is_loopback(&self.endpoint),
+            requires_network: !is_loopback(&self.endpoint),
+            privacy_preserving: is_loopback(&self.endpoint),
             cost_per_1k_tokens_usd: 0.0,
-            estimated_vram_mb: 3072,
+            estimated_vram_mb: 0,
             estimated_latency_ms: 800,
             relative_accuracy: 0.82,
             energy_score: 0.72,
@@ -209,6 +208,11 @@ impl InferenceAdapter for OllamaAdapter {
             .and_then(|c| c.as_str())
             .unwrap_or("")
             .to_string();
+        if content.trim().is_empty() || val["model"].as_str() != Some(self.model_name.as_str()) {
+            return Err(WarkamError::Validation(
+                "Expected a nonempty reply from the selected Ollama model".into(),
+            ));
+        }
         Ok(InferenceResponse {
             provider_id: "ollama-local".to_string(),
             model_name: self.model_name.clone(),
@@ -240,7 +244,7 @@ impl OpenAiCompatAdapter {
         offline_only: bool,
     ) -> Self {
         let ep = endpoint.into().trim_end_matches('/').to_string();
-        let is_local = ep.contains("127.0.0.1") || ep.contains("localhost");
+        let is_local = is_loopback(&ep);
         let configured = !ep.is_empty();
         Self {
             endpoint: ep,
@@ -415,10 +419,7 @@ impl PocketNpuAdapter {
     }
 
     fn is_local_endpoint(&self) -> bool {
-        self.endpoint
-            .as_deref()
-            .map(|ep| ep.contains("127.0.0.1") || ep.contains("localhost") || ep.contains("[::1]"))
-            .unwrap_or(true)
+        self.endpoint.as_deref().map(is_loopback).unwrap_or(true)
     }
 
     /// Probes local PocketNPU HTTP (`GET /health`) and/or configured CLI binary + GGUF model path.
@@ -476,7 +477,7 @@ impl PocketNpuAdapter {
 #[async_trait]
 impl InferenceAdapter for PocketNpuAdapter {
     fn descriptor(&self) -> ProviderDescriptor {
-        let local = self.cli_ready || self.is_local_endpoint();
+        let local = !self.http_ready || self.is_local_endpoint();
         ProviderDescriptor {
             id: "pocketnpu".to_string(),
             display_name: "PocketNPU Local Server".to_string(),
@@ -578,7 +579,8 @@ impl InferenceAdapter for PocketNpuAdapter {
         if self.cli_ready {
             if let (Some(bin), Some(model)) = (&self.binary_path, &self.model_path) {
                 let mut cmd = tokio::process::Command::new(bin);
-                cmd.arg("run")
+                cmd.kill_on_drop(true)
+                    .arg("run")
                     .arg("--model")
                     .arg(model)
                     .arg("--prompt")

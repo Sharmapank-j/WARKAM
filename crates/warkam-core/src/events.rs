@@ -48,6 +48,8 @@ pub enum EventKind {
     ToolInvoked,
     ToolCompleted,
     ToolFailed,
+    HookExecuted,
+    HookRejected,
     PipelineExecuted,
     SecurityAllowed,
     SecurityDenied,

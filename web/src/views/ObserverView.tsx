@@ -1,3 +1,4 @@
+import { ReviewPanel } from "./ReviewPanel";
 import { useQuery } from "@tanstack/react-query";
 import { warkamApi } from "@/lib/api";
 import { useWarkamStore } from "@/store/useWarkamStore";
@@ -92,6 +93,7 @@ export function ObserverView() {
 
             {taskDetail.data && (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="md:col-span-2"><ReviewPanel key={activeId} task={taskDetail.data} /></div>
                 <Card>
                   <CardHeader>
                     <CardTitle>Requirements &amp; Criteria</CardTitle>

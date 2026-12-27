@@ -9,4 +9,6 @@ pub use registry::{
     AcquisitionRecord, AcquisitionStage, CapabilityAcquisitionEngine, CapabilityGraph,
     CapabilityManifest,
 };
-pub use tools::{PipelineStep, ProgrammaticPipeline, ToolExecutionResult, ToolExecutor};
+pub use tools::{
+    PipelineStep, ProgrammaticPipeline, ToolExecutionResult, ToolExecutor, WorkspaceSandboxRunner,
+};

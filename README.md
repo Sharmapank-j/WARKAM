@@ -42,7 +42,10 @@ Automated builds run on every `v*.*.*` tag via [`.github/workflows/release.yml`]
 | **Web SPA Bundle Only** | `warkam-<tag>-web-dist.tar.gz` | Static `web/dist/` bundle | Automated on tag |
 | **Checksums** | `SHA256SUMS.txt` | SHA-256 digests for all release archives | Automated on tag |
 | **Desktop Shell (Tauri 2)** | `desktop/src-tauri/` | Config scaffold pointing to `../../web/dist` (excluded from root workspace) | `interface-only` (no installers yet) |
-| **Android / iOS Apps** | [mobile-ui-evaluation.md](docs/development/mobile-ui-evaluation.md) | Out-of-track [WARKAM Lab Android proof of concept](android/experimental/README.md) runs the local ARM64 CLI; production Android/iOS apps remain planned for `v0.6+` | `experimental` |
+| **Android App (ARM64 APK)** | `warkam-<tag>-android-arm64-debug.apk` | Kotlin/Compose app ([`android/`](android/README.md)) + embedded `libwarkam_server.so` + `web/dist/` | `experimental` (debug-signed, automated in CI) |
+| **Android Binary (Termux/ADB)** | `warkam-<tag>-aarch64-linux-android.tar.gz` | Standalone ARM64 CLI + Axum server + `web/dist/` | Automated on tag |
+| **Android Lab PoC** | [`android/experimental/`](android/experimental/README.md) | Out-of-track WARKAM Lab Java testbed (user-triggered Qwen2.5 0.5B GGUF + PocketNPU CLI) | `experimental` |
+| **iOS / iPadOS App** | [mobile-ui-evaluation.md](docs/development/mobile-ui-evaluation.md) | Responsive `web/` PWA compatibility; native SwiftUI planned later | `unimplemented` |
 
 ### Run from a Release Archive
 
@@ -140,11 +143,11 @@ All external GitHub Actions are pinned to 40-character commit SHAs with least-pr
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | PR & push (`main`, `develop`) | Rust `fmt`, `clippy -D warnings`, locked build/test + `web/` typecheck & Vite build |
+| [`ci.yml`](.github/workflows/ci.yml) | PR & push (`main`) | Rust `fmt`, `clippy -D warnings`, locked build/test + `web/` typecheck & Vite build |
 | [`security.yml`](.github/workflows/security.yml) | PR, push, weekly cron | `rustsec/audit-check` + `cargo-deny` advisory/license/ban/source policy |
-| [`integration.yml`](.github/workflows/integration.yml) | PR & push (`main`, `develop`) | 7-scenario vertical slice test + CLI `demo` + SHA-256 `audit` verification |
+| [`integration.yml`](.github/workflows/integration.yml) | PR & push (`main`) | 7-scenario vertical slice test + CLI `demo` + SHA-256 `audit` verification |
 | [`desktop.yml`](.github/workflows/desktop.yml) | `main` push & manual | Ubuntu / Windows / macOS Rust tests + Tauri config JSON + `web/` build check |
-| [`android.yml`](.github/workflows/android.yml) | Env PRs & manual | Pure-Rust `aarch64-linux-android` cross-target type-check |
+| [`android.yml`](.github/workflows/android.yml) | Android/core/web PRs & manual | Cross-compiles `aarch64-linux-android` binary, builds Kotlin/Compose debug APK & uploads artifact |
 | [`release.yml`](.github/workflows/release.yml) | `v*.*.*` tags & manual | Multi-OS CLI+Server+Web SPA packaging, `SHA256SUMS.txt`, GitHub Release publishing |
 | [`observer-validation.yml`](.github/workflows/observer-validation.yml) | Observer/security PRs | Observer hard-gate, loop-detection & security tests |
 | [`resource-validation.yml`](.github/workflows/resource-validation.yml) | Resource/knowledge PRs | Elastic adaptation & lossless archive integrity tests |
@@ -160,6 +163,7 @@ All external GitHub Actions are pinned to 40-character commit SHAs with least-pr
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modular monolith design, crate DAG, and all 48 subsystems |
 | [docs/architecture/master-85-component-matrix.md](docs/architecture/master-85-component-matrix.md) | Master spec coverage across all 85 logical responsibilities |
+| [docs/architecture/harness-synthesis-and-roadmap.md](docs/architecture/harness-synthesis-and-roadmap.md) | 23-harness synthesis (incl. DeepSeek Harness) & capability-first 8-slice roadmap |
 | [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | Honest maturity classification for every backend subsystem |
 | [UI_IMPLEMENTATION_STATUS.md](UI_IMPLEMENTATION_STATUS.md) | Honest status matrix for all 18 UI views, desktop & mobile shells |
 | [UI_DESIGN_SYSTEM.md](UI_DESIGN_SYSTEM.md) | Design tokens, themes, typography, layouts & accessibility |
@@ -183,6 +187,7 @@ warkam/
 ├── crates/           # 13-crate acyclic pure-Rust backend + Axum HTTP API + MCP stdio
 ├── web/              # Primary React 18 + TS + Vite + Tailwind + Radix UI workspace
 ├── desktop/          # Optional Tauri 2 desktop shell scaffold (interface-only)
+├── android/          # Native Kotlin/Compose app (android/app/) + WARKAM Lab PoC (android/experimental/)
 ├── frontend/         # Legacy zero-bundler fallback (served only when web/dist/ is absent)
 ├── assets/           # Original minimalist WARKAM SVG brand mark
 ├── scripts/          # Windows GNU ld.lld helper & GitHub workflow validator
