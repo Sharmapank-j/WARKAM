@@ -8,7 +8,7 @@ export const Input = React.forwardRef<
   <input
     ref={ref}
     className={cn(
-      "h-9 w-full rounded-control border border-border bg-bg px-3 text-sm text-text placeholder:text-muted/70 disabled:opacity-50",
+      "h-9 w-full rounded-control border border-border bg-bg px-3 text-sm text-text transition-colors placeholder:text-muted/65 hover:border-muted/35 focus:border-accent/70 focus:outline-none disabled:opacity-50",
       className
     )}
     {...props}
@@ -23,7 +23,7 @@ export const Textarea = React.forwardRef<
   <textarea
     ref={ref}
     className={cn(
-      "w-full rounded-control border border-border bg-bg px-3 py-2 text-sm text-text placeholder:text-muted/70 disabled:opacity-50",
+      "w-full rounded-control border border-border bg-bg px-3 py-2 text-sm text-text transition-colors placeholder:text-muted/65 hover:border-muted/35 focus:border-accent/70 focus:outline-none disabled:opacity-50",
       className
     )}
     {...props}
@@ -38,7 +38,7 @@ export const NativeSelect = React.forwardRef<
   <select
     ref={ref}
     className={cn(
-      "h-9 rounded-control border border-border bg-bg px-2.5 text-sm text-text disabled:opacity-50",
+      "h-9 rounded-control border border-border bg-bg px-2.5 text-sm text-text transition-colors hover:border-muted/35 focus:border-accent/70 focus:outline-none disabled:opacity-50",
       className
     )}
     {...props}

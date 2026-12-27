@@ -75,16 +75,150 @@ impl LifecycleHook for ArgValidationHook {
 pub struct SecretRedactionHook;
 
 impl SecretRedactionHook {
-    fn scrub_str(input: &str) -> String {
-        let mut out = input.to_string();
-        for prefix in ["gho_", "ghp_", "github_pat_", "sk-proj-", "sk-"] {
-            while let Some(pos) = out.find(prefix) {
-                let tail = &out[pos..];
-                let end = tail
-                    .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',')
-                    .unwrap_or(tail.len());
-                out.replace_range(pos..pos + end, "[REDACTED_TOKEN]");
+    fn is_boundary_before(s: &str, pos: usize) -> bool {
+        if pos == 0 {
+            return true;
+        }
+        s[..pos]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '_' && c != '-')
+    }
+
+    fn redact_prefixed(
+        input: &str,
+        prefix: &str,
+        replacement: &str,
+        min_tail_len: usize,
+    ) -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut cursor = 0usize;
+        while let Some(rel) = input[cursor..].find(prefix) {
+            let pos = cursor + rel;
+            let tail = &input[pos..];
+            let end_rel = tail
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ')' | ']' | '}')
+                })
+                .unwrap_or(tail.len());
+            let token_len = end_rel;
+            let valid =
+                Self::is_boundary_before(input, pos) && token_len >= prefix.len() + min_tail_len;
+            if valid {
+                out.push_str(&input[cursor..pos]);
+                out.push_str(replacement);
+                cursor = pos + token_len;
+            } else {
+                out.push_str(&input[cursor..pos + prefix.len()]);
+                cursor = pos + prefix.len();
             }
+        }
+        out.push_str(&input[cursor..]);
+        out
+    }
+
+    fn redact_pem_blocks(input: &str) -> String {
+        let mut out = input.to_string();
+        let mut search_from = 0usize;
+        while let Some(rel_start) = out[search_from..].find("-----BEGIN ") {
+            let start = search_from + rel_start;
+            let header_body = start + "-----BEGIN ".len();
+            let Some(hdr_end_rel) = out[header_body..].find("-----") else {
+                break;
+            };
+            let after_hdr = header_body + hdr_end_rel + 5;
+            if !out[header_body..after_hdr].contains("PRIVATE KEY") {
+                search_from = after_hdr;
+                continue;
+            }
+            if let Some(end_rel) = out[after_hdr..].find("-----END ") {
+                let end_start = after_hdr + end_rel;
+                let end_finish = out[end_start..]
+                    .find('\n')
+                    .map(|n| end_start + n)
+                    .unwrap_or(out.len());
+                out.replace_range(start..end_finish, "[REDACTED_PRIVATE_KEY]");
+                search_from = start + "[REDACTED_PRIVATE_KEY]".len();
+            } else {
+                out.replace_range(start.., "[REDACTED_PRIVATE_KEY]");
+                break;
+            }
+        }
+        out
+    }
+
+    fn redact_bearer_tokens(input: &str) -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut cursor = 0usize;
+        let lower = input.to_ascii_lowercase();
+        while let Some(rel) = lower[cursor..].find("bearer ") {
+            let pos = cursor + rel;
+            if !Self::is_boundary_before(input, pos) {
+                out.push_str(&input[cursor..pos + 7]);
+                cursor = pos + 7;
+                continue;
+            }
+            let tok_start = pos + 7;
+            let tail = &input[tok_start..];
+            let tok_end_rel = tail
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';'))
+                .unwrap_or(tail.len());
+            if tok_end_rel >= 8 {
+                out.push_str(&input[cursor..tok_start]);
+                out.push_str("[REDACTED_TOKEN]");
+                cursor = tok_start + tok_end_rel;
+            } else {
+                out.push_str(&input[cursor..tok_start]);
+                cursor = tok_start;
+            }
+        }
+        out.push_str(&input[cursor..]);
+        out
+    }
+
+    fn redact_url_userinfo(input: &str) -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut cursor = 0usize;
+        while let Some(rel) = input[cursor..].find("://") {
+            let scheme_end = cursor + rel + 3;
+            let tail = &input[scheme_end..];
+            let authority_end = tail
+                .find(|c: char| {
+                    matches!(c, '/' | '?' | '#' | ' ' | '\n' | '\r' | '\t' | '"' | '\'')
+                })
+                .unwrap_or(tail.len());
+            let authority = &tail[..authority_end];
+            if let Some(at_pos) = authority.rfind('@') {
+                if authority[..at_pos].contains(':') {
+                    out.push_str(&input[cursor..scheme_end]);
+                    out.push_str("[REDACTED_CREDS]@");
+                    out.push_str(&authority[at_pos + 1..]);
+                    cursor = scheme_end + authority_end;
+                    continue;
+                }
+            }
+            out.push_str(&input[cursor..scheme_end]);
+            cursor = scheme_end;
+        }
+        out.push_str(&input[cursor..]);
+        out
+    }
+
+    fn scrub_str(input: &str) -> String {
+        let mut out = Self::redact_pem_blocks(input);
+        out = Self::redact_url_userinfo(&out);
+        out = Self::redact_bearer_tokens(&out);
+        for (prefix, min_tail) in [
+            ("gho_", 8),
+            ("ghp_", 8),
+            ("github_pat_", 8),
+            ("sk-proj-", 8),
+            ("sk-", 12),
+            ("AKIA", 12),
+            ("ASIA", 12),
+            ("eyJ", 20),
+        ] {
+            out = Self::redact_prefixed(&out, prefix, "[REDACTED_TOKEN]", min_tail);
         }
         out
     }
@@ -237,5 +371,39 @@ impl HookRegistry {
             hook.post_verify(ctx)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_redaction_covers_aws_jwt_bearer_pem_and_url_creds_without_false_positives() {
+        let sample = concat!(
+            "task-123456789012345 disk-space ok ",
+            "gh=ghp_1234567890abcdef ",
+            "oai=sk-proj-1234567890abcdef ",
+            "aws=AKIAIOSFODNN7EXAMPLE ",
+            "auth=Bearer eyJhbGciOiJIUzI1NiJ9.abcdef1234.sig ",
+            "url=https://alice:s3cr3t@example.com/api ",
+            "jwt=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.signature"
+        );
+        let scrubbed = SecretRedactionHook::scrub_str(sample);
+        assert!(scrubbed.contains("task-123456789012345"));
+        assert!(scrubbed.contains("disk-space ok"));
+        assert!(!scrubbed.contains("ghp_1234567890abcdef"));
+        assert!(!scrubbed.contains("sk-proj-1234567890abcdef"));
+        assert!(!scrubbed.contains("AKIAIOSFODNN7EXAMPLE"));
+        assert!(!scrubbed.contains("eyJhbGciOiJIUzI1NiJ9"));
+        assert!(!scrubbed.contains("alice:s3cr3t"));
+        assert!(scrubbed.contains("Bearer [REDACTED_TOKEN]"));
+        assert!(scrubbed.contains("https://[REDACTED_CREDS]@example.com/api"));
+
+        let pem = "hdr\n-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQ\n-----END PRIVATE KEY-----\ntail";
+        let pem_scrubbed = SecretRedactionHook::scrub_str(pem);
+        assert!(!pem_scrubbed.contains("MIIBVQIBADAN"));
+        assert!(pem_scrubbed.contains("[REDACTED_PRIVATE_KEY]"));
+        assert!(pem_scrubbed.contains("tail"));
     }
 }

@@ -66,6 +66,9 @@ export function AutomationView() {
                   <Input
                     value={objTitle}
                     onChange={(e) => setObjTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && objTitle.trim() && !addObj.isPending) addObj.mutate();
+                    }}
                     placeholder="Add persistent objective..."
                   />
                   <Button
@@ -76,6 +79,7 @@ export function AutomationView() {
                     <Plus className="h-3.5 w-3.5" /> Add
                   </Button>
                 </div>
+                {addObj.isError && <ErrorState message={(addObj.error as Error).message} />}
                 {autoQuery.data?.objectives.length === 0 ? (
                   <EmptyState title="No objectives saved" description="Record a persistent collaboration objective above." />
                 ) : (
@@ -99,7 +103,14 @@ export function AutomationView() {
                 <div className="space-y-2">
                   <Input value={trigger} onChange={(e) => setTrigger(e.target.value)} placeholder="Trigger (e.g. daily 09:00)" />
                   <div className="flex gap-2">
-                    <Input value={schObj} onChange={(e) => setSchObj(e.target.value)} placeholder="Task objective..." />
+                    <Input
+                      value={schObj}
+                      onChange={(e) => setSchObj(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && trigger.trim() && schObj.trim() && !addSch.isPending) addSch.mutate();
+                      }}
+                      placeholder="Task objective..."
+                    />
                     <Button
                       variant="default"
                       disabled={addSch.isPending || !trigger.trim() || !schObj.trim()}
@@ -108,6 +119,7 @@ export function AutomationView() {
                       Save
                     </Button>
                   </div>
+                  {addSch.isError && <ErrorState message={(addSch.error as Error).message} />}
                 </div>
                 {autoQuery.data?.schedules.length === 0 ? (
                   <EmptyState title="No schedules yet" description="Define a recurring workflow trigger above." />

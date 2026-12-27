@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Eye, Play, RotateCcw } from "lucide-react";
+import { Ban, Eye, Play, RefreshCw, RotateCcw } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
@@ -55,17 +55,36 @@ export function TasksView() {
         description="Durable task contracts with checkpoints, rollback, cancellation, and reproducible 7-scenario milestone verification."
         badge={<CapabilityTag kind="live" />}
         actions={
-          <Button
-            variant="default"
-            size="sm"
-            disabled={demoMut.isPending}
-            onClick={() => demoMut.mutate()}
-          >
-            <Play className="h-3.5 w-3.5" />
-            {demoMut.isPending ? "Running 7 scenarios…" : "Run 7-Scenario Milestone"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={tasksQuery.isFetching}
+              onClick={() => tasksQuery.refetch()}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${tasksQuery.isFetching ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              disabled={demoMut.isPending}
+              onClick={() => demoMut.mutate()}
+            >
+              <Play className="h-3.5 w-3.5" />
+              {demoMut.isPending ? "Running 7 scenarios…" : "Run 7-Scenario Milestone"}
+            </Button>
+          </div>
         }
       />
+
+      {(demoMut.isError || rollbackMut.isError || cancelMut.isError) && (
+        <div className="mb-4">
+          <ErrorState
+            message={((demoMut.error ?? rollbackMut.error ?? cancelMut.error) as Error).message}
+          />
+        </div>
+      )}
 
       {demoReport && (
         <Card className="mb-4">
@@ -103,16 +122,20 @@ export function TasksView() {
       )}
 
       <div className="mb-3 flex flex-wrap gap-1.5">
-        {["all", "verified_complete", "blocked", "failed", "cancelled"].map((st) => (
-          <Button
-            key={st}
-            size="sm"
-            variant={filter === st ? "default" : "secondary"}
-            onClick={() => setFilter(st)}
-          >
-            {st.replace("_", " ")}
-          </Button>
-        ))}
+        {["all", "verified_complete", "partially_complete", "blocked", "failed", "cancelled"].map((st) => {
+          const count =
+            st === "all" ? allTasks.length : allTasks.filter((t) => t.state === st).length;
+          return (
+            <Button
+              key={st}
+              size="sm"
+              variant={filter === st ? "default" : "secondary"}
+              onClick={() => setFilter(st)}
+            >
+              {st.replace("_", " ")} <span className="font-mono opacity-80">({count})</span>
+            </Button>
+          );
+        })}
       </div>
 
       {tasksQuery.isLoading ? (

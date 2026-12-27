@@ -1,27 +1,32 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Check, Copy } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   CapabilityTag,
+  ErrorState,
   PageHeading,
 } from "@/components/shared/StateBlocks";
 import { KernelEventTerminal } from "@/components/editors/LazyEditors";
 
 export function DeveloperView() {
   const [subFilter, setSubFilter] = useState("all");
+  const [copiedMcp, setCopiedMcp] = useState(false);
   const eventsQuery = useQuery({ queryKey: ["events"], queryFn: warkamApi.events, refetchInterval: 8000 });
   const archQuery = useQuery({ queryKey: ["architecture"], queryFn: warkamApi.architecture });
   const subQuery = useQuery({ queryKey: ["subsystems"], queryFn: warkamApi.subsystems });
 
+  const allSubs = subQuery.data ?? [];
+  const availableStatuses = ["all", ...Array.from(new Set(allSubs.map((s) => s.status)))];
   const lines = (eventsQuery.data?.recent ?? [])
     .slice(0, 40)
     .reverse()
     .map((e) => `[${e.timestamp.slice(11, 19)}] ${e.severity.toUpperCase()} ${e.source}: ${e.message}`);
 
-  const subsystems = (subQuery.data ?? []).filter(
+  const subsystems = allSubs.filter(
     (s) => subFilter === "all" || s.status === subFilter
   );
 
@@ -64,9 +69,24 @@ export function DeveloperView() {
           </CardHeader>
           <CardContent className="space-y-2 text-xs text-muted">
             <p>Connect external MCP clients strictly through WARKAM&apos;s permission-bounded stdio server:</p>
-            <pre className="rounded-control border border-border bg-bg p-3 font-mono text-[11px] text-accent">
-              warkam mcp-serve --workspace .
-            </pre>
+            <div className="flex items-center justify-between gap-2 rounded-control border border-border bg-bg p-3">
+              <pre className="overflow-x-auto font-mono text-[11px] text-accent">
+                warkam mcp-serve --workspace .
+              </pre>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  void navigator.clipboard?.writeText("warkam mcp-serve --workspace .").then(() => {
+                    setCopiedMcp(true);
+                    window.setTimeout(() => setCopiedMcp(false), 1500);
+                  });
+                }}
+              >
+                {copiedMcp ? <Check className="h-3.5 w-3.5 text-verified" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedMcp ? "Copied" : "Copy"}
+              </Button>
+            </div>
             <p>Enforces <code className="font-mono">PathGuard</code>, least-privilege scopes, and tamper-evident audit logging on every tool call.</p>
           </CardContent>
         </Card>
@@ -76,14 +96,22 @@ export function DeveloperView() {
         <CardHeader>
           <CardTitle>Canonical Subsystem Registry ({subsystems.length})</CardTitle>
           <div className="flex flex-wrap gap-1">
-            {["all", "tested", "experimental", "interface_only"].map((f) => (
-              <Button key={f} size="sm" variant={subFilter === f ? "default" : "secondary"} onClick={() => setSubFilter(f)}>
-                {f}
-              </Button>
-            ))}
+            {availableStatuses.map((f) => {
+              const cnt = f === "all" ? allSubs.length : allSubs.filter((s) => s.status === f).length;
+              return (
+                <Button key={f} size="sm" variant={subFilter === f ? "default" : "secondary"} onClick={() => setSubFilter(f)}>
+                  {f} <span className="font-mono opacity-80">({cnt})</span>
+                </Button>
+              );
+            })}
           </div>
         </CardHeader>
         <CardContent className="max-h-96 overflow-auto p-0">
+          {subQuery.isError ? (
+            <div className="p-4">
+              <ErrorState message={(subQuery.error as Error).message} onRetry={() => subQuery.refetch()} />
+            </div>
+          ) : (
           <table className="w-full text-left text-xs">
             <thead className="border-b border-border text-[11px] uppercase text-muted">
               <tr>
@@ -106,6 +134,7 @@ export function DeveloperView() {
               ))}
             </tbody>
           </table>
+          )}
         </CardContent>
       </Card>
     </div>

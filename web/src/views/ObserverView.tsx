@@ -1,9 +1,11 @@
 import { ReviewPanel } from "./ReviewPanel";
 import { useQuery } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { ObserverSummary } from "@/components/workspace/ObserverSummary";
 import {
   CapabilityTag,
@@ -36,6 +38,21 @@ export function ObserverView() {
         title="Observer"
         description="Real task progress, requirements, grading dimensions, interventions, evidence, verification gates, and proof-of-completion. Zero fabricated scores or traces."
         badge={<CapabilityTag kind="live" text="Real Backend Telemetry" />}
+        actions={
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={tasksQuery.isFetching || taskDetail.isFetching}
+            onClick={() => {
+              void tasksQuery.refetch();
+              void eventsQuery.refetch();
+              if (activeId) void taskDetail.refetch();
+            }}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${tasksQuery.isFetching ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        }
       />
 
       {tasksQuery.isLoading ? (
@@ -119,7 +136,9 @@ export function ObserverView() {
                     <CardTitle>Task Event Stream</CardTitle>
                   </CardHeader>
                   <CardContent className="max-h-60 space-y-1.5 overflow-y-auto text-xs">
-                    {taskEvents.length === 0 ? (
+                    {eventsQuery.isError ? (
+                      <ErrorState message={(eventsQuery.error as Error).message} onRetry={() => eventsQuery.refetch()} />
+                    ) : taskEvents.length === 0 ? (
                       <span className="text-muted">No recent events for this task.</span>
                     ) : (
                       taskEvents.slice(0, 15).map((ev, i) => (

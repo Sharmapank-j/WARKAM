@@ -5,6 +5,14 @@ import "@xterm/xterm/css/xterm.css";
 
 const MonacoEditor = lazy(() => import("@monaco-editor/react"));
 
+function useResolvedTheme(): string {
+  const theme = useWarkamStore((s) => s.theme);
+  if (theme === "system" && typeof document !== "undefined") {
+    return document.documentElement.dataset.theme ?? "dark";
+  }
+  return theme;
+}
+
 export function CodeArtifactEditor({
   value,
   language,
@@ -16,14 +24,14 @@ export function CodeArtifactEditor({
   onChange: (next: string) => void;
   height?: string;
 }) {
-  const theme = useWarkamStore((s) => s.theme);
-  const monacoTheme = theme === "light" ? "light" : "vs-dark";
+  const resolved = useResolvedTheme();
+  const monacoTheme = resolved === "light" ? "light" : "vs-dark";
 
   return (
     <Suspense fallback={<LoadingState label="Loading Monaco code editor…" />}>
-      <div className="overflow-hidden rounded-control border border-border bg-bg" style={{ height }}>
+      <div className="min-h-[280px] overflow-hidden rounded-control border border-border bg-bg" style={{ height }}>
         <MonacoEditor
-          height={height}
+          height="100%"
           language={language}
           theme={monacoTheme}
           value={value}
@@ -50,6 +58,8 @@ export function KernelEventTerminal({ lines }: { lines: string[] }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<import("@xterm/xterm").Terminal | null>(null);
   const lastCountRef = useRef(0);
+  const resolved = useResolvedTheme();
+  const isLight = resolved === "light";
 
   useEffect(() => {
     let disposed = false;
@@ -67,17 +77,27 @@ export function KernelEventTerminal({ lines }: { lines: string[] }) {
         fontSize: 12,
         disableStdin: true,
         convertEol: true,
-        theme: {
-          background: "#101114",
-          foreground: "#ECEDF0",
-          cursor: "#A5BAFF",
-        },
+        theme: isLight
+          ? {
+              background: "#FFFFFF",
+              foreground: "#101114",
+              cursor: "#3B5BBD",
+            }
+          : {
+              background: resolved === "amoled" ? "#000000" : resolved === "midnight" ? "#0D1117" : "#101114",
+              foreground: "#ECEDF0",
+              cursor: "#A5BAFF",
+            },
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(containerRef.current);
       fit.fit();
-      term.writeln("\x1b[38;2;165;186;255mwarkam kernel event console\x1b[0m (read-only stream from /api/events)");
+      term.writeln(
+        isLight
+          ? "\x1b[38;2;59;91;189mwarkam kernel event console\x1b[0m (read-only stream from /api/events)"
+          : "\x1b[38;2;165;186;255mwarkam kernel event console\x1b[0m (read-only stream from /api/events)"
+      );
       term.writeln("");
       termRef.current = term;
       lastCountRef.current = 0;
@@ -97,7 +117,7 @@ export function KernelEventTerminal({ lines }: { lines: string[] }) {
       termRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [resolved, isLight]);
 
   useEffect(() => {
     const term = termRef.current;
@@ -115,7 +135,7 @@ export function KernelEventTerminal({ lines }: { lines: string[] }) {
   return (
     <div
       ref={containerRef}
-      className="h-72 w-full overflow-hidden rounded-control border border-border bg-[#101114] p-2"
+      className="h-72 w-full overflow-hidden rounded-control border border-border bg-bg p-2"
       aria-label="Read-only kernel event console"
     />
   );

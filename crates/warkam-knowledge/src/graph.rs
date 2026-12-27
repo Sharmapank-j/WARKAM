@@ -123,10 +123,7 @@ impl KnowledgeGraph {
             edges: self.edges.clone(),
         };
         let path = self.root_dir.join("knowledge_graph.json");
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&data)?)?;
-        fs::rename(&tmp, path)?;
-        Ok(())
+        warkam_core::atomic_write_json(&path, &data)
     }
 
     /// Inserts a node with SHA-256 semantic deduplication and full original source archival.

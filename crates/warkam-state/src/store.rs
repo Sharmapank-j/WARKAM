@@ -12,20 +12,7 @@ use warkam_core::{
 };
 
 /// Atomic write helper (write temp file, fsync, rename) to prevent partial snapshot corruption.
-pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
-    let bytes = serde_json::to_vec_pretty(value)?;
-    {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(&bytes)?;
-        f.sync_data()?;
-    }
-    fs::rename(&tmp, path)?;
-    Ok(())
-}
+pub use warkam_core::atomic_write_json;
 
 /// Append-only structured execution event store.
 #[derive(Debug, Clone)]

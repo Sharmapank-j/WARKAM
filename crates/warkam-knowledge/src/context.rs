@@ -29,6 +29,8 @@ pub struct ContextSegment {
 pub struct VirtualizedContext {
     pub budget_bytes: usize,
     pub used_bytes: usize,
+    #[serde(default)]
+    pub budget_overflow_bytes: usize,
     pub included: Vec<ContextSegment>,
     pub dropped_count: usize,
     pub deduplicated_count: usize,
@@ -101,10 +103,12 @@ impl ContextVirtualizationEngine {
             }
         }
         let cache_prefix_sha256 = hex::encode(hasher.finalize());
+        let budget_overflow_bytes = used_bytes.saturating_sub(budget_bytes);
 
         VirtualizedContext {
             budget_bytes,
             used_bytes,
+            budget_overflow_bytes,
             included,
             dropped_count,
             deduplicated_count,
@@ -160,6 +164,7 @@ mod tests {
         ];
         let v = ContextVirtualizationEngine::build(segs, 140);
         assert!(v.used_bytes <= 140);
+        assert_eq!(v.budget_overflow_bytes, 0);
         assert_eq!(v.compacted_count, 1);
     }
 }

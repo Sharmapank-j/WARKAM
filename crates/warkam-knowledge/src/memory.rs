@@ -65,11 +65,7 @@ impl MemoryStore {
     }
 
     pub fn persist(&self) -> Result<()> {
-        let bytes = serde_json::to_vec_pretty(&self.entries)?;
-        let tmp = self.path.with_extension("tmp");
-        fs::write(&tmp, bytes)?;
-        fs::rename(&tmp, &self.path)?;
-        Ok(())
+        warkam_core::atomic_write_json(&self.path, &self.entries)
     }
 
     pub fn record(

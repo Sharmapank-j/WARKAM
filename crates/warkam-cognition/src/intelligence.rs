@@ -163,8 +163,16 @@ impl PersonalIntelligenceStore {
     }
 
     pub fn add_objective(&mut self, title: impl Into<String>) -> Result<PersonalObjective> {
+        let next_num = self
+            .state
+            .objectives
+            .iter()
+            .filter_map(|o| o.id.strip_prefix("obj_")?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
         let obj = PersonalObjective {
-            id: format!("obj_{}", self.state.objectives.len() + 1),
+            id: format!("obj_{next_num}"),
             title: title.into(),
             active: true,
             updated_at: Utc::now(),
@@ -179,8 +187,16 @@ impl PersonalIntelligenceStore {
         trigger: impl Into<String>,
         objective: impl Into<String>,
     ) -> Result<ScheduledTask> {
+        let next_num = self
+            .state
+            .schedules
+            .iter()
+            .filter_map(|s| s.id.strip_prefix("sch_")?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
         let task = ScheduledTask {
-            id: format!("sch_{}", self.state.schedules.len() + 1),
+            id: format!("sch_{next_num}"),
             trigger: trigger.into(),
             objective: objective.into(),
             enabled: true,
@@ -188,6 +204,26 @@ impl PersonalIntelligenceStore {
         self.state.schedules.push(task.clone());
         self.persist()?;
         Ok(task)
+    }
+
+    pub fn delete_objective(&mut self, id: &str) -> Result<bool> {
+        let before = self.state.objectives.len();
+        self.state.objectives.retain(|o| o.id != id);
+        let removed = self.state.objectives.len() != before;
+        if removed {
+            self.persist()?;
+        }
+        Ok(removed)
+    }
+
+    pub fn delete_schedule(&mut self, id: &str) -> Result<bool> {
+        let before = self.state.schedules.len();
+        self.state.schedules.retain(|s| s.id != id);
+        let removed = self.state.schedules.len() != before;
+        if removed {
+            self.persist()?;
+        }
+        Ok(removed)
     }
 
     pub fn list_objectives(&self) -> &[PersonalObjective] {
@@ -199,9 +235,56 @@ impl PersonalIntelligenceStore {
     }
 
     fn persist(&self) -> Result<()> {
-        let tmp = self.path.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&self.state)?)?;
-        fs::rename(&tmp, &self.path)?;
-        Ok(())
+        warkam_core::atomic_write_json(&self.path, &self.state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::DynamicAgentFactory;
+    use warkam_core::{AgentLifecycleState, ReasoningStrategy, RoleSynthesisKind};
+
+    #[test]
+    fn agent_fusion_and_personal_store_persistence_work() {
+        let mut specialists = vec![
+            DynamicAgentFactory::create(
+                "Medicine Specialist",
+                vec!["medicine".into()],
+                RoleSynthesisKind::SingleSpecialist,
+                vec![ReasoningStrategy::CausalMechanistic],
+            ),
+            DynamicAgentFactory::create(
+                "Security Specialist",
+                vec!["cybersecurity".into()],
+                RoleSynthesisKind::SingleSpecialist,
+                vec![ReasoningStrategy::ConstraintBased],
+            ),
+        ];
+        let fused = DynamicAgentFactory::fuse(&mut specialists, "Telemetry Safety Integrator");
+        assert_eq!(fused.synthesis_kind, RoleSynthesisKind::TwoInOne);
+        assert_eq!(fused.disciplines, vec!["medicine", "cybersecurity"]);
+        assert!(specialists
+            .iter()
+            .all(|a| a.state == AgentLifecycleState::Merged));
+
+        let mut copy = fused.clone();
+        DynamicAgentFactory::suspend(&mut copy);
+        assert_eq!(copy.state, AgentLifecycleState::Suspended);
+        DynamicAgentFactory::resume(&mut copy);
+        assert_eq!(copy.state, AgentLifecycleState::Active);
+
+        let dir = std::env::temp_dir().join(format!(
+            "warkam_cog_{}",
+            warkam_core::TaskId::new().as_str()
+        ));
+        let path = dir.join("personal.json");
+        let mut store = PersonalIntelligenceStore::open(&path).unwrap();
+        store.add_objective("Ship v1").unwrap();
+        store.schedule_task("daily 09:00", "audit").unwrap();
+        let reloaded = PersonalIntelligenceStore::open(&path).unwrap();
+        assert_eq!(reloaded.list_objectives().len(), 1);
+        assert_eq!(reloaded.list_schedules().len(), 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

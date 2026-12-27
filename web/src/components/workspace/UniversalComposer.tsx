@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowUp,
   Camera,
   Clock,
   Globe,
+  Loader2,
   Mic,
   MonitorUp,
   Paperclip,
-  Send,
   SlidersHorizontal,
   Smartphone,
   X,
@@ -54,19 +55,21 @@ export function UniversalComposer({
     deviceActionPreview,
     setDeviceActionPreview,
     attachments,
-    addAttachment, sessionEpoch,
+    addAttachment, activeSessionId,
     removeAttachment,
     setActiveView,
   } = useWarkamStore();
 
   const [text, setText] = useState("");
   const [showControls, setShowControls] = useState(false);
+  const [draggingFile, setDraggingFile] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
   const [mediaDialog, setMediaDialog] = useState<"camera" | "screen" | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const depthIdx = Math.max(0, DEPTH_LEVELS.indexOf(intelligenceDepth));
   const speechSupported =
@@ -88,6 +91,13 @@ export function UniversalComposer({
     stopMedia();
     recognition.current?.abort();
   }, []);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(180, Math.max(48, el.scrollHeight))}px`;
+  }, [text]);
 
   const openMediaCapture = async (kind: "camera" | "screen") => {
     stopMedia();
@@ -157,7 +167,7 @@ export function UniversalComposer({
     if (isText && file.size <= 64 * 1024) {
       const reader = new FileReader();
       reader.onload = () => {
-        if (sessionEpoch !== useWarkamStore.getState().sessionEpoch) return;
+        if (activeSessionId !== useWarkamStore.getState().activeSessionId) return;
         addAttachment({
           id: `att_${Date.now()}_${file.name}`,
           name: file.name,
@@ -213,25 +223,42 @@ export function UniversalComposer({
       )}
 
       {/* Main Composer Card */}
-      <div className="wk-compose rounded-card border border-border bg-surface p-2.5 transition-colors focus-within:border-accent/70">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!draggingFile) setDraggingFile(true);
+        }}
+        onDragLeave={() => setDraggingFile(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDraggingFile(false);
+          Array.from(e.dataTransfer.files).forEach(handleFile);
+        }}
+        className={`rounded-2xl border bg-surface px-3.5 pb-2.5 pt-3 shadow-[var(--wk-shadow-composer)] transition-all duration-150 focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15 ${
+          draggingFile ? "border-accent ring-2 ring-accent/30" : "border-border/90"
+        }`}
+      >
         <textarea
+          ref={textareaRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               send();
+            } else if (e.key === "Escape" && showControls) {
+              setShowControls(false);
             }
           }}
-          rows={2}
-          placeholder="Message warkam"
+          rows={1}
+          placeholder="Ask anything…"
           aria-label="Objective composer"
-          className="w-full resize-none bg-transparent px-1.5 py-1 text-sm text-text placeholder:text-muted/70 focus:outline-none"
+          className="max-h-[180px] min-h-[44px] w-full resize-none bg-transparent px-1 py-0.5 text-[14.5px] leading-relaxed text-text placeholder:text-muted/60 focus:outline-none"
         />
 
         {/* Progressive Advanced Routing & Intelligence Controls */}
         {showControls && (
-          <div className="mb-2 mt-1 grid grid-cols-1 gap-3 rounded-control border border-border bg-bg p-3 sm:grid-cols-3">
+          <div className="mb-2 mt-2 grid grid-cols-1 gap-3 rounded-xl border border-border/80 bg-bg/80 p-3 sm:grid-cols-3">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-muted">Intelligence depth</span>
@@ -295,8 +322,8 @@ export function UniversalComposer({
         )}
 
         {/* Composer Action Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-          <div className="wk-tools flex flex-wrap items-center gap-1" data-open={showControls}>
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-0.5">
             <input
               ref={fileRef}
               type="file"
@@ -373,27 +400,45 @@ export function UniversalComposer({
             </Button>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {offline && (
+              <span className="text-[11px] text-warn">Offline</span>
+            )}
+            {!showControls && (preferredProvider !== "auto" || outputFormat !== "auto") && (
+              <span className="hidden rounded border border-border bg-bg px-1.5 py-0.5 font-mono text-[10px] text-muted sm:inline">
+                {[
+                  preferredProvider !== "auto" ? preferredProvider : null,
+                  outputFormat !== "auto" ? outputFormat : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            )}
             <Button
               variant={showControls ? "secondary" : "ghost"}
               size="sm"
               aria-expanded={showControls}
               aria-label="More tools and response settings"
+              className="h-8 rounded-full px-2.5 text-xs"
               onClick={() => setShowControls(!showControls)}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span className="capitalize">{intelligenceDepth}</span>
             </Button>
-            <Button
-              variant="default"
-              size="sm"
+            <button
+              type="button"
               disabled={busy || offline || (!text.trim() && attachments.length === 0)}
               onClick={send}
               aria-label="Send objective"
+              title="Send (Enter)"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-ink shadow-sm transition-all duration-150 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-muted disabled:opacity-60 disabled:shadow-none"
             >
-              <Send className="h-3.5 w-3.5" />
-              <span>{busy ? "Running…" : "Send"}</span>
-            </Button>
+              {busy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ArrowUp className="h-4 w-4 stroke-[2.25]" />
+              )}
+            </button>
           </div>
         </div>
       </div>

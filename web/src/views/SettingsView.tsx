@@ -1,9 +1,15 @@
+import { useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, Plus, RotateCcw, Trash2, Upload, UserRound } from "lucide-react";
+import { warkamApi } from "@/lib/api";
 import { NAV_ITEMS } from "@/lib/navigation";
 import {
   useWarkamStore,
   type AccentPreset,
+  type ContentWidth,
   type DensityMode,
   type FontChoice,
+  type RadiusPreset,
   type TextSize,
   type ThemeMode,
 } from "@/store/useWarkamStore";
@@ -11,8 +17,18 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/controls";
-import { PageHeading } from "@/components/shared/StateBlocks";
+import { Input, NativeSelect } from "@/components/ui/input";
+import { PageHeading, ErrorState } from "@/components/shared/StateBlocks";
+import { cn } from "@/lib/utils";
 import type { WorkspaceLayout } from "@/types/contracts";
+
+const THEMES: Array<{ id: ThemeMode; label: string; bg: string; surface: string; accent: string }> = [
+  { id: "dark", label: "Obsidian", bg: "#101114", surface: "#1B1D22", accent: "#A5BAFF" },
+  { id: "midnight", label: "Midnight", bg: "#0D1117", surface: "#151B23", accent: "#8AB4FF" },
+  { id: "amoled", label: "AMOLED", bg: "#000000", surface: "#0B0C0F", accent: "#A5BAFF" },
+  { id: "light", label: "Light", bg: "#F4F5F7", surface: "#FFFFFF", accent: "#3B5BBD" },
+  { id: "system", label: "System", bg: "#101114", surface: "#F4F5F7", accent: "#73CBA0" },
+];
 
 const ACCENTS: Array<{ id: AccentPreset; label: string; swatch: string }> = [
   { id: "periwinkle", label: "Periwinkle", swatch: "#A5BAFF" },
@@ -24,36 +40,302 @@ const ACCENTS: Array<{ id: AccentPreset; label: string; swatch: string }> = [
 
 export function SettingsView() {
   const {
+    userDisplayName,
+    setUserDisplayName,
     theme,
     setTheme,
     accent,
     setAccent,
+    customAccentHex,
+    setCustomAccentHex,
     density,
     setDensity,
+    radiusPreset,
+    setRadiusPreset,
+    contentWidth,
+    setContentWidth,
     font,
     setFont,
     textSize,
     setTextSize,
+    showStarterCards,
+    setShowStarterCards,
+    showShortcutsHints,
+    setShowShortcutsHints,
+    showRecentHistory,
+    setShowRecentHistory,
+    reduceMotion,
+    setReduceMotion,
+    customStarters,
+    addStarter,
+    removeStarter,
+    resetStarters,
     workspaceLayout,
     setWorkspaceLayout,
     autoWorkspace,
     setAutoWorkspace,
     hiddenNavIds,
     toggleNavVisibility,
+    savedSessions,
+    clearSavedSessions,
+    importPreferences,
     resetPreferences,
   } = useWarkamStore();
+
+  const qc = useQueryClient();
+  const [hexDraft, setHexDraft] = useState(customAccentHex ?? "#A5BAFF");
+  const [starterTitle, setStarterTitle] = useState("");
+  const [starterSub, setStarterSub] = useState("");
+  const [starterPrompt, setStarterPrompt] = useState("");
+  const [profileCategory, setProfileCategory] = useState("interest");
+  const [profileValue, setProfileValue] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const userProfileQuery = useQuery({
+    queryKey: ["user-profile"],
+    queryFn: warkamApi.userProfile,
+  });
+
+  const addProfileMut = useMutation({
+    mutationFn: warkamApi.upsertUserProfile,
+    onSuccess: () => {
+      setProfileValue("");
+      qc.invalidateQueries({ queryKey: ["user-profile"] });
+      flash("Saved to your local profile");
+    },
+  });
+
+  const delProfileMut = useMutation({
+    mutationFn: ({ category, key }: { category: string; key: string }) =>
+      warkamApi.deleteUserProfile(category, key),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["user-profile"] });
+    },
+  });
+
+  const handleAddProfileItem = () => {
+    const val = profileValue.trim();
+    if (!val) return;
+    const key = val
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "")
+      .slice(0, 40) || `item_${Date.now()}`;
+    addProfileMut.mutate({
+      category: profileCategory,
+      key,
+      value: val,
+      epistemic_status: profileCategory === "expertise" ? "user_belief" : "user_preference",
+    });
+  };
+
+  const flash = (msg: string) => {
+    setNotice(msg);
+    window.setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 2500);
+  };
+
+  const handleExport = () => {
+    const payload = {
+      schema: "warkam-ui-prefs-v1",
+      userDisplayName,
+      theme,
+      accent,
+      customAccentHex,
+      density,
+      radiusPreset,
+      contentWidth,
+      font,
+      textSize,
+      showStarterCards,
+      showShortcutsHints,
+      showRecentHistory,
+      reduceMotion,
+      workspaceLayout,
+      autoWorkspace,
+      hiddenNavIds,
+      customStarters,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "warkam-preferences.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    flash("Exported warkam-preferences.json");
+  };
+
+  const handleImportFile = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as Record<string, unknown>;
+        const applied = importPreferences(parsed);
+        flash(applied > 0 ? `Imported ${applied} preference field(s)` : "No valid preferences found");
+      } catch {
+        flash("Invalid JSON preference file");
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleAddStarter = () => {
+    if (!starterTitle.trim() || !starterPrompt.trim()) return;
+    addStarter({ title: starterTitle, sub: starterSub, prompt: starterPrompt });
+    setStarterTitle("");
+    setStarterSub("");
+    setStarterPrompt("");
+    flash("Added custom starter prompt");
+  };
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
       <PageHeading
-        title="Settings & Customization"
-        description="Themes (Light, Dark Obsidian, AMOLED, System), accent palette, density, typography, adaptive workspace layout, and navigation visibility."
+        title="Settings & Personalization"
+        description="Personal identity, themes, custom accents, geometry, typography, starter prompts, backup/restore, and navigation visibility."
         actions={
-          <Button size="sm" variant="secondary" onClick={resetPreferences}>
-            Reset defaults
-          </Button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                handleImportFile(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
+              <Upload className="h-3.5 w-3.5" /> Import
+            </Button>
+            <Button size="sm" variant="secondary" onClick={handleExport}>
+              <Download className="h-3.5 w-3.5" /> Export
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                resetPreferences();
+                flash("Reset personalization defaults");
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Reset
+            </Button>
+          </div>
         }
       />
+
+      {notice && (
+        <div className="rounded-control border border-verified/40 bg-verified/10 px-3 py-2 text-xs text-verified">
+          {notice}
+        </div>
+      )}
+
+      {/* Live Preview Strip */}
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex items-center gap-3">
+            <img src="/logo.svg" alt="warkam preview" className="h-9 w-9 shrink-0 object-contain" />
+            <div>
+              <div className="text-sm font-semibold text-text">
+                {userDisplayName.trim() ? `Welcome back, ${userDisplayName.trim()}` : "Live Workspace Preview"}
+              </div>
+              <div className="text-xs text-muted">
+                {theme} · {customAccentHex ?? accent} · {density} · {radiusPreset} · {contentWidth}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Badge variant="verified">verified_complete</Badge>
+            <Button size="sm" variant="default" type="button">
+              Accent Action
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* About You — Real User Knowledge Profile driving Home Screen Suggestions */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <UserRound className="h-4 w-4 text-accent" />
+            <CardTitle>About You (Personalized Home Options)</CardTitle>
+          </div>
+          <Badge variant="outline">
+            {userProfileQuery.data?.items.length ?? 0} saved locally
+          </Badge>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs">
+          <p className="text-muted">
+            Add your real projects, interests, goals, or topics you want to learn. Saved locally in <code className="font-mono text-text">user_knowledge.json</code> and used directly to generate your home-screen options.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <NativeSelect
+              value={profileCategory}
+              onChange={(e) => setProfileCategory(e.target.value)}
+              aria-label="Profile category"
+              className="w-44 text-xs"
+            >
+              <option value="project">Project</option>
+              <option value="interest">Interest</option>
+              <option value="knowledge_gap">Want to learn</option>
+              <option value="research">Research focus</option>
+              <option value="goal">Goal</option>
+              <option value="expertise">Expertise</option>
+              <option value="preference">Preference</option>
+            </NativeSelect>
+            <Input
+              value={profileValue}
+              onChange={(e) => setProfileValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleAddProfileItem();
+              }}
+              placeholder="e.g. Embedded Rust, Pharmacology, Mobile UI…"
+              className="min-w-[200px] flex-1 text-xs"
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!profileValue.trim() || addProfileMut.isPending}
+              onClick={handleAddProfileItem}
+            >
+              <Plus className="h-3.5 w-3.5" /> Add
+            </Button>
+          </div>
+          {(addProfileMut.isError || delProfileMut.isError) && (
+            <ErrorState
+              message={((addProfileMut.error ?? delProfileMut.error) as Error).message}
+            />
+          )}
+          {(userProfileQuery.data?.items.length ?? 0) > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {userProfileQuery.data?.items.map((item) => (
+                <div
+                  key={`${item.category}:${item.key}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-bg px-2.5 py-1 text-xs"
+                >
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-accent">
+                    {item.category.replace("_", " ")}
+                  </span>
+                  <span className="text-text">{item.value}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.value}`}
+                    onClick={() =>
+                      delProfileMut.mutate({ category: item.category, key: item.key })
+                    }
+                    className="ml-0.5 text-muted hover:text-danger"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card>
@@ -64,37 +346,88 @@ export function SettingsView() {
             <div className="space-y-1.5">
               <div className="text-muted">Theme mode</div>
               <div className="flex flex-wrap gap-1.5">
-                {(["dark", "amoled", "light", "system"] as ThemeMode[]).map((t) => (
+                {THEMES.map((t) => (
                   <Button
-                    key={t}
+                    key={t.id}
                     size="sm"
-                    variant={theme === t ? "default" : "secondary"}
-                    onClick={() => setTheme(t)}
-                    className="capitalize"
+                    variant={theme === t.id ? "default" : "secondary"}
+                    onClick={() => setTheme(t.id)}
                   >
-                    {t}
+                    <span
+                      className="inline-flex h-3 w-3 overflow-hidden rounded-full border border-white/30"
+                      style={{
+                        background:
+                          t.id === "system"
+                            ? "linear-gradient(135deg, #101114 50%, #F4F5F7 50%)"
+                            : t.bg,
+                      }}
+                    />
+                    {t.label}
                   </Button>
                 ))}
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-muted">Accent color</div>
+              <div className="text-muted">Accent preset</div>
               <div className="flex flex-wrap gap-1.5">
-                {ACCENTS.map((a) => (
-                  <Button
-                    key={a.id}
-                    size="sm"
-                    variant={accent === a.id ? "default" : "secondary"}
-                    onClick={() => setAccent(a.id)}
-                  >
-                    <span
-                      className="h-2.5 w-2.5 rounded-full border border-black/20"
-                      style={{ backgroundColor: a.swatch }}
-                    />
-                    {a.label}
+                {ACCENTS.map((a) => {
+                  const active = !customAccentHex && accent === a.id;
+                  return (
+                    <Button
+                      key={a.id}
+                      size="sm"
+                      variant={active ? "default" : "secondary"}
+                      onClick={() => {
+                        setAccent(a.id);
+                        setHexDraft(a.swatch);
+                      }}
+                    >
+                      <span
+                        className={cn(
+                          "h-3 w-3 rounded-full",
+                          active
+                            ? "ring-2 ring-accent-ink/80 ring-offset-1 ring-offset-accent"
+                            : "border border-border"
+                        )}
+                        style={{ backgroundColor: a.swatch }}
+                      />
+                      {a.label}
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-muted">Custom accent hex</div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  aria-label="Pick custom accent color"
+                  value={/^#[0-9a-fA-F]{6}$/.test(hexDraft) ? hexDraft : "#A5BAFF"}
+                  onChange={(e) => {
+                    const next = e.target.value.toUpperCase();
+                    setHexDraft(next);
+                    setCustomAccentHex(next);
+                  }}
+                  className="h-8 w-10 cursor-pointer rounded-control border border-border bg-bg p-0.5"
+                />
+                <Input
+                  value={hexDraft}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setHexDraft(next);
+                    if (/^#[0-9a-fA-F]{6}$/.test(next)) setCustomAccentHex(next);
+                  }}
+                  placeholder="#A5BAFF"
+                  className="max-w-[120px] font-mono text-xs"
+                />
+                {customAccentHex && (
+                  <Button size="sm" variant="ghost" onClick={() => setCustomAccentHex(null)}>
+                    Use preset
                   </Button>
-                ))}
+                )}
               </div>
             </div>
           </CardContent>
@@ -102,7 +435,86 @@ export function SettingsView() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Density &amp; Typography</CardTitle>
+            <CardTitle>Personalization &amp; Profile</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <div className="space-y-1.5">
+              <label htmlFor="wk-display-name" className="text-muted">
+                Display name (used in Chat greeting)
+              </label>
+              <Input
+                id="wk-display-name"
+                value={userDisplayName}
+                onChange={(e) => setUserDisplayName(e.target.value)}
+                placeholder="e.g. Pankaj"
+                className="text-xs"
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <div>
+                <div className="font-medium text-text">Show personalized home options</div>
+                <div className="text-muted">Show tailored options from your profile and custom shortcuts.</div>
+              </div>
+              <Switch
+                checked={showStarterCards}
+                onCheckedChange={setShowStarterCards}
+                aria-label="Show starter cards"
+              />
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="font-medium text-text">Show shortcut badges</div>
+                <div className="text-muted">Show Alt+1..8 digits next to sidebar items.</div>
+              </div>
+              <Switch
+                checked={showShortcutsHints}
+                onCheckedChange={setShowShortcutsHints}
+                aria-label="Show shortcut badges"
+              />
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="font-medium text-text">Show recent chats in sidebar</div>
+                <div className="text-muted">Keep sidebar free of chat history when off.</div>
+              </div>
+              <Switch
+                checked={showRecentHistory}
+                onCheckedChange={setShowRecentHistory}
+                aria-label="Show recent chats in sidebar"
+              />
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="font-medium text-text">Reduce motion</div>
+                <div className="text-muted">Minimize animations and sidebar transitions.</div>
+              </div>
+              <Switch
+                checked={reduceMotion}
+                onCheckedChange={setReduceMotion}
+                aria-label="Reduce motion"
+              />
+            </div>
+
+            {savedSessions.length > 0 && (
+              <div className="flex items-center justify-between border-t border-border pt-2.5">
+                <span className="text-muted">{savedSessions.length} saved local session(s)</span>
+                <Button size="sm" variant="ghost" onClick={clearSavedSessions}>
+                  <Trash2 className="h-3.5 w-3.5" /> Clear history
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Layout, Density &amp; Radius</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 text-xs">
             <div className="space-y-1.5">
@@ -115,6 +527,34 @@ export function SettingsView() {
                 ))}
               </div>
             </div>
+            <div className="space-y-1.5">
+              <div className="text-muted">Corner radius</div>
+              <div className="flex flex-wrap gap-1.5">
+                {(["sharp", "balanced", "rounded"] as RadiusPreset[]).map((r) => (
+                  <Button key={r} size="sm" variant={radiusPreset === r ? "default" : "secondary"} onClick={() => setRadiusPreset(r)} className="capitalize">
+                    {r}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-muted">Chat content width</div>
+              <div className="flex flex-wrap gap-1.5">
+                {(["focused", "wide", "full"] as ContentWidth[]).map((w) => (
+                  <Button key={w} size="sm" variant={contentWidth === w ? "default" : "secondary"} onClick={() => setContentWidth(w)} className="capitalize">
+                    {w}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Typography &amp; Adaptive Layout</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4 text-xs">
             <div className="flex flex-wrap gap-6">
               <div className="space-y-1.5">
                 <div className="text-muted">Font family</div>
@@ -137,29 +577,99 @@ export function SettingsView() {
                 </div>
               </div>
             </div>
+            <div className="space-y-1.5">
+              <div className="text-muted">Default workspace layout</div>
+              <div className="flex flex-wrap gap-1.5">
+                {(["conversational", "professional", "advanced"] as WorkspaceLayout[]).map((l) => (
+                  <Button key={l} size="sm" variant={workspaceLayout === l ? "default" : "secondary"} onClick={() => setWorkspaceLayout(l)} className="capitalize">
+                    {l}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center justify-between pt-1">
+              <div>
+                <div className="font-medium text-text">Automatic layout selection</div>
+                <div className="text-muted">Switches layout based on objective keywords.</div>
+              </div>
+              <Switch checked={autoWorkspace} onCheckedChange={setAutoWorkspace} aria-label="Auto workspace selection" />
+            </div>
           </CardContent>
         </Card>
       </div>
 
+      {/* Custom Starter Prompts */}
       <Card>
         <CardHeader>
-          <CardTitle>Adaptive Workspace Layout</CardTitle>
+          <CardTitle>Custom Home Shortcuts ({customStarters.length}/8)</CardTitle>
+          {customStarters.length > 0 && (
+            <Button size="sm" variant="ghost" onClick={resetStarters}>
+              Clear all
+            </Button>
+          )}
         </CardHeader>
         <CardContent className="space-y-3 text-xs">
-          <div className="flex flex-wrap gap-1.5">
-            {(["conversational", "professional", "advanced"] as WorkspaceLayout[]).map((l) => (
-              <Button key={l} size="sm" variant={workspaceLayout === l ? "default" : "secondary"} onClick={() => setWorkspaceLayout(l)} className="capitalize">
-                {l}
-              </Button>
-            ))}
-          </div>
-          <div className="flex items-center justify-between pt-1">
-            <div>
-              <div className="font-medium text-text">Automatic layout selection</div>
-              <div className="text-muted">Switches between Conversational, Professional, and Control based on objective keywords.</div>
+          {customStarters.length === 0 ? (
+            <p className="text-muted">
+              No custom shortcuts yet. Leave empty for a minimal home screen, or add reusable prompts below.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {customStarters.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex items-start justify-between gap-2 rounded-control border border-border bg-bg p-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-medium text-text">{s.title}</div>
+                    {s.sub && <div className="truncate text-muted">{s.sub}</div>}
+                  </div>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={`Remove starter ${s.title}`}
+                    onClick={() => removeStarter(s.id)}
+                    className="h-7 w-7 shrink-0"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-muted hover:text-danger" />
+                  </Button>
+                </div>
+              ))}
             </div>
-            <Switch checked={autoWorkspace} onCheckedChange={setAutoWorkspace} aria-label="Auto workspace selection" />
-          </div>
+          )}
+
+          {customStarters.length < 8 && (
+            <div className="grid grid-cols-1 gap-2 border-t border-border pt-3 sm:grid-cols-3">
+              <Input
+                value={starterTitle}
+                onChange={(e) => setStarterTitle(e.target.value)}
+                placeholder="Card title"
+                className="text-xs"
+              />
+              <Input
+                value={starterSub}
+                onChange={(e) => setStarterSub(e.target.value)}
+                placeholder="Short subtitle (optional)"
+                className="text-xs"
+              />
+              <div className="flex gap-2">
+                <Input
+                  value={starterPrompt}
+                  onChange={(e) => setStarterPrompt(e.target.value)}
+                  placeholder="Objective prompt…"
+                  className="text-xs"
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleAddStarter}
+                  disabled={!starterTitle.trim() || !starterPrompt.trim()}
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -170,6 +680,7 @@ export function SettingsView() {
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
             const locked = item.id === "chat" || item.id === "settings";
             const pinned = locked || !hiddenNavIds.includes(item.id);
             return (
@@ -177,7 +688,10 @@ export function SettingsView() {
                 key={item.id}
                 className="flex items-center justify-between rounded-control border border-border bg-bg px-3 py-2 text-xs"
               >
-                <span className="font-medium text-text">{item.label}</span>
+                <span className="flex items-center gap-2 font-medium text-text">
+                  <Icon className="h-3.5 w-3.5 text-muted" />
+                  {item.label}
+                </span>
                 <Switch
                   disabled={locked}
                   checked={pinned}

@@ -159,9 +159,11 @@ impl ElasticIntelligenceEngine {
             OperatingMode::AutoAdaptive | OperatingMode::Balanced => {}
         }
 
-        // Low-complexity tasks prefer deterministic-first execution even on idle hardware.
+        // Keep low-complexity, low-risk tasks lightweight (single agent, sequential),
+        // while allowing AutoAdaptive/Balanced+ modes to route open-ended conversation
+        // to an available local neural model. Kernel overrides to Deterministic when a
+        // deterministic tool already satisfies the objective (e.g. exact math).
         if complexity <= 1 && risk == RiskLevel::Low {
-            plan.preferred_model_tier = ModelTier::Deterministic;
             plan.max_active_agents = 1;
             plan.allow_parallel_execution = false;
         }
@@ -272,5 +274,19 @@ mod tests {
             &plan_low, &plan_high
         ));
         assert!(plan_high.context_budget_bytes > plan_low.context_budget_bytes);
+
+        let balanced = HardwareTelemetryCollector::synthetic_snapshot(6_000, Some(4000), false);
+        let plan_chat = ElasticIntelligenceEngine::plan(
+            &balanced,
+            OperatingMode::AutoAdaptive,
+            RiskLevel::Low,
+            1,
+        );
+        assert_eq!(plan_chat.preferred_model_tier, ModelTier::SmallLocal);
+        assert_eq!(plan_chat.max_active_agents, 1);
+
+        let plan_quick =
+            ElasticIntelligenceEngine::plan(&balanced, OperatingMode::Quick, RiskLevel::Low, 1);
+        assert_eq!(plan_quick.preferred_model_tier, ModelTier::Deterministic);
     }
 }

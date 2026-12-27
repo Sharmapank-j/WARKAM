@@ -430,16 +430,21 @@ async fn run_cli() -> Result<()> {
                         "cli-user",
                         pinned,
                     )?;
+                    kernel.reindex_hybrid_stores().await?;
                     println!("{}", serde_json::to_string_pretty(&e)?);
                 }
                 MemoryAction::Correct { id, content, note } => {
                     let e = kernel
                         .memory
                         .correct(&MemoryId::from_raw(id), content, &note)?;
+                    kernel.reindex_hybrid_stores().await?;
                     println!("{}", serde_json::to_string_pretty(&e)?);
                 }
                 MemoryAction::Delete { id } => {
                     let removed = kernel.memory.delete(&MemoryId::from_raw(id))?;
+                    if removed {
+                        kernel.reindex_hybrid_stores().await?;
+                    }
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&json!({"deleted": removed}))?

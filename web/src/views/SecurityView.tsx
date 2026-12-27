@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -35,6 +35,20 @@ export function SecurityView() {
         title="Security, Privacy & Audit"
         description="Protected policy kernel controls, Emergency Stop kill-switch, local/remote boundary status, and tamper-evident SHA-256 audit ledger."
         badge={<CapabilityTag kind="live" text="Policy Kernel Enforced" />}
+        actions={
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={auditQuery.isFetching}
+            onClick={() => {
+              void statusQuery.refetch();
+              void auditQuery.refetch();
+            }}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${auditQuery.isFetching ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        }
       />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -63,6 +77,9 @@ export function SecurityView() {
             >
               {estopActive ? "Reset Emergency Stop" : "Trigger Emergency Stop"}
             </Button>
+            {estopMut.isError && (
+              <ErrorState message={(estopMut.error as Error).message} />
+            )}
           </CardContent>
         </Card>
 
@@ -134,7 +151,7 @@ export function SecurityView() {
                     <td className="px-3 py-2">
                       <Badge variant={statusBadgeVariant(e.outcome)}>{e.outcome}</Badge>
                     </td>
-                    <td className="px-4 py-2 font-mono text-[11px] text-muted">{e.entry_hash.slice(0, 14)}</td>
+                    <td className="px-4 py-2 font-mono text-[11px] text-muted" title={e.entry_hash}>{e.entry_hash.slice(0, 14)}</td>
                   </tr>
                 ))}
               </tbody>

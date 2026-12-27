@@ -3,7 +3,16 @@
 use chrono::Utc;
 use std::path::Path;
 use std::process::Command;
-use warkam_core::{ResourceProfile, ResourceSnapshot};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use warkam_core::{run_command_with_timeout, ResourceProfile, ResourceSnapshot};
+
+const TELEMETRY_CACHE_TTL: Duration = Duration::from_secs(3);
+
+fn telemetry_cache() -> &'static Mutex<Option<(Instant, ResourceSnapshot)>> {
+    static CACHE: OnceLock<Mutex<Option<(Instant, ResourceSnapshot)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct HardwareTelemetryCollector;
@@ -13,8 +22,16 @@ impl HardwareTelemetryCollector {
         Self
     }
 
-    /// Collects live telemetry without unsafe code. Falls back cleanly with honest source labels.
+    /// Collects live telemetry without unsafe code. Uses a short 3s cache to prevent
+    /// redundant PowerShell / nvidia-smi probes under concurrent dashboard polling.
     pub fn collect(&self, workspace_path: &Path) -> ResourceSnapshot {
+        if let Ok(guard) = telemetry_cache().lock() {
+            if let Some((captured_at, ref snap)) = *guard {
+                if captured_at.elapsed() < TELEMETRY_CACHE_TTL {
+                    return snap.clone();
+                }
+            }
+        }
         let cpu_cores_logical = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1);
@@ -33,7 +50,7 @@ impl HardwareTelemetryCollector {
             ram_source
         };
 
-        ResourceSnapshot {
+        let snap = ResourceSnapshot {
             captured_at: Utc::now(),
             cpu_cores_logical,
             cpu_usage_pct,
@@ -51,7 +68,11 @@ impl HardwareTelemetryCollector {
             network_available: false, // Verified lazily by explicit network checks; default offline-safe.
             profile,
             telemetry_source,
+        };
+        if let Ok(mut guard) = telemetry_cache().lock() {
+            *guard = Some((Instant::now(), snap.clone()));
         }
+        snap
     }
 
     /// Constructs a synthetic constrained snapshot for deterministic testing and simulation.
@@ -108,10 +129,9 @@ pub fn classify_profile(
 #[cfg(target_os = "windows")]
 fn probe_memory_and_cpu() -> (u64, u64, Option<f32>, String) {
     let script = "$os = Get-CimInstance Win32_OperatingSystem; $cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average; \"$($os.TotalVisibleMemorySize)|$($os.FreePhysicalMemory)|$cpu\"";
-    if let Ok(output) = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output()
-    {
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    if let Some(output) = run_command_with_timeout(&mut cmd, Duration::from_secs(4)) {
         if output.status.success() {
             let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
             let parts: Vec<&str> = text.split('|').collect();
@@ -171,13 +191,13 @@ fn probe_memory_and_cpu() -> (u64, u64, Option<f32>, String) {
 }
 
 fn probe_nvidia_gpu() -> (Option<String>, Option<u64>, Option<u64>, Option<f32>) {
-    let output = Command::new("nvidia-smi")
-        .args([
-            "--query-gpu=name,memory.total,memory.free,temperature.gpu",
-            "--format=csv,noheader,nounits",
-        ])
-        .output();
-    if let Ok(out) = output {
+    let mut cmd = Command::new("nvidia-smi");
+    cmd.args([
+        "--query-gpu=name,memory.total,memory.free,temperature.gpu",
+        "--format=csv,noheader,nounits",
+    ]);
+    let output = run_command_with_timeout(&mut cmd, Duration::from_secs(3));
+    if let Some(out) = output {
         if out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout);
             if let Some(first_line) = text.lines().next() {
@@ -223,11 +243,10 @@ fn probe_disk_free_mb(path: &Path) -> Option<u64> {
         .next()
         .filter(|c| c.is_ascii_alphabetic())
         .unwrap_or('C');
-    let cmd = format!("(Get-PSDrive -Name '{drive}' -ErrorAction SilentlyContinue).Free");
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
-        .output()
-        .ok()?;
+    let cmd_str = format!("(Get-PSDrive -Name '{drive}' -ErrorAction SilentlyContinue).Free");
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &cmd_str]);
+    let out = run_command_with_timeout(&mut cmd, Duration::from_secs(4))?;
     if !out.status.success() {
         return None;
     }

@@ -8,6 +8,7 @@ import { NativeSelect } from "@/components/ui/input";
 import {
   CapabilityTag,
   EmptyState,
+  ErrorState,
   LoadingState,
   PageHeading,
 } from "@/components/shared/StateBlocks";
@@ -28,16 +29,19 @@ export function AgentsView() {
   const nodes = taskDetail.data?.execution_graph.nodes ?? [];
   const agents = taskDetail.data?.agents ?? [];
 
-  // Deterministic clean horizontal DAG layout for SVG execution graph
+  // Deterministic responsive DAG layout using theme CSS tokens (adapts to light, dark, midnight, AMOLED).
+  const cardW = 208;
+  const cardH = 58;
+  const cols = Math.min(3, Math.max(1, nodes.length));
   const nodePositions = new Map<string, { x: number; y: number }>();
   nodes.forEach((n, idx) => {
     nodePositions.set(n.id, {
-      x: 40 + (idx % 4) * 200,
-      y: 44 + Math.floor(idx / 4) * 105,
+      x: 24 + (idx % cols) * (cardW + 44),
+      y: 28 + Math.floor(idx / cols) * (cardH + 40),
     });
   });
-  const svgW = Math.max(680, Math.min(4, nodes.length) * 215 + 40);
-  const svgH = Math.max(170, (Math.floor(Math.max(0, nodes.length - 1) / 4) + 1) * 115 + 30);
+  const svgW = Math.max(560, cols * (cardW + 44) + 12);
+  const svgH = Math.max(160, (Math.floor(Math.max(0, nodes.length - 1) / cols) + 1) * (cardH + 40) + 16);
   const activeNode = nodes.find((n) => n.id === selectedNodeId) ?? nodes[0];
 
   return (
@@ -63,8 +67,12 @@ export function AgentsView() {
         }
       />
 
-      {taskDetail.isLoading ? (
+      {tasksQuery.isLoading || taskDetail.isLoading ? (
         <LoadingState />
+      ) : tasksQuery.isError ? (
+        <ErrorState message={(tasksQuery.error as Error).message} onRetry={() => tasksQuery.refetch()} />
+      ) : taskDetail.isError ? (
+        <ErrorState message={(taskDetail.error as Error).message} onRetry={() => taskDetail.refetch()} />
       ) : !taskDetail.data ? (
         <EmptyState
           title="No agent execution graph available"
@@ -80,10 +88,10 @@ export function AgentsView() {
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="overflow-x-auto rounded-control border border-border bg-bg p-2">
-                <svg width={svgW} height={svgH} role="img" aria-label="Task execution DAG">
+                <svg viewBox={`0 0 ${svgW} ${svgH}`} className="h-auto w-full min-w-[540px]" role="img" aria-label="Task execution DAG">
                   <defs>
                     <marker id="wk-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                      <path d="M 0 0 L 10 5 L 0 10 z" fill="#525866" />
+                      <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--wk-muted)" />
                     </marker>
                   </defs>
                   {nodes.map((n) =>
@@ -91,15 +99,17 @@ export function AgentsView() {
                       const from = nodePositions.get(depId);
                       const to = nodePositions.get(n.id);
                       if (!from || !to) return null;
+                      const sameRow = from.y === to.y;
                       return (
                         <line
                           key={`${depId}->${n.id}`}
-                          x1={from.x + 150}
-                          y1={from.y + 26}
-                          x2={to.x}
-                          y2={to.y + 26}
-                          stroke="#525866"
-                          strokeWidth="1.5"
+                          x1={sameRow ? from.x + cardW : from.x + cardW / 2}
+                          y1={sameRow ? from.y + cardH / 2 : from.y + cardH}
+                          x2={sameRow ? to.x : to.x + cardW / 2}
+                          y2={sameRow ? to.y + cardH / 2 : to.y}
+                          stroke="var(--wk-muted)"
+                          strokeOpacity="0.6"
+                          strokeWidth="1.4"
                           markerEnd="url(#wk-arrow)"
                         />
                       );
@@ -111,12 +121,14 @@ export function AgentsView() {
                     const selected = activeNode?.id === n.id;
                     const strokeColor =
                       n.status.toLowerCase() === "succeeded"
-                        ? "#73CBA0"
+                        ? "var(--wk-verified)"
                         : n.status.toLowerCase() === "failed"
-                          ? "#E07A7A"
+                          ? "var(--wk-danger)"
                           : selected
-                            ? "#A5BAFF"
-                            : "#303238";
+                            ? "var(--wk-accent)"
+                            : "var(--wk-border)";
+                    const shortLabel =
+                      n.label.length > 29 ? `${n.label.slice(0, 27)}…` : n.label;
                     return (
                       <g
                         key={n.id}
@@ -124,18 +136,19 @@ export function AgentsView() {
                         onClick={() => setSelectedNodeId(n.id)}
                         className="cursor-pointer"
                       >
+                        <title>{n.label}</title>
                         <rect
-                          width="156"
-                          height="52"
+                          width={cardW}
+                          height={cardH}
                           rx="8"
-                          fill="#1B1D22"
+                          fill="var(--wk-surface)"
                           stroke={strokeColor}
                           strokeWidth={selected ? 2 : 1.2}
                         />
-                        <text x="10" y="21" fill="#ECEDF0" fontSize="11" fontWeight="600">
-                          {n.label.slice(0, 20)}
+                        <text x="12" y="24" fill="var(--wk-text)" fontSize="11" fontWeight="600">
+                          {shortLabel}
                         </text>
-                        <text x="10" y="38" fill="#9A9EA8" fontSize="10" fontFamily="JetBrains Mono, monospace">
+                        <text x="12" y="42" fill="var(--wk-muted)" fontSize="10" fontFamily="JetBrains Mono, monospace">
                           {n.status} · a:{n.attempts}
                         </text>
                       </g>

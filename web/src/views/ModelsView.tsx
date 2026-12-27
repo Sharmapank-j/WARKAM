@@ -1,7 +1,7 @@
 import { LocalRouting } from "./LocalRouting";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Sparkles } from "lucide-react";
+import { CheckCircle2, RefreshCw, Sparkles } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -88,14 +88,25 @@ export function ModelsView() {
           />
         }
         actions={
-          <Button
-            size="sm"
-            variant={preferredProvider === "auto" ? "default" : "secondary"}
-            onClick={() => setPreferredProvider("auto")}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Use Auto Routing
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={statusQuery.isFetching}
+              onClick={() => statusQuery.refetch()}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${statusQuery.isFetching ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+            <Button
+              size="sm"
+              variant={preferredProvider === "auto" ? "default" : "secondary"}
+              onClick={() => setPreferredProvider("auto")}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Use Auto Routing
+            </Button>
+          </div>
         }
       />
 
@@ -131,7 +142,7 @@ export function ModelsView() {
             </CardContent>
           </Card>
 
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter inference engines">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter inference engines">
             {filters.map((f) => (
               <Button
                 key={f.id}

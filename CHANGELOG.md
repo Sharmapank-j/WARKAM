@@ -15,13 +15,21 @@ Added project selection and saved chat recovery, two configurable local reviewer
 - **CLI provider selection:** Add `warkam run --provider` to set the preferred inference provider for an objective.
 
 ### Fixed
+- **Decoupled HTTP safety/status controls (`warkam-cli`):** Split `AppState` so `GET/POST /api/security/emergency-stop`, `GET /api/status`, and `GET /api/audit` no longer block behind the `Mutex<WarkamKernel>` execution lock; added `X-Content-Type-Options`, `X-Frame-Options`, and `Referrer-Policy` headers; made `POST /api/tasks` honor config mode/budget defaults; and returned `409 Conflict` from `POST /api/demo` when the active profile disables `fs.write`.
+- **Hybrid index purge on memory changes (`warkam-core`, `warkam-knowledge`, `warkam-kernel`, `warkam-cli`):** Added `remove_document`/`clear` to `FullTextStoreBackend` and `VectorStoreBackend`, cleared indexes before reindexing, and wired reindexing on HTTP `DELETE /api/memory/{id}` and CLI `memory add/correct/delete`.
+- **Expanded secret redaction (`warkam-kernel`):** Extended `SecretRedactionHook` to redact AWS `AKIA`/`ASIA`, JWT `eyJ...`, `Bearer ...`, PEM private-key blocks, and URL userinfo credentials, and enforced word-boundary matching to eliminate false positives on normal identifiers such as `task-123...`.
+- **Atomic durability & O(1) audit appends (`warkam-core`, `warkam-state`, `warkam-security`, `warkam-knowledge`, `warkam-cognition`, `warkam-evolution`):** Consolidated UUID-temp + `sync_data()` + rename `atomic_write_json` in `warkam-core` across all 6 stores (re-exported from `warkam-state`), and cached the `(sequence, entry_hash)` tail behind a mutex inside `AuditLedger` while keeping full-file chain verification in `verify_chain()`.
+- **Bounded subprocess probes & telemetry caching (`warkam-core`, `warkam-environment`, `warkam-resources`):** Added `run_command_with_timeout` using temp-file capture (preventing Windows `adb` daemon pipe hangs) and added a 3s cache in `HardwareTelemetryCollector`.
+- **Explicit context budget overflow accounting (`warkam-knowledge`):** Added `budget_overflow_bytes` to `VirtualizedContext` so tiny budgets honestly report when mandatory protected/objective layers exceed `budget_bytes` instead of silently hiding the excess.
+- **UI & conversational upgrades (`web/`, `warkam-resources`, `warkam-kernel`, `warkam-inference`, `warkam-knowledge`, `warkam-cli`):** Fixed brand logo contrast & sizing, added `Midnight` theme, corner radius/width/accent/personalization options, user-created `Projects` with unlimited conversations, dedicated searchable `History` view, `/api/user-profile` CRUD + refreshing home-screen options (no hardcoded demo cards or home history clutter), fixed `DevicesView` table contract and `AgentsView`/`KnowledgeView` theme-token SVG graphs, fixed `navigation.ts` shortcut badges, upgraded `SafeProse` (headings/lists/code labels), `CommandPalette` (all 5 themes + arrow keys), `Sidebar` (pinned `Settings`), `TopBar` (mobile jump trigger + status dot), `UniversalComposer` (auto-resize + drag-and-drop + offline hint), `LazyEditors` (resolved theme), `ObserverSummary` (copy SHA/JSON + gate labels), and error/refresh/edit controls across secondary views.
+- **Frontend dependencies doc sync:** Corrected `BLOCKERS.md` (`B-008`) and changelog notes to match `web/package.json` (`vite ^8.4.5`).
 - **Deterministic arithmetic phrasing:** Allow `DeterministicEngine` to strip `" deterministically ..."` label suffixes from recipe objectives (such as `recipes/math_verify.toml`) so verified math objectives no longer report false parsing errors when `[ActiveWorkingContext]` already computed the result.
 
 ## [0.1.0] - 2026-12-23
 
 ### Audit Fixes
 - **Inference HTTP parsing:** Decode chunked response bodies as bytes so UTF-8 code points may safely span chunk boundaries; require complete chunk/trailer framing and cover malformed and truncated responses with regression tests.
-- **Frontend dependencies:** Upgrade Vite to `^6.4.6` and refresh the lockfile; `npm audit` reports zero vulnerabilities.
+- **Frontend dependencies:** Upgrade Vite to `^8.4.5` and refresh the lockfile; `npm audit` reports zero vulnerabilities.
 - **Out-of-track Android Lab:** Add a debug APK proof of concept that runs the local Rust CLI on Android without network or elevated permissions; production JNI and Android service integrations remain unimplemented.
 
 ### Added & Upgraded (React/TS v0.1 UI, Adaptive Workspaces & Master Spec Alignment)

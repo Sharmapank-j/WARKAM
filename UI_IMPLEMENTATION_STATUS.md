@@ -9,12 +9,13 @@ Taxonomy: `unimplemented` · `interface-only` · `experimental` · `functional` 
 Primary web app lives in `web/` (React 18, TypeScript, Vite, Tailwind CSS, Radix UI / shadcn primitives, Zustand, TanStack Query, Lucide, bundled `@fontsource/inter` & `@fontsource/jetbrains-mono`, lazy Monaco Editor, lazy `xterm.js`).  
 Legacy zero-bundler fallback remains in `frontend/` and is served automatically only when `web/dist/` has not been built.
 
-## 1. Core Navigation Views (18 Views, Customizable & Collapsible)
+## 1. Core Navigation Views (19 Views, Customizable & Collapsible)
 
 | View | Route / Nav ID | Backend Contract | Status | Honest Scope Note |
 | --- | --- | --- | --- | --- |
-| Chat | `chat` | `POST /api/tasks`, `POST /api/tasks/{id}/rollback`, `GET /api/status` | functional | 3 adaptive layouts (`conversational`, `professional`, `advanced`), Universal Composer, attachments, voice (Web Speech), camera/screen local preview, depth slider, manual provider routing |
-| Projects | `projects` | `GET /api/tasks` | functional | Groups real task contracts dynamically by discipline / domain policy |
+| Chat | `chat` | `POST /api/tasks`, `POST /api/tasks/{id}/rollback`, `GET /api/status`, `GET /api/user-profile` | functional | 3 adaptive layouts (`conversational`, `professional`, `advanced`), Universal Composer (auto-resize, drag-and-drop, attachments, Web Speech voice, local camera/screen preview, depth slider, manual provider routing), active project pill, personalized refreshing options from `user_knowledge.json` (no hardcoded demo cards or home history) |
+| Projects | `projects` | Client-side Zustand (`warkam_ui_v01`, v4) | functional | User-created projects (create/edit/recolor/delete with keep-or-delete chats), unlimited conversations per project, move/rename/delete chats |
+| History | `history` | Client-side Zustand (`warkam_ui_v01`, v4) | functional | Dedicated searchable chat history across titles & message contents, project filter, open/resume, move to project, inline rename, delete, clear history |
 | Tasks | `tasks` | `GET /api/tasks`, `POST /api/tasks/{id}/{rollback,cancel}`, `POST /api/demo` | functional | Filterable durable queue, checkpoint rollback, cancel, live 7-scenario milestone runner |
 | Observer | `observer` | `GET /api/tasks`, `GET /api/tasks/{id}`, `GET /api/events` | functional | Displays real 7 grading dimensions, criteria, safety/verify gates, Meta-Observer check, evidence & SHA-256 attestation (zero fabricated scores) |
 | Agents | `agents` | `GET /api/tasks/{id}` | functional | Dynamic agent roles + interactive SVG DAG execution graph with clickable node inspection |
@@ -23,14 +24,14 @@ Legacy zero-bundler fallback remains in `frontend/` and is served automatically 
 | Studio | `studio` | Local client-side + export | functional | Lazy Monaco code editor, Markdown doc + preview, editable spreadsheet CSV export, slide deck JSON export, local multimedia preview |
 | Developer | `developer` | `GET /api/events`, `GET /api/architecture`, `GET /api/subsystems` | functional | Lazy `xterm.js` read-only event console, filterable subsystem table, MCP stdio docs, raw architecture map (no unrestricted shell) |
 | Browser | `browser` | Local iframe sandbox | interface-only | Loopback/local preview only; Playwright/CDP external browser automation unavailable without backend connector |
-| Devices | `devices` | `GET /api/env` | functional | Live OS/WSL2/Ollama/ADB discovery + Android eval matrix + UltraLink `interface-only` stub notice |
+| Devices | `devices` | `GET /api/env` | functional | Live OS/WSL2/Ollama/ADB discovery + populated Android eval matrix (`mechanism`/`requires_root`/`security_notes`/`status`) + UltraLink `interface-only` stub notice |
 | Resources | `resources` | `GET /api/hardware` | functional | Real CPU/RAM/GPU/VRAM/disk telemetry + RAKE elastic plan; battery/temperature/network show `unavailable` when host lacks sensor |
 | Models | `models` | `GET /api/status` | functional | Provider-agnostic routing across peer engines (Deterministic, Ollama, OpenAI-compatible/vLLM/llama-server/LM Studio, PocketNPU, llama.cpp native, MLC LLM, Distributed); filter pills + env config hints (no spotlighted PocketNPU audit card) |
 | Capabilities | `capabilities` | `GET /api/capabilities` | functional | 10 typed manifests with risk, platforms, reliability counts, validators |
 | Automation | `automation` | `GET/POST /api/automation*` | experimental | Persists objectives & schedules; background cron daemon pending `v0.8` |
 | Evolution | `evolution` | `GET /api/evolution`, `POST /api/evolution/proposals` | experimental | Experiences, promoted skills, proposals; protected security targets return `403` live |
 | Security | `security` | `GET/POST /api/security/emergency-stop`, `GET /api/audit` | functional | Live Emergency Stop toggle, offline-only badge, client approval preference, SHA-256 audit ledger |
-| Settings | `settings` | Local persisted Zustand (`warkam_ui_v01`) | functional | `dark` (Obsidian), `amoled`, `light`, `system`; 5 accents; density; font/scale; adaptive layout; pinned-nav customization |
+| Settings | `settings` | Local persisted Zustand (`warkam_ui_v01`) + `/api/user-profile` | functional | `dark` (Obsidian), `midnight`, `amoled`, `light`, `system`; 5 accents + custom hex; density, radius & width; font/scale; About You local profile; JSON import/export; adaptive layout; pinned-nav customization |
 
 ## 2. Desktop & Mobile Foundations
 

@@ -17,6 +17,7 @@ import type {
   TaskOutcome,
   TaskSummary,
   UniversalTaskContract,
+  UserProfileResponse,
 } from "@/types/contracts";
 
 export class ApiError extends Error {
@@ -150,6 +151,23 @@ export const warkamApi = {
       body: JSON.stringify(payload),
     }),
   automation: () => apiJson<AutomationResponse>("/api/automation"),
+  userProfile: () => apiJson<UserProfileResponse>("/api/user-profile"),
+  upsertUserProfile: (payload: {
+    category: string;
+    key: string;
+    value: string;
+    epistemic_status?: string;
+  }) =>
+    apiJson<UserProfileResponse>("/api/user-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  deleteUserProfile: (category: string, key: string) =>
+    apiJson<UserProfileResponse & { deleted: boolean }>(
+      `/api/user-profile/${encodeURIComponent(category)}/${encodeURIComponent(key)}`,
+      { method: "DELETE" }
+    ),
   addObjective: (title: string) =>
     apiJson<Record<string, unknown>>("/api/automation/objectives", {
       method: "POST",
