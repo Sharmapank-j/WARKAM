@@ -34,25 +34,25 @@ def check_chat(url):
 
         def open_nav_if_closed():
             wd("/execute/sync", {"script": """
-              if (document.querySelector('nav[aria-label="Primary navigation"]')?.offsetWidth) return;
-              const menu = document.querySelector('button[aria-label="Open navigation menu"]');
-              if (menu && menu.offsetWidth) menu.click();
+              if ([...document.querySelectorAll('nav[aria-label="Primary navigation"]')].some(x => x.offsetWidth)) return;
+              const menu = [...document.querySelectorAll('button[aria-label="Open navigation menu"]')].find(x => x.offsetWidth);
+              if (menu) menu.click();
             """, "args": []})
 
         def open_view(label):
             open_nav_if_closed()
-            wait(f"""const nav = document.querySelector('nav[aria-label="Primary navigation"]');
-              if (!nav || !nav.offsetWidth) return false;
-              const target = nav.querySelector('button[aria-label="{label}"]');
-              if (target && target.offsetWidth) {{ target.click(); return true; }}
+            wait(f"""const nav = [...document.querySelectorAll('nav[aria-label="Primary navigation"]')].find(x => x.offsetWidth);
+              if (!nav) return false;
+              const target = [...nav.querySelectorAll('button[aria-label="{label}"]')].find(x => x.offsetWidth);
+              if (target) {{ target.click(); return true; }}
               const more = [...nav.querySelectorAll('button')].find(x => x.offsetWidth && x.innerText.includes('More'));
               if (more && more.getAttribute('aria-expanded') === 'false') more.click();
               return false;""")
 
         def new_chat():
             open_nav_if_closed()
-            wait("""const el = document.querySelector('button[aria-label="New chat"]');
-              if (!el || !el.offsetWidth) return false;
+            wait("""const el = [...document.querySelectorAll('button[aria-label="New chat"]')].find(x => x.offsetWidth);
+              if (!el) return false;
               el.click();
               return true""")
 
