@@ -547,12 +547,18 @@ async fn api_list_tasks(Extension(k): Extension<SharedKernel>) -> ApiResult {
     ))
 }
 
-async fn api_task_trace(Extension(k): Extension<SharedKernel>, Path(id): Path<String>) -> ApiResult {
+async fn api_task_trace(
+    Extension(k): Extension<SharedKernel>,
+    Path(id): Path<String>,
+) -> ApiResult {
     let kernel = k.lock().await;
     let id = TaskId::from_raw(id);
     let task = kernel.state_store.load_task(&id).map_err(err_response)?;
     let events = kernel.events.for_task(&id).map_err(err_response)?;
-    let plan = events.iter().rev().find_map(|e| e.payload.get("review_plan"));
+    let plan = events
+        .iter()
+        .rev()
+        .find_map(|e| e.payload.get("review_plan"));
     let steps: Vec<_> = events
         .iter()
         .enumerate()

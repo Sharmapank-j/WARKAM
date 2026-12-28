@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2 foundation · Unreleased
+
+Added an optional per-task inference limit, budget-aware specialist planning and a project-scoped Observer trace. A reduced call budget now leaves room for the primary answer. Existing release identifiers remain unchanged.
+
+
 ## Unreleased integration branch
 
 Added project selection and saved chat recovery, two configurable local reviewers, PocketNPU GGUF selection, reversible project format learning, advisory human review, and portable desktop packages. HTTP file tools now start inside each runtime data directory under workspace. Move only intended working files there.

@@ -1,5 +1,10 @@
 # Capability Matrix (v0.1.0)
 
+## v0.2 foundation · Unreleased
+
+Experimental · POST /api/tasks accepts an optional positive max_inference_calls up to the runtime ceiling. GET /api/tasks/{id}/trace returns schema version 1 with state, budget, plan and event metadata in reverse journal order. Legacy records can lack a plan. The UI exposes 1, 2, 3 or default calls per task.
+
+
 ## Unreleased integration branch
 
 Experimental features include saved sessions, distinct Ollama reviewer pairs, GGUF file selection, preference learning from explicit output formats, and an append-only review log. Specialist slots run sequentially on eligible local Ollama tasks. No credentials are verified.

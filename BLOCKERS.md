@@ -1,5 +1,10 @@
 # Blockers & Open Inputs (`BLOCKERS.md`)
 
+## v0.2 foundation · Unreleased
+
+The task trace still scans the project event journal under the kernel lock. Event recording can be incomplete on storage failure. Cursor pagination, live progress, cancellation scoped to one task, bounded repair, and crash-safe replay remain open. A call reservation cannot guarantee success on provider errors or timeouts.
+
+
 ## Unreleased integration branch
 
 Open work includes runtime authentication, per-user access control, retention and erasure, reviewed skill activation, professional identity verification, signed native installers, real GGUF measurements and physical device tests. Named projects separate local storage within a trusted runtime. Any local client can select a project.
