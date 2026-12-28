@@ -77,6 +77,7 @@ def check_chat(url):
                 wait("""return [...document.querySelectorAll("button")].some(x => x.offsetWidth && x.innerText.includes("Load model file"))""")
                 open_view("Models")
                 wait("""return document.querySelector('input[accept=".gguf"]') &&
+                    document.querySelector('a[download][href*="/api/models/download/"]') &&
                     document.querySelector('main').innerText.includes('PocketNPU') &&
                     document.querySelector('main').innerText.includes('llama.cpp') &&
                     document.documentElement.scrollWidth <= innerWidth""")

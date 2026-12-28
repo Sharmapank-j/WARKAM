@@ -93,7 +93,8 @@ pub async fn scope(State(projects): State<Projects>, mut req: Request, next: Nex
         .get("x-warkam-project")
         .map(|v| v.to_str().unwrap_or(""));
     let mut query_name = None;
-    if req.uri().path().ends_with("/stream") {
+    let stream = req.uri().path().ends_with("/stream");
+    if stream || req.uri().path().starts_with("/api/models/download/") {
         if let Some(q) = req.uri().query() {
             for field in q.split('&') {
                 if field.is_empty() {
@@ -103,7 +104,7 @@ pub async fn scope(State(projects): State<Projects>, mut req: Request, next: Nex
                     if query_name.replace(value).is_some() || header.is_some_and(|h| h != value) {
                         return StatusCode::BAD_REQUEST.into_response();
                     }
-                } else if field.starts_with("after_sequence=") {
+                } else if stream && field.starts_with("after_sequence=") {
                     // Handled by the SSE stream handler.
                 } else {
                     return StatusCode::BAD_REQUEST.into_response();

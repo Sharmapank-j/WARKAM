@@ -27,6 +27,7 @@ warkam-observer.workspace = true
 warkam-evolution.workspace = true
 warkam-kernel.workspace = true
 tokio.workspace = true
+tokio-util = { workspace = true, features = ["io"] }
 clap.workspace = true
 axum.workspace = true
 serde.workspace = true

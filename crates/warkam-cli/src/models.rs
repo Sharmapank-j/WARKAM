@@ -37,11 +37,7 @@ pub async fn gguf(Extension(k): Extension<SharedKernel>) -> ApiResult {
         .iter()
         .map(|(name, p)| (name, fs::metadata(p).map_or(0, |m| m.len())))
         .collect();
-    let models: Vec<_> = candidates(&kernel)
-        .map_err(err_response)?
-        .into_iter()
-        .map(|p| p.0)
-        .collect();
+    let models: Vec<_> = entries.iter().map(|p| &p.0).collect();
     let ready = cfg.pocketnpu_binary.as_ref().is_some_and(|p| p.is_file())
         && !cfg.disabled_providers.iter().any(|id| id == "pocketnpu");
     Ok((
@@ -49,6 +45,57 @@ pub async fn gguf(Extension(k): Extension<SharedKernel>) -> ApiResult {
         Json(
             json!({"models": models, "sizes":sizes,"ready": ready,"engines":crate::resources::engines(&kernel),"platform":format!("{} · {}",std::env::consts::OS,std::env::consts::ARCH)}),
         ),
+    ))
+}
+
+/// Stream a copy of an existing project file without retaining the kernel
+/// lock for the transfer or reading the entire weight file into memory.
+pub async fn download(
+    Extension(k): Extension<SharedKernel>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    headers: axum::http::HeaderMap,
+) -> std::result::Result<impl axum::response::IntoResponse, StatusCode> {
+    use axum::http::header;
+    let host = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.parse::<axum::http::uri::Authority>().ok());
+    if !host.is_some_and(|host| matches!(host.host(), "localhost" | "127.0.0.1" | "[::1]"))
+        || headers
+            .get("sec-fetch-site")
+            .is_some_and(|site| site != "same-origin" && site != "none")
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !crate::resources::valid_name(&name) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let file = {
+        let kernel = k.lock().await;
+        let (_, path) = candidates(&kernel)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .into_iter()
+            .find(|(candidate, _)| candidate == &name)
+            .ok_or(StatusCode::NOT_FOUND)?;
+        crate::resources::valid_header(&path).map_err(|_| StatusCode::BAD_REQUEST)?;
+        tokio::fs::File::open(path)
+            .await
+            .map_err(|_| StatusCode::NOT_FOUND)?
+    };
+    let len = file
+        .metadata()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .len();
+    let stream = tokio_util::io::ReaderStream::with_capacity(file, 128 * 1024);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (header::CONTENT_DISPOSITION, "attachment".to_string()),
+            (header::CONTENT_LENGTH, len.to_string()),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
+        ],
+        axum::body::Body::from_stream(stream),
     ))
 }
 

@@ -2,6 +2,8 @@
 
 ## v0.2 foundation · Unreleased
 
+Experimental · The task trace exposes running and team_active flags. Live streams use task-local event offsets. Team controls return 409 outside an active team. The model library can stream a GGUF copy to the browser or Android document picker.
+
 Experimental · POST /api/tasks accepts an optional positive max_inference_calls up to the runtime ceiling. GET /api/tasks/{id}/trace returns schema version 1 with state, budget, plan and event metadata in reverse journal order. Legacy records can lack a plan. The UI exposes 1, 2, 3 or default calls per task.
 
 

@@ -1,5 +1,12 @@
 package com.warkam.app.ui
 
+import android.widget.Toast
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -83,6 +90,43 @@ fun WorkspaceWebView(
     var pageLoading by remember { mutableStateOf(true) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var pendingAudioRequest by remember { mutableStateOf<PermissionRequest?>(null) }
+
+    val scope = rememberCoroutineScope()
+    var exportUrl by remember { mutableStateOf<String?>(null) }
+    val exportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { destination ->
+        val source = exportUrl
+        if (destination == null || source == null) {
+            exportUrl = null
+        } else {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val conn = URL(source).openConnection() as HttpURLConnection
+                        try {
+                            conn.instanceFollowRedirects = false
+                            conn.connectTimeout = 5000
+                            conn.readTimeout = 60000
+                            check(conn.responseCode == 200)
+                            conn.inputStream.use { input ->
+                                checkNotNull(context.contentResolver.openOutputStream(destination, "wt")).use { output ->
+                                    check(input.copyTo(output, 128 * 1024) == conn.contentLengthLong)
+                                }
+                            }
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }
+                    Toast.makeText(context, "Model copy saved", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Export incomplete. Check storage and retry.", Toast.LENGTH_LONG).show()
+                } finally {
+                    exportUrl = null
+                }
+            }
+        }
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -250,6 +294,20 @@ fun WorkspaceWebView(
                             settings.isAlgorithmicDarkeningAllowed = false
                         }
 
+                        setDownloadListener { url, _, _, _, _ ->
+                            val target = Uri.parse(url)
+                            val origin = Uri.parse(baseUrl)
+                            val name = target.lastPathSegment.orEmpty()
+                            if (target.scheme == origin.scheme && target.authority == origin.authority &&
+                                target.pathSegments.dropLast(1) == listOf("api", "models", "download") &&
+                                name.endsWith(".gguf", ignoreCase = true) && !name.contains('/') &&
+                                exportUrl == null
+                            ) {
+                                exportUrl = url
+                                exportPicker.launch(name)
+                            }
+                        }
+
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(
                                 view: WebView?,
@@ -332,6 +390,11 @@ fun WorkspaceWebView(
                                 return try {
                                     val intent = fileChooserParams?.createIntent()
                                         ?: Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
+                                    // Extension-only filters hide GGUF on many document providers.
+                                    if (fileChooserParams?.acceptTypes?.any { it.contains("gguf", true) } == true) {
+                                        intent.type = "*/*"
+                                        intent.removeExtra(Intent.EXTRA_MIME_TYPES)
+                                    }
                                     filePicker.launch(intent)
                                     true
                                 } catch (_: Exception) {

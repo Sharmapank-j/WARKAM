@@ -1,5 +1,5 @@
 import { ReviewPanel } from "./ReviewPanel";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { warkamApi } from "@/lib/api";
@@ -24,12 +24,14 @@ export function ObserverView() {
   const [directiveMsg, setDirectiveMsg] = useState<string | null>(null);
   const activeId = selectedTaskId ?? tasksQuery.data?.tasks[0]?.id ?? null;
 
+  useEffect(() => setDirectiveMsg(null), [activeId]);
+
   const issueDirective = async (payload: Record<string, unknown>, label: string) => {
     if (!activeId) return;
     setDirectiveMsg(`Sending ${label}…`);
     try {
       await warkamApi.sendDirective(activeId, payload);
-      setDirectiveMsg(`${label} accepted.`);
+      setDirectiveMsg(`${label} queued. Check the trace for the result.`);
       void trace.refetch();
       void taskDetail.refetch();
     } catch (e) {
@@ -41,7 +43,7 @@ export function ObserverView() {
     queryKey: ["trace", activeId],
     queryFn: () => warkamApi.trace(activeId as string),
     enabled: Boolean(activeId),
-    refetchInterval: q => ["initializing","compiling","executing","verifying","observing"].includes(q.state.data?.state ?? "") ? 1200 : false,
+    refetchInterval: q => q.state.data?.running ? 1200 : false,
     staleTime: 0,
   });
 
@@ -135,10 +137,11 @@ export function ObserverView() {
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader><CardTitle>Team &amp; Mid-Flight Controls</CardTitle></CardHeader>
+            {trace.data?.running && <Card>
+              <CardHeader><CardTitle>Run controls</CardTitle></CardHeader>
               <CardContent className="space-y-3 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
+                  {trace.data.team_active && <>
                   <Button
                     size="sm"
                     variant="secondary"
@@ -167,12 +170,13 @@ export function ObserverView() {
                           escalate_effort: true,
                           reason: "Operator escalated reasoning effort",
                         },
-                        "Escalate Model Tier"
+                        "Increase worker effort"
                       )
                     }
                   >
-                    Escalate Model Tier
+                    Increase worker effort
                   </Button>
+                  </>}
                   <Button
                     size="sm"
                     variant="danger"
@@ -194,7 +198,7 @@ export function ObserverView() {
                   {directiveMsg && <span className="text-muted">{directiveMsg}</span>}
                 </div>
               </CardContent>
-            </Card>
+            </Card>}
 
             <Card>
               <CardHeader><CardTitle>Execution trace</CardTitle></CardHeader>

@@ -119,6 +119,8 @@ export const warkamApi = {
   audit: () => apiJson<AuditResponse>("/api/audit"),
   trace: (id: string) => apiJson<{
     schema_version: 1;
+    running: boolean;
+    team_active: boolean;
     task_id: string;
     state: string;
     calls: number;

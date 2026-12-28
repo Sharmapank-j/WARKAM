@@ -126,8 +126,8 @@ impl EventStore {
             .map_or(0, Vec::len))
     }
 
-    /// Replays committed task events strictly newer than `after_sequence` (supports SSE `Last-Event-ID`
-    /// resume as well as legacy 1-based cursor offsets when `event.sequence == 0`).
+    /// Replay a page after a task-local offset. The persisted event sequence
+    /// belongs to the entire journal and may have gaps between these rows.
     pub fn for_task_since(
         &self,
         id: &TaskId,
@@ -145,14 +145,16 @@ impl EventStore {
             let Some(rows) = index.get(id) else {
                 return Ok(Vec::new());
             };
-            rows.clone()
+            let start = usize::try_from(after_sequence).unwrap_or(usize::MAX);
+            let remaining = rows.get(start..).unwrap_or_default();
+            remaining[..remaining.len().min(limit)].to_vec()
         };
         if rows.is_empty() {
             return Ok(Vec::new());
         }
         let mut reader = BufReader::new(fs::File::open(&self.path)?);
         let mut out = Vec::new();
-        for (idx, pos) in rows.into_iter().enumerate() {
+        for pos in rows {
             reader.seek(SeekFrom::Start(pos))?;
             let mut row = String::new();
             reader.read_line(&mut row)?;
@@ -162,17 +164,7 @@ impl EventStore {
                     "Journal changed during replay".into(),
                 ));
             }
-            let effective_seq = if event.sequence > 0 {
-                event.sequence
-            } else {
-                (idx as u64) + 1
-            };
-            if effective_seq > after_sequence {
-                out.push(event);
-                if out.len() >= limit {
-                    break;
-                }
-            }
+            out.push(event);
         }
         Ok(out)
     }
@@ -527,13 +519,21 @@ mod tests {
                 format!("event {seq}"),
                 serde_json::json!({ "seq": seq }),
             )
-            .with_sequence(seq);
+            .with_sequence(seq * 7);
             store.append(&ev).unwrap();
         }
         let replayed = store.for_task_since(&task_id, 3, 10).unwrap();
         assert_eq!(replayed.len(), 2);
-        assert_eq!(replayed[0].sequence, 4);
-        assert_eq!(replayed[1].sequence, 5);
+        assert_eq!(replayed[0].sequence, 28);
+        assert_eq!(replayed[1].sequence, 35);
+        assert_eq!(
+            store.for_task_since(&task_id, 2, 1).unwrap()[0].sequence,
+            21
+        );
+        assert!(store
+            .for_task_since(&task_id, u64::MAX, 1)
+            .unwrap()
+            .is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }
@@ -641,6 +641,15 @@ mod concurrency {
         assert_eq!(conflicts.len(), 1);
         assert_eq!(conflicts[0].path, "crates/warkam-core/src/task.rs");
         assert_eq!(conflicts[0].squad_ids.len(), 2);
+        let mut damaged = a1.clone();
+        damaged.content.push_str("changed");
+        board.publish(&damaged).unwrap();
+        assert!(board.get(&task_id, &a1.id).is_err());
+        assert!(!board
+            .list_for_task(&task_id)
+            .unwrap()
+            .iter()
+            .any(|item| item.id == a1.id));
 
         let _ = fs::remove_dir_all(&root);
     }

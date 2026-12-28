@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+The model library supports Download copy. Android uses the system save dialog. Operator controls appear during a live task, and team controls only appear while workers run.
+
 Open Models to refresh the local Ollama list, then load and test an installed model. Chat sends up to eight recent non-attachment turns as optional context in offline mode. New chat clears the conversation display. Persisted task records remain separate. Stop is runtime-wide and requires reset in Security.
 
 
@@ -48,5 +50,5 @@ This UI is **`v0.1.0`**. Do not claim production readiness before: WebSocket/SSE
 
 ## Multi-Agent & Observer Controls (v0.2 upgrade)
 - `web/src/lib/stream.ts`: `?project=` + `after_sequence` + `Last-Event-ID` monotonic SSE streaming.
-- `web/src/lib/api.ts` & `web/src/views/ObserverView.tsx`: live `POST /api/tasks/{id}/directives` (`Throttle Workers`, `Escalate Model Tier`), `GET /api/tasks/{id}/blackboard`, and `Cancel Run` controls (verified with `tsc -b && vite build` under Node v22.14.0, Vite v8.4.5).
+- `web/src/lib/api.ts` & `web/src/views/ObserverView.tsx`: live `POST /api/tasks/{id}/directives` (`Throttle Workers`, `Increase worker effort`), `GET /api/tasks/{id}/blackboard`, and `Cancel Run` controls (verified with `tsc -b && vite build` under Node v22.14.0, Vite v8.4.5).
 - `frontend/app.js`: `?project=`-aware `EventSource` registry with clean teardown and inline Observer drawer team/directive controls.

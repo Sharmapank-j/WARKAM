@@ -108,6 +108,19 @@ def run_checks():
         assert usage["plan"]["reviewers"] == cap - 1
         assert limited["output_text"] == "fixture reply"
         assert limited["proof"]["status"] != "verified_complete"
+    for cap in (1, 2, 3):
+        start = len(prompts)
+        auto = call("tasks", dict(req, mode="auto_adaptive", max_inference_calls=cap))
+        usage = call("tasks/" + auto["task"]["id"] + "/trace")
+        assert len(prompts) - start == usage["calls"] <= cap
+        assert not usage["running"] and not usage["team_active"]
+        assert usage["calls"] == (3 if auto["task"]["squads"] else 1)
+        assert [s["sequence"] for s in usage["steps"]] == list(range(
+            usage["total"], max(usage["total"] - 100, 0), -1))
+        assert "fixture reply" not in json.dumps(usage)
+    call("tasks/" + task["id"] + "/directives", {
+        "kind": "throttle_concurrency", "max_workers": 1, "max_local_inference": 1,
+        "reason": "completed task"}, 409)
     assert call(trace_url) == trace
     print("PASS 1/2/3-call limits, final answer reservation, trace scope and payload exclusion")
     print("PASS project separation and session continuation")
@@ -149,10 +162,21 @@ def run_checks():
     upload("models", "test.gguf", data[:24], 400)
     assert "test.gguf" not in call("models/gguf", project="studio")["models"]
     assert call("models/gguf")["sizes"]["test.gguf"] == len(data)
+    download = "models/download/test.gguf"
+    with urlopen(url + "/api/" + download + "?project=default", timeout=5) as response:
+        assert response.headers["Content-Disposition"] == "attachment"
+        assert int(response.headers["Content-Length"]) == len(data)
+        assert response.read() == data
+    call(download, expected=404, project="studio")
+    call(download + "?project=studio", expected=400)
+    call("models/download/..%2Ftest.gguf", expected=404)
+    call("models/download/bad.gguf", expected=400)
+    print("PASS byte-exact GGUF download, project and path checks")
     call("models/gguf", {"name":"test.gguf", "engine":"pocketnpu"})
     remove("models", "test.gguf", 400)
     remove("active","pocketnpu")
     remove("models","test.gguf")
+    call(download, expected=404)
     assert "test.gguf" not in call("models/gguf")["models"]
     upload("runtimes","llama-cpp",data[:24],400)
     print("PASS model import above 2 MiB, invalid data, traversal, duplicates, isolation, unload and delete")

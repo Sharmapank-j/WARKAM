@@ -108,8 +108,17 @@ impl ArtifactBlackboard {
                 artifact_id, task_id
             )));
         }
-        let bytes = fs::read(path)?;
-        Ok(serde_json::from_slice(&bytes)?)
+        let bytes = fs::read(&path)?;
+        let item: BlackboardArtifact = serde_json::from_slice(&bytes)?;
+        if &item.task_id != task_id
+            || &item.id != artifact_id
+            || hex::encode(Sha256::digest(item.content.as_bytes())) != item.sha256_digest
+        {
+            return Err(WarkamError::StorageError(
+                "Invalid blackboard artifact".into(),
+            ));
+        }
+        Ok(item)
     }
 
     pub fn list_for_task(&self, task_id: &TaskId) -> Result<Vec<BlackboardArtifact>> {
@@ -122,9 +131,15 @@ impl ArtifactBlackboard {
             let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                let bytes = fs::read(path)?;
+                let bytes = fs::read(&path)?;
                 if let Ok(item) = serde_json::from_slice::<BlackboardArtifact>(&bytes) {
-                    artifacts.push(item);
+                    if &item.task_id == task_id
+                        && self.artifact_path(task_id, &item.id) == path
+                        && hex::encode(Sha256::digest(item.content.as_bytes()))
+                            == item.sha256_digest
+                    {
+                        artifacts.push(item);
+                    }
                 }
             }
         }

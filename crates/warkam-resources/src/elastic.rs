@@ -114,7 +114,7 @@ impl ElasticIntelligenceEngine {
         let memory_constrained = snapshot.free_ram_mb < CONSTRAINED_MEMORY_FLOOR_MB
             || snapshot
                 .free_vram_mb
-                .is_some_and(|v| v < CONSTRAINED_MEMORY_FLOOR_MB);
+                .is_none_or(|v| v < CONSTRAINED_MEMORY_FLOOR_MB);
         let max_concurrent_local_inference = if memory_constrained || snapshot.thermal_throttling {
             1
         } else if snapshot.profile == ResourceProfile::HighCapacity {
@@ -457,6 +457,19 @@ mod tests {
         assert_eq!(plan_chat.preferred_model_tier, ModelTier::SmallLocal);
         assert_eq!(plan_chat.max_active_agents, 1);
         assert_eq!(plan_chat.max_concurrent_local_inference, 1);
+
+        let mut unknown = recovered.clone();
+        unknown.free_vram_mb = None;
+        assert_eq!(
+            ElasticIntelligenceEngine::plan(
+                &unknown,
+                OperatingMode::AutoAdaptive,
+                RiskLevel::Low,
+                5
+            )
+            .max_concurrent_local_inference,
+            1
+        );
 
         let mut mutable_plan = plan_high.clone();
         assert!(

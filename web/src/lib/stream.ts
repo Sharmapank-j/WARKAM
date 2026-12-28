@@ -44,6 +44,7 @@ export async function followTask(id: string, signal: AbortSignal, update: (step:
               return await warkamApi.task(id);
             }
             if (!Number.isSafeInteger(data.sequence) || data.sequence <= cursor) continue;
+            if (data.sequence !== cursor + 1) throw new Error("Missing task step");
             cursor = data.sequence;
             update(data);
           }

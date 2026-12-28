@@ -33,7 +33,8 @@ pub struct Live {
     pub events: EventStore,
     pub event_bus: EventStreamHub,
     pub blackboard: ArtifactBlackboard,
-    pub directive_tx: mpsc::UnboundedSender<(TaskId, ObserverDirective)>,
+    pub active_team: watch::Receiver<Option<TaskId>>,
+    pub directive_tx: mpsc::Sender<(TaskId, ObserverDirective)>,
     pub status: Arc<Mutex<Value>>,
     pub count: Arc<AtomicUsize>,
     pub active: Arc<watch::Sender<Option<(TaskId, RunControl)>>>,
@@ -48,6 +49,7 @@ impl Live {
             events: k.events.clone(),
             event_bus: k.event_bus.clone(),
             blackboard: k.blackboard.clone(),
+            active_team: k.active_team.subscribe(),
             directive_tx: k.directive_tx.clone(),
             status: Arc::new(Mutex::new(crate::api::snapshot(k))),
             count: Arc::new(AtomicUsize::new(count)),
@@ -104,10 +106,21 @@ pub async fn inject_directive(
 ) -> ApiResult {
     let id = TaskId::from_raw(raw);
     live.state_store.load_task(&id).map_err(err_response)?;
+    if live.current().as_ref() != Some(&id) || live.active_team.borrow().as_ref() != Some(&id) {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({"error":"No team is running for this task."})),
+        ));
+    }
     let kind = directive.kind_label();
     live.directive_tx
-        .send((id.clone(), directive))
-        .map_err(|_| err_response(WarkamError::StorageError("Directive channel closed".into())))?;
+        .try_send((id.clone(), directive))
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error":"Team controls busy. Check the trace before retrying."})),
+            )
+        })?;
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({
@@ -144,7 +157,6 @@ pub fn step(sequence: u64, e: &ExecutionEvent) -> Value {
         "source": e.source_subsystem,
         "timestamp": e.timestamp,
         "severity": e.severity,
-        "message": e.message,
     });
     if let Some(sq) = &e.squad_id {
         v["squad_id"] = json!(sq);
@@ -169,7 +181,26 @@ pub fn step(sequence: u64, e: &ExecutionEvent) -> Value {
             | EventKind::MasterDirectiveApplied
             | EventKind::MasterDirectiveRejected
     ) {
-        v["payload"] = e.payload.clone();
+        // Keep messages, paths, provider output and error details off the stream.
+        let mut payload = json!({});
+        for key in [
+            "squads",
+            "work_units",
+            "max_parallel_workers",
+            "max_concurrent_local_inference",
+            "token_budget",
+            "tokens",
+            "verified",
+            "completed_units",
+            "failed_units",
+            "active_workers",
+            "applied",
+        ] {
+            if e.payload[key].is_number() || e.payload[key].is_boolean() {
+                payload[key] = e.payload[key].clone();
+            }
+        }
+        v["payload"] = payload;
     }
     v
 }
@@ -199,20 +230,8 @@ pub async fn stream(
     };
     let mut cursor = header_cursor.or(query.after_sequence).unwrap_or(0);
 
-    // Compute the highest persisted sequence for this task (supports monotonic sequences and legacy 1-based counts).
-    let max_seq = match live.events.for_task(&id) {
-        Ok(existing) => existing
-            .iter()
-            .enumerate()
-            .map(|(idx, e)| {
-                if e.sequence > 0 {
-                    e.sequence
-                } else {
-                    (idx + 1) as u64
-                }
-            })
-            .max()
-            .unwrap_or(0),
+    let max_seq = match live.events.count(&id) {
+        Ok(count) => count as u64,
         Err(e) => return err_response(e).into_response(),
     };
     if cursor > max_seq {
@@ -231,15 +250,8 @@ pub async fn stream(
             };
             let full = page.len() == 32;
             for e in page {
-                let seq = if e.sequence > 0 {
-                    e.sequence
-                } else {
-                    cursor + 1
-                };
-                if seq <= cursor {
-                    continue;
-                }
-                cursor = seq;
+                cursor += 1;
+                let seq = cursor;
                 let event = Event::default()
                     .id(seq.to_string())
                     .data(step(seq, &e).to_string());
@@ -261,22 +273,9 @@ pub async fn stream(
             }
             tokio::select! {
                 _ = tx.closed() => return,
-                bus_ev = bus_rx.recv() => {
-                    if let Ok(e) = bus_ev {
-                        if e.task_id.as_ref() == Some(&id) {
-                            let seq = if e.sequence > 0 { e.sequence } else { cursor + 1 };
-                            if seq > cursor {
-                                cursor = seq;
-                                let event = Event::default()
-                                    .id(seq.to_string())
-                                    .data(step(seq, &e).to_string());
-                                if tx.send(Ok(event)).await.is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                }
+                // The bus only wakes the reader. Always deliver committed journal
+                // rows, even when broadcasts are skipped, duplicated or delayed.
+                _ = bus_rx.recv() => {}
                 _ = tokio::time::sleep(Duration::from_millis(150)) => {}
             }
         }
@@ -503,8 +502,8 @@ mod tests {
         )
         .await;
         assert!(
-            dir_resp.starts_with("HTTP/1.1 202 Accepted"),
-            "directives endpoint should return 202 Accepted: {dir_resp}"
+            dir_resp.starts_with("HTTP/1.1 409 Conflict"),
+            "a calculator has no team to steer: {dir_resp}"
         );
 
         let sse_resp = http_get(

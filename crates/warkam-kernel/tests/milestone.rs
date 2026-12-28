@@ -583,8 +583,21 @@ async fn divided_team_executes_squads_with_prefix_reuse_blackboard_and_meta_lear
         !map.is_empty(),
         "workers should forward squad system_prefix"
     );
+    let expected_calls = 1 + map.values().map(Vec::len).sum::<usize>();
+    assert_eq!(
+        out.task.budget.inference_calls_used as usize,
+        expected_calls
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == EventKind::InferenceRouted)
+            .count(),
+        expected_calls
+    );
     for prefixes in map.values() {
         let first = &prefixes[0];
+        assert!(!first.contains("telemetry architecture"));
         assert!(
             prefixes.iter().all(|p| p == first),
             "all workers in a squad must share byte-identical system_prefix"
@@ -631,7 +644,12 @@ impl InferenceAdapter for SlowPrunableAdapter {
     }
 
     async fn infer(&self, req: &InferenceRequest) -> warkam_core::Result<InferenceResponse> {
-        if req.work_unit_id.is_some() && req.prompt.to_lowercase().contains("cybersecurity") {
+        if req.work_unit_id.is_some()
+            && req
+                .disciplines
+                .iter()
+                .any(|role| role.contains("cybersecurity"))
+        {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
         Ok(InferenceResponse {
@@ -675,7 +693,7 @@ async fn mid_flight_prune_branch_cancels_stalled_worker_and_preserves_succeeded_
                 && ev.message.to_lowercase().contains("cybersecurity")
             {
                 if let (Some(tid), Some(wku)) = (ev.task_id, ev.work_unit_id) {
-                    let _ = directive_tx.send((
+                    let _ = directive_tx.try_send((
                         tid,
                         warkam_core::ObserverDirective::PruneBranch {
                             squad_id: ev.squad_id,

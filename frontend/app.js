@@ -69,18 +69,6 @@
     activeStreams.set(taskId, es);
   }
 
-  window.warkamSendDirective = async function (taskId, directive) {
-    try {
-      await apiFetch(`/api/tasks/${encodeURIComponent(taskId)}/directives`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(directive),
-      });
-    } catch (e) {
-      if (st) st.textContent = e.message;
-    }
-  };
-
   function esc(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -188,6 +176,13 @@
       modelStatus.textContent = "Imported. Choose a configured engine and test the file.";
     } catch(e) {modelError(e);}
   };
+  document.getElementById("ggufSave").onclick = () => {
+    if (!library.value) return;
+    const link = document.createElement("a");
+    link.href = "/api/models/download/" + encodeURIComponent(library.value);
+    link.download = library.value;
+    link.click();
+  };
   for (const action of ["Test","Unload","Delete"]) {
     document.getElementById("gguf" + action).onclick = async () => {
       const name = library.value, id = engine.value;
@@ -279,13 +274,6 @@
         <div class="metric-item">
           <div class="metric-top"><span>Team Tier / Squads</span><strong>${esc(task.team_tier || "small_group")} (${(task.squads || []).length})</strong></div>
           <div class="stat-sub">Directives: ${(task.directive_history || []).length} · Tokens: ${task.total_tokens_spent ?? 0}</div>
-        </div>
-        <div class="metric-item">
-          <div class="metric-top"><span>Operator Controls</span><strong>Live</strong></div>
-          <div class="badge-grid">
-            <button type="button" class="pill" onclick='window.warkamSendDirective(${JSON.stringify(task.id || "")}, {kind:"throttle_concurrency",max_workers:1,max_local_inference:1,reason:"operator_throttle"})'>Throttle Workers</button>
-            <button type="button" class="pill" onclick='window.warkamSendDirective(${JSON.stringify(task.id || "")}, {kind:"swap_model_tier",target_tier:"large_or_remote",escalate_effort:true,reason:"operator_escalate"})'>Escalate Model Tier</button>
-          </div>
         </div>
       </div>
       <details class="raw-json-wrap">

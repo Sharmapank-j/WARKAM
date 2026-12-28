@@ -277,6 +277,7 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
             "/api/resources/{kind}",
             post(crate::resources::upload).delete(crate::resources::remove),
         )
+        .route("/api/models/download/{name}", get(crate::models::download))
         .route("/api/models/specialists", post(crate::models::specialists))
         .route(
             "/api/models/local",
@@ -586,19 +587,14 @@ async fn api_task_trace(Extension(kernel): Extension<Live>, Path(id): Path<Strin
         .enumerate()
         .rev()
         .take(100)
-        .map(|(index, e)| {
-            let seq = if e.sequence > 0 {
-                e.sequence
-            } else {
-                (offset + index + 1) as u64
-            };
-            crate::live::step(seq, e)
-        })
+        .map(|(index, e)| crate::live::step((offset + index + 1) as u64, e))
         .collect();
     Ok((
         StatusCode::OK,
         Json(json!({
             "schema_version": 1,
+            "running": kernel.current().as_ref() == Some(&id),
+            "team_active": kernel.active_team.borrow().as_ref() == Some(&id),
             "task_id": task.id,
             "state": task.current_state,
             "calls": task.budget.inference_calls_used,

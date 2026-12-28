@@ -104,6 +104,10 @@ export function ModelLibrary() {
         {info?.models.map(m => <option key={m} value={m}>{m} · {size(info.sizes[m])}</option>)}
       </select>
       <Button aria-label="Rescan files" size="icon" disabled={busy} onClick={() => void refresh()}><RefreshCw className="h-4 w-4"/></Button>
+      {file && !busy && <a className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-xs font-medium text-accent hover:bg-accent/10"
+        href={`/api/models/download/${encodeURIComponent(file)}?project=${encodeURIComponent(project)}`} download={file}>
+        <Download className="h-4 w-4" aria-hidden="true"/>Download copy
+      </a>}
       {file && <Button variant="ghost" size="icon" aria-label="Delete model file" disabled={busy} onClick={() => remove("models",file)}><Trash2 className="h-4 w-4"/></Button>}
     </div>
     <div className="grid gap-3 md:grid-cols-2">

@@ -134,9 +134,9 @@ pub struct WarkamKernel {
     pub events: EventStore,
     pub event_bus: EventStreamHub,
     pub blackboard: ArtifactBlackboard,
-    pub directive_tx: tokio::sync::mpsc::UnboundedSender<(TaskId, ObserverDirective)>,
-    directive_rx:
-        tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<(TaskId, ObserverDirective)>>,
+    pub active_team: tokio::sync::watch::Sender<Option<TaskId>>,
+    pub directive_tx: tokio::sync::mpsc::Sender<(TaskId, ObserverDirective)>,
+    directive_rx: tokio::sync::Mutex<tokio::sync::mpsc::Receiver<(TaskId, ObserverDirective)>>,
     pub state_store: TaskStateStore,
     pub telemetry: HardwareTelemetryCollector,
     pub memory: MemoryStore,
@@ -213,7 +213,7 @@ impl WarkamKernel {
             .unwrap_or(0);
         let event_bus = EventStreamHub::new(initial_seq);
         let blackboard = ArtifactBlackboard::open(data)?;
-        let (directive_tx, directive_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (directive_tx, directive_rx) = tokio::sync::mpsc::channel(32);
         let state_store = TaskStateStore::open(data.join("state"))?;
         let telemetry = HardwareTelemetryCollector::new();
         let mut memory = MemoryStore::open(data.join("memory.json"))?;
@@ -249,6 +249,7 @@ impl WarkamKernel {
             events,
             event_bus,
             blackboard,
+            active_team: tokio::sync::watch::channel(None).0,
             directive_tx,
             directive_rx: tokio::sync::Mutex::new(directive_rx),
             state_store,
@@ -559,16 +560,28 @@ impl WarkamKernel {
         );
         let mut join_set: JoinSet<WorkerJoinItem> = JoinSet::new();
 
+        // Admission happens on the controller after a worker acquires its
+        // permit. Persist each attempt before dispatch, including failed calls.
+        type Admission = (String, tokio::sync::oneshot::Sender<ReasoningEffort>);
+        let (admit_tx, mut admit_rx) = tokio::sync::mpsc::channel::<Admission>(work_nodes.len());
         let worker_limit = compiled.elastic_plan.max_parallel_workers.max(1);
         let worker_sem = Arc::new(tokio::sync::Semaphore::new(worker_limit));
         let mut current_effort = ReasoningEffort::Low;
-        let require_local_only = self.config.offline_only || request.mode == OperatingMode::Offline;
         let resolved_provider = request
             .preferred_provider
             .clone()
             .or_else(|| self.config.preferred_provider.clone());
         let gateway_snapshot = self.gateway.clone_shared();
 
+        let mut worker = PreModelHookContext {
+            task_id: task.id.clone(),
+            provider_hint: resolved_provider.clone(),
+            prompt: task.objective.clone(),
+            offline_only: true,
+        };
+        if let HookDecision::Deny(reason) = self.hooks.run_pre_model(&mut worker) {
+            return Err(WarkamError::PolicyViolation(reason));
+        }
         for node in &work_nodes {
             let Some(wku) = node.work_unit_id.clone() else {
                 continue;
@@ -605,10 +618,9 @@ impl WarkamKernel {
             let label = node.label.clone();
             let squad_id = node.squad_id.clone();
             let scoped_paths = node.scoped_paths.clone();
-            let objective = task.objective.clone();
             let routing_ctx = RoutingContext {
                 preferred_tier: compiled.elastic_plan.preferred_model_tier,
-                require_local_only,
+                require_local_only: true,
                 require_privacy: self.config.privacy_strict,
                 cost_limit_usd: task.budget.max_cost_usd,
                 available_vram_mb: snapshot.free_vram_mb,
@@ -617,11 +629,16 @@ impl WarkamKernel {
                 agent_role: Some(AgentRole::Worker),
                 capability_tier_override: None,
             };
-            let max_local_inf = compiled.elastic_plan.max_concurrent_local_inference;
-            let req = InferenceRequest {
-                objective: objective.clone(),
+            let admit = admit_tx.clone();
+            let max_context = compiled
+                .elastic_plan
+                .per_worker_context_bytes
+                .min(self.config.default_context_budget_bytes);
+            let mut req = InferenceRequest {
+                objective: worker.prompt.clone(),
                 prompt: format!(
-                    "Work unit: {label}. Provide concise, verified domain constraints and risks."
+                    "Work unit: {label}. Provide concise domain constraints and risks.\n{}",
+                    worker.prompt
                 ),
                 disciplines: vec![label.clone()],
                 required_capability: ModelCapabilityKind::Reasoning,
@@ -654,18 +671,39 @@ impl WarkamKernel {
                     );
                 }
                 let run_fut = async {
-                    let route = gw.route(&routing_ctx).map_err(|e| e.to_string())?;
-                    let _inf_permit = if route.selected_provider_id != "deterministic-local"
-                        && max_local_inf <= 1
+                    if req
+                        .system_prefix
+                        .as_deref()
+                        .unwrap_or_default()
+                        .len()
+                        .saturating_add(req.prompt.len())
+                        > max_context
                     {
+                        return Err("Worker context limit exceeded".into());
+                    }
+                    let route = gw.route(&routing_ctx).map_err(|e| e.to_string())?;
+                    let _inf_permit = if route.selected_provider_id != "deterministic-local" {
                         Some(inference_permit().await.map_err(|e| e.to_string())?)
                     } else {
                         None
                     };
-                    let (_, resp) = gw
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    admit
+                        .send((route.selected_model, tx))
+                        .await
+                        .map_err(|_| "Controller stopped")?;
+                    req.reasoning_effort = rx.await.map_err(|_| "Worker admission denied")?;
+                    let (decision, resp) = gw
                         .infer_routed_shared(&routing_ctx, &req)
                         .await
                         .map_err(|e| e.to_string())?;
+                    if resp.provider_id != decision.selected_provider_id
+                        || resp.model_name != decision.selected_model
+                        || resp.output_text.trim().is_empty()
+                        || resp.output_text.len() > max_context
+                    {
+                        return Err("Invalid worker response".into());
+                    }
                     Ok((
                         resp.output_text,
                         resp.tokens_used,
@@ -688,8 +726,13 @@ impl WarkamKernel {
         let mut branches_pruned = 0usize;
         let mut directives_issued_labels: Vec<String> = Vec::new();
         let mut aborted = false;
+        let mut timed_out = false;
 
         while !join_set.is_empty() {
+            if start.elapsed().as_millis() >= u128::from(task.budget.max_wall_time_ms) {
+                timed_out = true;
+                break;
+            }
             if self.emergency_stop.is_active() || control.cancelled() {
                 root_token.cancel();
                 aborted = true;
@@ -721,6 +764,13 @@ impl WarkamKernel {
 
             tokio::select! {
                 biased;
+                Some((model, grant)) = admit_rx.recv() => {
+                    if !grant.is_closed() && task.budget.max_inference_calls.saturating_sub(task.budget.inference_calls_used) > 1 {
+                        CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
+                        self.record_call(task, "Worker", &model)?;
+                        let _ = grant.send(current_effort);
+                    }
+                }
                 joined = join_set.join_next() => {
                     let Some(join_res) = joined else { break; };
                     match join_res {
@@ -895,6 +945,11 @@ impl WarkamKernel {
             let _ = sandbox_mgr.cleanup(sb);
         }
 
+        if timed_out {
+            return Err(WarkamError::BudgetExhausted(
+                "Worker time limit exceeded".into(),
+            ));
+        }
         if aborted {
             return Err(WarkamError::EmergencyStop(
                 "Divided team execution cancelled".into(),
@@ -928,13 +983,22 @@ impl WarkamKernel {
             .blackboard
             .list_for_task(&task.id)?
             .into_iter()
-            .filter(|a| a.verified)
+            .filter(|a| {
+                a.verified
+                    && a.kind == "work_unit_output"
+                    && !conflicts.iter().any(|c| c.artifact_ids.contains(&a.id))
+            })
             .collect();
         for art in &verified_list {
             base_segments.push(ContextSegment {
-                layer: ContextLayer::ActiveWorkingContext,
-                label: format!("verified_blackboard_{}", art.id.as_str()),
-                content: format!("[{}] {}", art.summary, art.content),
+                layer: ContextLayer::ExternalEvidence,
+                label: format!("worker_perspective_{}", art.id.as_str()),
+                content: PromptBoundaryGuard::wrap_untrusted(
+                    "worker",
+                    &art.content,
+                    DataTrustLevel::ExternalUntrusted,
+                )
+                .bounded_content,
                 pinned: false,
             });
         }
@@ -944,7 +1008,9 @@ impl WarkamKernel {
             task_id: task.id.clone(),
             team_tier: compiled.team_tier,
             disciplines: task.relevant_disciplines.clone(),
-            verified: failed_units == 0 && !verified_list.is_empty(),
+            verified: failed_units == 0
+                && conflicts.is_empty()
+                && verified_list.len() == work_nodes.len(),
             observer_score: if work_nodes.is_empty() {
                 0.0
             } else {
@@ -1082,7 +1148,7 @@ impl WarkamKernel {
             .iter()
             .map(|p| (p.capability_id.clone(), p.label.clone()))
             .collect();
-        let mut compiled = AdaptiveHarnessCompiler::compile(
+        let mut compiled = AdaptiveHarnessCompiler::compile_with_budget(
             task.id.as_str(),
             1,
             profile,
@@ -1091,6 +1157,10 @@ impl WarkamKernel {
             &request.granted_permissions,
             &tool_pairs,
             missing,
+            task.budget
+                .max_inference_calls
+                .saturating_sub(task.budget.inference_calls_used)
+                .saturating_sub(1) as usize,
         );
         self.policy_kernel.guard_gates(
             compiled.observer_config.mandatory_safety_gate,
@@ -1644,22 +1714,31 @@ impl WarkamKernel {
             ac.verified = all_tools_ok && safety_gate_passed;
         }
 
+        let mut team_duration = std::time::Duration::ZERO;
         // 7b. Divided Multi-Agent Team Execution (only when hardware & mode permit parallel squads)
-        if !compiled.squads.is_empty()
+        if safety_gate_passed
+            && blocked_reason.is_none()
+            && !compiled.squads.is_empty()
             && compiled.elastic_plan.max_parallel_workers > 1
             && request.mode != OperatingMode::ResourceSaver
             && snapshot.profile != ResourceProfile::Critical
             && effective_tools.is_empty()
         {
-            self.execute_divided_team(
-                &request,
-                &mut task,
-                &mut compiled,
-                &control,
-                &snapshot,
-                &mut base_segments,
-            )
-            .await?;
+            self.active_team.send_replace(Some(task.id.clone()));
+            let started = std::time::Instant::now();
+            let result = self
+                .execute_divided_team(
+                    &request,
+                    &mut task,
+                    &mut compiled,
+                    &control,
+                    &snapshot,
+                    &mut base_segments,
+                )
+                .await;
+            self.active_team.send_replace(None);
+            result?;
+            team_duration = started.elapsed();
         }
 
         // 8. Multidisciplinary Fusion
@@ -1853,7 +1932,8 @@ impl WarkamKernel {
             }
             Err(WarkamError::EmergencyStop("Inference interrupted".into()))
         };
-        let timeout = std::time::Duration::from_millis(task.budget.max_wall_time_ms);
+        let timeout = std::time::Duration::from_millis(task.budget.max_wall_time_ms)
+            .saturating_sub(team_duration);
         let work = async {
             // Reserve the final synthesis call before allocating any optional specialist passes.
             let deep = matches!(

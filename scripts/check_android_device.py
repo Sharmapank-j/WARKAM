@@ -2,13 +2,14 @@
 
 Default mode performs read-only checks over `adb forward`.
 Pass `--full-v02` to also verify v0.2 async execution, SSE event streaming,
-mid-flight Observer directives, and blackboard inspection.
+rejection of stale Observer directives, and blackboard inspection.
 Pass `--base-url http://127.0.0.1:<port>` to run the HTTP checks directly
 against a local `warkam serve` instance without ADB.
 """
 import argparse
 import json
 import subprocess
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -56,18 +57,6 @@ def verify_http(base, full_v02=False):
     task_id = accepted["task_id"]
     assert task_id.startswith("tsk_"), accepted
 
-    directive_resp = http_json(
-        f"{base}/api/tasks/{task_id}/directives",
-        payload={
-            "kind": "throttle_concurrency",
-            "max_workers": 1,
-            "max_local_inference": 1,
-            "reason": "Android ADB v0.2 smoke verification",
-        },
-        expected_status=202,
-    )
-    assert directive_resp.get("accepted") is True or directive_resp.get("status") == "accepted", directive_resp
-
     stream_url = f"{base}/api/tasks/{task_id}/stream?project=default&after_sequence=0"
     with urlopen(Request(stream_url, headers={"Accept": "text/event-stream"}), timeout=30) as sse:
         assert sse.status == 200
@@ -81,6 +70,15 @@ def verify_http(base, full_v02=False):
                 break
         assert saw_end, "SSE stream closed without terminal event: end"
 
+    # Once an end frame arrives the server must refuse stale controls.
+    try:
+        http_json(f"{base}/api/tasks/{task_id}/directives", {
+            "kind": "throttle_concurrency", "max_workers": 1,
+            "max_local_inference": 1, "reason": "stale control test",
+        })
+        raise AssertionError("Accepted a directive after task completion")
+    except HTTPError as error:
+        assert error.code == 409, error
     board = http_json(f"{base}/api/tasks/{task_id}/blackboard")
     assert isinstance(board.get("artifacts"), list), board
     assert isinstance(board.get("conflicts"), list), board

@@ -392,9 +392,8 @@ impl AdaptiveHarnessCompiler {
             let squad_name = format!("squad_{}", sq_idx + 1);
             // Byte-identical prefix shared across all workers in this squad for KV-cache reuse.
             let system_prefix = format!(
-                "WARKAM::SQUAD={squad_name}::POLICY={:?}::OBJECTIVE={}",
-                profile.domain_policy,
-                profile.objective.trim()
+                "WARKAM::SQUAD={squad_name}::POLICY={:?}",
+                profile.domain_policy
             );
 
             let lead = DynamicAgentFactory::create_scoped(
@@ -474,6 +473,31 @@ impl AdaptiveHarnessCompiler {
         tool_steps: &[(String, String)],
         missing_capabilities: Vec<String>,
     ) -> CompiledHarness {
+        Self::compile_with_budget(
+            task_id,
+            revision,
+            profile,
+            snapshot,
+            mode,
+            requested_scopes,
+            tool_steps,
+            missing_capabilities,
+            usize::MAX,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn compile_with_budget(
+        task_id: &str,
+        revision: u32,
+        profile: ObjectiveProfile,
+        snapshot: &ResourceSnapshot,
+        mode: OperatingMode,
+        requested_scopes: &[PermissionScope],
+        tool_steps: &[(String, String)],
+        missing_capabilities: Vec<String>,
+        worker_calls: usize,
+    ) -> CompiledHarness {
         let risk = RiskEngine::assess(&profile.objective, &profile.domain_policy, requested_scopes);
         let elastic_plan =
             ElasticIntelligenceEngine::plan(snapshot, mode, risk.level, profile.complexity);
@@ -494,8 +518,19 @@ impl AdaptiveHarnessCompiler {
             &elastic_plan,
         );
         let team_tier = Self::select_team_tier(&profile, &elastic_plan, mode, None);
-        let (squads, divided_items) =
-            Self::partition_squads(&profile, &elastic_plan, team_tier, &mut agents);
+        // Deep modes allocate their own specialist passes. Never run both
+        // review paths or build an incomplete team that could starve synthesis.
+        let (squads, divided_items) = if tool_steps.is_empty()
+            && !matches!(
+                mode,
+                OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality
+            )
+            && profile.disciplines.len() <= worker_calls
+        {
+            Self::partition_squads(&profile, &elastic_plan, team_tier, &mut agents)
+        } else {
+            (Vec::new(), Vec::new())
+        };
 
         let mut execution_graph = if !divided_items.is_empty() && tool_steps.is_empty() {
             ExecutionPlanner::build_divided_graph(
@@ -553,15 +588,8 @@ impl AdaptiveHarnessCompiler {
         let mut records = Vec::new();
         for directive in directives {
             let applied = match directive {
-                ObserverDirective::ThrottleConcurrency {
-                    max_workers,
-                    max_local_inference,
-                    ..
-                } => {
+                ObserverDirective::ThrottleConcurrency { .. } => {
                     harness.elastic_plan.apply_directive(directive);
-                    harness.elastic_plan.max_parallel_workers = (*max_workers).max(1);
-                    harness.elastic_plan.max_concurrent_local_inference =
-                        (*max_local_inference).max(1);
                     if harness.elastic_plan.max_parallel_workers <= 1 {
                         harness.team_tier = TeamTier::SmallGroup;
                         harness.execution_graph.team_tier = Some(TeamTier::SmallGroup);
