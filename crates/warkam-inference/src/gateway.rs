@@ -97,15 +97,16 @@ pub struct RoutingDecision {
 /// Multi-factor router optimizing capability, accuracy, latency, memory, energy, privacy, cost, and history.
 #[derive(Debug, Default)]
 pub struct IntelligentInferenceRouter {
-    historical_success_rates: HashMap<String, (u32, u32)>,
+    historical_success_rates: std::sync::Mutex<HashMap<String, (u32, u32)>>,
 }
 
 impl IntelligentInferenceRouter {
-    pub fn record_outcome(&mut self, provider_id: &str, succeeded: bool) {
-        let entry = self
+    pub fn record_outcome(&self, provider_id: &str, succeeded: bool) {
+        let mut stats = self
             .historical_success_rates
-            .entry(provider_id.to_string())
-            .or_insert((0, 0));
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let entry = stats.entry(provider_id.to_string()).or_insert((0, 0));
         entry.1 += 1;
         if succeeded {
             entry.0 += 1;
@@ -117,10 +118,20 @@ impl IntelligentInferenceRouter {
         providers: &[ProviderDescriptor],
         ctx: &RoutingContext,
     ) -> Result<RoutingDecision> {
+        let rates = self
+            .historical_success_rates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let mut best: Option<(f64, &ProviderDescriptor, String)> = None;
         let mut preferred: Option<(f64, &ProviderDescriptor, String)> = None;
 
         for p in providers {
+            if let Some(id @ ("llama-cpp" | "pocketnpu")) = ctx.preferred_provider.as_deref() {
+                if p.id != id {
+                    continue;
+                }
+            }
             if !p.available {
                 continue;
             }
@@ -159,7 +170,7 @@ impl IntelligentInferenceRouter {
             if ctx.preferred_provider.as_deref() == Some(p.id.as_str()) {
                 score += 30.0;
             }
-            if let Some((ok, total)) = self.historical_success_rates.get(&p.id) {
+            if let Some((ok, total)) = rates.get(&p.id) {
                 if *total > 0 {
                     score += (*ok as f64 / *total as f64) * 10.0;
                 }
@@ -230,6 +241,15 @@ impl UniversalModelGateway {
         }
     }
 
+    pub fn unload(&mut self, id: &str) {
+        self.adapters.retain(|a| a.descriptor().id != id);
+    }
+
+    pub fn select_file_model(&mut self, adapter: Arc<dyn InferenceAdapter>) {
+        self.unload(&adapter.descriptor().id);
+        self.adapters.push(adapter);
+    }
+
     pub fn set_pocket_model(&mut self, adapter: PocketNpuAdapter) {
         self.adapters.retain(|a| a.descriptor().id != "pocketnpu");
         self.adapters.push(Arc::new(adapter));
@@ -251,7 +271,7 @@ impl UniversalModelGateway {
     }
 
     pub async fn infer_routed(
-        &mut self,
+        &self,
         ctx: &RoutingContext,
         req: &InferenceRequest,
     ) -> Result<(RoutingDecision, InferenceResponse)> {

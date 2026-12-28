@@ -1,6 +1,8 @@
 //! Universal Model Gateway (11), Intelligent Inference Router (12), and PocketNPU audit hook.
 
 pub mod adapters;
+pub mod llama;
+pub use llama::LlamaCppAdapter;
 pub mod gateway;
 pub mod http;
 pub mod math;

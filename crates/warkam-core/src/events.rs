@@ -65,6 +65,12 @@ pub enum EventKind {
     EvolutionProposed,
     EvolutionBlocked,
     EmergencyStopTriggered,
+    WorkUnitAssigned,
+    WorkUnitCompleted,
+    WorkUnitFailed,
+    ObserverDirectiveIssued,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

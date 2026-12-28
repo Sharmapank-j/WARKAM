@@ -2,10 +2,12 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use warkam_core::{
     CheckpointId, CheckpointRef, ExecutionEvent, ImplementationStatus, Result, SessionId, TaskId,
     TaskStatus, UniversalTaskContract, WarkamError,
@@ -18,6 +20,7 @@ pub use warkam_core::atomic_write_json;
 #[derive(Debug, Clone)]
 pub struct EventStore {
     path: PathBuf,
+    offsets: Arc<Mutex<HashMap<TaskId, Vec<u64>>>>,
 }
 
 impl EventStore {
@@ -26,21 +29,59 @@ impl EventStore {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        Ok(Self { path })
+        // Rebuild once on open, including journals written before cursor support.
+        let mut offsets = HashMap::<TaskId, Vec<u64>>::new();
+        if path.exists() {
+            let mut reader = BufReader::new(fs::File::open(&path)?);
+            let mut line = String::new();
+            let mut offset = 0;
+            loop {
+                line.clear();
+                let n = reader.read_line(&mut line)?;
+                if n == 0 {
+                    break;
+                }
+                if !line.ends_with('\n') {
+                    return Err(WarkamError::StorageError("Incomplete event journal. Preserve and reconcile the final record before reopening.".into()));
+                }
+                if !line.trim().is_empty() {
+                    if let Some(id) = serde_json::from_str::<ExecutionEvent>(&line)?.task_id {
+                        offsets.entry(id).or_default().push(offset);
+                    }
+                }
+                offset += n as u64;
+            }
+        }
+        Ok(Self {
+            path,
+            offsets: Arc::new(Mutex::new(offsets)),
+        })
     }
 
     pub fn append(&self, event: &ExecutionEvent) -> Result<()> {
+        let mut offsets = self
+            .offsets
+            .lock()
+            .map_err(|_| WarkamError::StorageError("Journal unavailable".into()))?;
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)?;
         let line = serde_json::to_string(event)?;
-        writeln!(file, "{line}")?;
+        let offset = file.metadata()?.len();
+        file.write_all(format!("{line}\n").as_bytes())?;
         file.sync_data()?;
+        if let Some(id) = &event.task_id {
+            offsets.entry(id.clone()).or_default().push(offset);
+        }
         Ok(())
     }
 
     pub fn read_all(&self) -> Result<Vec<ExecutionEvent>> {
+        let _guard = self
+            .offsets
+            .lock()
+            .map_err(|_| WarkamError::StorageError("Journal unavailable".into()))?;
         if !self.path.exists() {
             return Ok(Vec::new());
         }
@@ -57,11 +98,53 @@ impl EventStore {
     }
 
     pub fn for_task(&self, task_id: &TaskId) -> Result<Vec<ExecutionEvent>> {
+        self.for_task_since(task_id, 0, usize::MAX)
+    }
+
+    pub fn count(&self, id: &TaskId) -> Result<usize> {
         Ok(self
-            .read_all()?
-            .into_iter()
-            .filter(|e| e.task_id.as_ref() == Some(task_id))
-            .collect())
+            .offsets
+            .lock()
+            .map_err(|_| WarkamError::StorageError("Journal unavailable".into()))?
+            .get(id)
+            .map_or(0, Vec::len))
+    }
+
+    /// One-based, project-local task cursors. Only committed offsets are visible.
+    pub fn for_task_since(
+        &self,
+        id: &TaskId,
+        after: usize,
+        limit: usize,
+    ) -> Result<Vec<ExecutionEvent>> {
+        let page = {
+            let index = self
+                .offsets
+                .lock()
+                .map_err(|_| WarkamError::StorageError("Journal unavailable".into()))?;
+            let Some(rows) = index.get(id).and_then(|v| v.get(after..)) else {
+                return Ok(vec![]);
+            };
+            rows[..rows.len().min(limit)].to_vec()
+        };
+        if page.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut reader = BufReader::new(fs::File::open(&self.path)?);
+        page.into_iter()
+            .map(|pos| {
+                reader.seek(SeekFrom::Start(pos))?;
+                let mut row = String::new();
+                reader.read_line(&mut row)?;
+                let event: ExecutionEvent = serde_json::from_str(&row)?;
+                if event.task_id.as_ref() != Some(id) {
+                    return Err(WarkamError::StorageError(
+                        "Journal changed during replay".into(),
+                    ));
+                }
+                Ok(event)
+            })
+            .collect()
     }
 }
 
@@ -205,6 +288,8 @@ impl TaskStateStore {
             let terminal = matches!(
                 task.current_state,
                 TaskStatus::VerifiedComplete
+                    | TaskStatus::PartiallyComplete
+                    | TaskStatus::Unverified
                     | TaskStatus::Failed
                     | TaskStatus::Blocked
                     | TaskStatus::Cancelled
@@ -217,9 +302,46 @@ impl TaskStateStore {
         Ok(incomplete)
     }
 
+    fn operation_path(&self, key: &str) -> PathBuf {
+        self.root_dir
+            .join("operations")
+            .join(hex::encode(Sha256::digest(key.as_bytes())))
+    }
+
+    /// An existing claim without a result is uncertain even after restart.
+    /// Never replay the effect automatically. create_new arbitrates across processes.
+    pub fn claim_idempotency(&self, key: &str) -> Result<bool> {
+        if self.check_idempotency(key)?.is_some() {
+            return Ok(false);
+        }
+        let path = self.operation_path(key).with_extension("claim");
+        fs::create_dir_all(self.root_dir.join("operations"))?;
+        match OpenOptions::new().write(true).create_new(true).open(path) {
+            Ok(mut file) => {
+                file.write_all(key.as_bytes())?;
+                file.sync_all()?;
+                #[cfg(unix)]
+                fs::File::open(self.root_dir.join("operations"))?.sync_all()?;
+                Ok(true)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            Err(err) => Err(err.into()),
+        }
+    }
+
     pub fn check_idempotency(&self, key: &str) -> Result<Option<String>> {
-        let map = self.load_idempotency_map()?;
-        Ok(map.get(key).map(|e| e.output_summary.clone()))
+        let path = self.operation_path(key).with_extension("json");
+        if path.try_exists()? {
+            let result: IdempotencyEntry = serde_json::from_slice(&fs::read(path)?)?;
+            if result.key != key {
+                return Err(WarkamError::StorageError("Operation key mismatch".into()));
+            }
+            return Ok(Some(result.output_summary));
+        }
+        Ok(self
+            .load_idempotency_map()?
+            .get(key)
+            .map(|e| e.output_summary.clone()))
     }
 
     pub fn record_idempotency(
@@ -227,17 +349,15 @@ impl TaskStateStore {
         key: impl Into<String>,
         output_summary: impl Into<String>,
     ) -> Result<()> {
-        let mut map = self.load_idempotency_map()?;
         let key = key.into();
-        map.insert(
-            key.clone(),
-            IdempotencyEntry {
+        atomic_write_json(
+            &self.operation_path(&key).with_extension("json"),
+            &IdempotencyEntry {
                 key,
                 output_summary: output_summary.into(),
                 recorded_at: Utc::now(),
             },
-        );
-        atomic_write_json(&self.idempotency_path(), &map)
+        )
     }
 
     fn load_idempotency_map(&self) -> Result<HashMap<String, IdempotencyEntry>> {
@@ -336,5 +456,41 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod concurrency {
+    use super::*;
+    #[test]
+    fn claims_survive_reopen_and_independent_keys_survive_concurrency() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let db = TaskStateStore::open(&root).unwrap();
+        let workers: Vec<_> = (0..16)
+            .map(|i| {
+                let db = db.clone();
+                std::thread::spawn(move || {
+                    db.record_idempotency(i.to_string(), "saved").unwrap();
+                    db.claim_idempotency("effect").unwrap()
+                })
+            })
+            .collect();
+        assert_eq!(
+            workers
+                .into_iter()
+                .map(|j| j.join().unwrap())
+                .filter(|won| *won)
+                .count(),
+            1
+        );
+        let db = TaskStateStore::open(&root).unwrap();
+        assert!(!db.claim_idempotency("effect").unwrap());
+        for i in 0..16 {
+            assert_eq!(
+                db.check_idempotency(&i.to_string()).unwrap().as_deref(),
+                Some("saved")
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 }

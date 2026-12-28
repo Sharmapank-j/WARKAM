@@ -1,3 +1,4 @@
+import { followTask, type Milestone } from "@/lib/stream";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -226,15 +227,44 @@ export function ChatView({
     };
   }, []);
 
-  const pending = turns.some((t) => t.pending);
-  const stopMut = useMutation({
-    mutationFn: () => warkamApi.setEmergencyStop(true),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["status"] }),
+  const current = turns.find(t => t.pending);
+  const pending = !!current;
+  const runId = current?.runId;
+  const turnId = current?.id;
+  const [step, setStep] = useState<Milestone>();
+  const stopMut = useMutation({mutationFn: warkamApi.cancelTask});
+  const runMutation = useMutation({
+    mutationFn: warkamApi.startTask,
   });
 
-  const runMutation = useMutation({
-    mutationFn: warkamApi.runTask,
-  });
+  useEffect(() => {
+    setStep(undefined);
+    if (!runId || !turnId) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    setSelectedTaskId(runId);
+    void followTask(runId, signal, s => {
+      if (!signal.aborted) setStep(s);
+    }).then(task => {
+      if (signal.aborted || !task) return;
+      const proof = task.verified_result;
+      if (task.current_state === "cancelled") {
+        replaceTurn(turnId, {pending:false,text:"Task stopped."});
+      } else if (!proof) {
+        replaceTurn(turnId, {pending:false,error:task.blockers[task.blockers.length - 1] || "Task interrupted. Review the run in Observer."});
+      } else {
+        const text = task.output_summary || proof.summary || "No text returned.";
+        replaceTurn(turnId, {pending:false,text,outcome:{
+          task,proof,output_text:text,inference_provider:task.inference_config.selected_provider ?? "",
+          inference_model:task.inference_config.selected_model ?? "",
+        }});
+      }
+      for (const key of ["tasks","status","audit","events","trace","task"]) void qc.invalidateQueries({queryKey:[key]});
+    }).catch((err:Error) => {
+      if (!signal.aborted) replaceTurn(turnId, {pending:false,error:err.message});
+    });
+    return () => controller.abort();
+  }, [runId,turnId,qc,replaceTurn,setSelectedTaskId]);
 
   const rollbackMutation = useMutation({
     mutationFn: warkamApi.rollbackTask,
@@ -275,7 +305,7 @@ export function ChatView({
       .filter(Boolean)
       .join("\n\n");
 
-    if (autoWorkspace && workspaceLayout === "conversational") {
+    if (window.innerWidth >= 1024 && autoWorkspace && workspaceLayout === "conversational") {
       const nextLayout = inferAutoLayout(rawText);
       if (nextLayout !== "conversational") setWorkspaceLayout(nextLayout);
     }
@@ -299,7 +329,8 @@ export function ChatView({
     });
     clearAttachments();
 
-    runMutation.mutate(
+    stopMut.reset();
+    void runMutation.mutateAsync(
       {
         objective: promptText,
         intelligence_depth: intelligenceDepth,
@@ -311,29 +342,17 @@ export function ChatView({
           .slice(-8)
           .map((t) => `${t.role} ${t.text.slice(0, 900)}`)
           .join("\n"),
-      },
-      {
-        onSuccess: (outcome) => {
-          replaceTurn(assistantId, {
-            pending: false,
-            text: outcome.output_text || "(verified without text output)",
-            outcome,
-          });
-          setSelectedTaskId(outcome.task.id);
-          qc.invalidateQueries({ queryKey: ["tasks"] });
-          qc.invalidateQueries({ queryKey: ["status"] });
-          qc.invalidateQueries({ queryKey: ["audit"] });
-          qc.invalidateQueries({ queryKey: ["events"] });
-        },
-        onError: (err) => {
-          replaceTurn(assistantId, {
-            pending: false,
-            error: err.message,
-            errorStatus: err instanceof ApiError ? err.status : undefined,
-          });
-        },
       }
-    );
+    ).then(outcome => {
+      if ("task_id" in outcome) {
+        replaceTurn(assistantId,{runId:outcome.task_id});
+      } else {
+        replaceTurn(assistantId,{pending:false,text:outcome.output_text,outcome});
+        setSelectedTaskId(outcome.task.id);
+      }
+    }).catch((err:Error) => replaceTurn(assistantId,{
+      pending:false, error:err.message, errorStatus:err instanceof ApiError ? err.status : undefined,
+    }));
   };
 
   const inspectedTurn: ChatTurn | undefined =
@@ -423,31 +442,14 @@ export function ChatView({
     return seededShuffle(pool, effectiveSeed).slice(0, 4);
   }, [showStarterCards, customStarters, profileItems, automationObjectives, effectiveSeed]);
 
-  const readyModelLabel =
-    status?.providers.find((p) => p.available && p.id !== "deterministic-local")?.model_name ??
-    status?.providers.find((p) => p.available)?.model_name;
+  const chosenModel = status?.providers.find(p => p.available && p.id === preferredProvider);
+  const readyModelLabel = preferredProvider === "auto" ? "Auto routing" : chosenModel?.model_name ?? "Select a model";
 
   const isEmptyHome = turns.length === 0;
 
   const composerEl = (
     <div className="space-y-2">
-      {pending && (
-        <div className="flex items-center justify-center gap-2">
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={stopMut.isPending}
-            onClick={() => stopMut.mutate()}
-          >
-            Stop all tasks
-          </Button>
-          {stopMut.error && (
-            <span role="alert" className="text-xs text-danger">
-              {(stopMut.error as Error).message}
-            </span>
-          )}
-        </div>
-      )}
+      {pending && stopMut.error && <p role="alert" className="text-xs text-danger">{stopMut.error.message}</p>}
       {status?.emergency_stop_active && (
         <div className="flex justify-center">
           <Button
@@ -463,6 +465,7 @@ export function ChatView({
         providers={status?.providers ?? []}
         busy={pending || runMutation.isPending}
         offline={!online || !!status?.emergency_stop_active}
+        onStop={runId && !stopMut.isPending ? () => stopMut.mutate(runId) : undefined}
         onSubmit={handleSubmit}
       />
     </div>
@@ -502,18 +505,23 @@ export function ChatView({
   const chatPane = isEmptyHome ? (
     <div className="flex h-full min-h-0 flex-1 flex-col">
       {projectBarEl}
-      <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-10 pt-4">
-        <div className="wk-enter flex w-full max-w-[680px] flex-col items-center text-center">
+      <div className="wk-welcome flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-6">
+        <div className="wk-enter my-auto flex w-full max-w-[720px] flex-col items-center text-center">
           <img
             src="/logo.svg"
             alt="warkam"
-            className="wk-hero-glow mb-5 h-16 w-16 object-contain"
+            className="wk-hero-glow mb-4 h-16 w-16 object-contain"
           />
-          <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.03em] text-text sm:text-[32px]">
+          <h1 className="text-[27px] font-semibold leading-tight tracking-[-0.04em] text-text sm:text-[36px]">
             {greetingFor(profileName)}
           </h1>
 
-          <div className="mt-7 w-full text-left">{composerEl}</div>
+          <button onClick={() => setActiveView("models")} className="mt-4 inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-muted hover:text-text">
+            <span className={online ? "h-2 w-2 shrink-0 rounded-full bg-verified" : "h-2 w-2 shrink-0 rounded-full bg-warn"}/>
+            <span className="truncate">{online ? readyModelLabel : "Offline"}</span>
+            <span className="shrink-0 border-l border-border pl-2 text-accent">Manage models</span>
+          </button>
+          <div className="mt-6 w-full text-left">{composerEl}</div>
 
           {visiblePersonalized.length > 0 ? (
             <div className="mt-5 w-full space-y-2.5 text-left">
@@ -560,12 +568,8 @@ export function ChatView({
             </button>
           )}
 
-          <p className="mt-6 text-[11px] text-muted/60">
-            {readyModelLabel && online
-              ? `${readyModelLabel} · local · Shift+Enter for newline`
-              : online
-                ? "Local-first workspace · Shift+Enter for newline"
-                : "Offline · reconnect to execute"}
+          <p className="mt-5 hidden text-xs text-muted sm:block">
+            {online ? "Enter to send · Shift + Enter for a new line" : "Reconnect to the local runtime to send a message."}
           </p>
         </div>
       </div>
@@ -603,8 +607,14 @@ export function ChatView({
                     aria-hidden="true"
                     className="mt-0.5 h-6 w-6 shrink-0 animate-pulse object-contain opacity-90"
                   />
-                  <div className="flex items-center gap-2 pt-1 text-[13.5px] text-muted">
-                    <span>Thinking…</span>
+                  <div className="min-w-0 space-y-1 pt-1 text-sm" role="status">
+                    <div className="font-medium">{stopMut.isPending ? "Stopping…" : step?.role ?? (step?.kind.replace(/_/g," ") || "Starting task…")}</div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                      {step?.model && <span className="break-all">{step.model}</span>}
+                      {step?.limit && <span>Call {step.calls} of {step.limit}</span>}
+                      {runId && <button className="inline-flex items-center gap-1 text-accent" onClick={() => {setSelectedTaskId(runId);setActiveView("observer");}}>
+                        <Eye className="h-3 w-3"/> View live steps</button>}
+                    </div>
                   </div>
                 </div>
               );
@@ -634,17 +644,14 @@ export function ChatView({
             const score = reports.length ? reports[reports.length - 1].aggregate_score : undefined;
             const statusVal = o?.proof.status ?? "";
             const isVerified = statusVal === "verified_complete";
-            const isAlert =
-              statusVal === "blocked" ||
-              statusVal === "failed" ||
-              statusVal === "awaiting_authorization";
+
             const hasToolsOrCheckpoints =
               Boolean(
                 o?.task.execution_graph.nodes.some(
                   (n) => n.id.startsWith("tool") || n.id.startsWith("n_tool")
                 )
               ) || (o?.task.checkpoints.length ?? 0) > 1;
-            const showElevatedStatus = Boolean(o && (isVerified || isAlert || hasToolsOrCheckpoints));
+            const showElevatedStatus = Boolean(o && statusVal);
 
             return (
               <div key={turn.id} className="wk-enter group flex items-start gap-3">

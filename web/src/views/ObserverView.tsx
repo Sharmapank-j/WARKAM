@@ -26,12 +26,14 @@ export function ObserverView() {
     queryKey: ["trace", activeId],
     queryFn: () => warkamApi.trace(activeId as string),
     enabled: Boolean(activeId),
+    refetchInterval: q => ["initializing","compiling","executing","verifying","observing"].includes(q.state.data?.state ?? "") ? 1200 : false,
     staleTime: 0,
   });
 
   const taskDetail = useQuery({
     queryKey: ["task", activeId],
     queryFn: () => warkamApi.task(activeId as string),
+    refetchInterval: q => ["initializing","compiling","executing","verifying","observing"].includes(q.state.data?.current_state ?? "") ? 1200 : false,
     enabled: Boolean(activeId),
   });
 
@@ -43,7 +45,7 @@ export function ObserverView() {
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
       <PageHeading
         title="Observer"
-        description="Real task progress, requirements, grading dimensions, interventions, evidence, verification gates, and proof-of-completion. Zero fabricated scores or traces."
+        description="Follow each step, check the evidence and review the final verdict."
         badge={<CapabilityTag kind="live" text="Real Backend Telemetry" />}
         actions={
           <Button

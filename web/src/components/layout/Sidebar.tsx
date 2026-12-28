@@ -32,7 +32,7 @@ export function Sidebar({ status }: { status?: StatusResponse }) {
     deleteSavedSession,
     showShortcutsHints,
     showRecentHistory,
-    userDisplayName,
+    userDisplayName, preferredProvider,
   } = useWarkamStore();
 
   const settingsItem = NAV_ITEMS.find((item) => item.id === "settings");
@@ -42,6 +42,7 @@ export function Sidebar({ status }: { status?: StatusResponse }) {
   const activeExtra = extraItems.find((item) => item.id === activeView);
 
   const readyProvider =
+    status?.providers.find((p) => p.available && p.id === preferredProvider) ??
     status?.providers.find((p) => p.available && p.id !== "deterministic-local") ??
     status?.providers.find((p) => p.available);
 

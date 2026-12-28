@@ -2,7 +2,7 @@ use crate::api::{err_response, local_adapter, ApiResult, SharedKernel};
 use axum::{http::StatusCode, Extension, Json};
 use serde::Deserialize;
 use serde_json::json;
-use std::{fs, io::Read, path::PathBuf};
+use std::{fs, path::PathBuf, sync::Arc};
 use warkam_core::{Result, WarkamError};
 use warkam_inference::{InferenceAdapter, InferenceRequest, ModelCapabilityKind, PocketNpuAdapter};
 use warkam_kernel::WarkamKernel;
@@ -32,6 +32,11 @@ fn candidates(kernel: &WarkamKernel) -> Result<Vec<(String, PathBuf)>> {
 pub async fn gguf(Extension(k): Extension<SharedKernel>) -> ApiResult {
     let kernel = k.lock().await;
     let cfg = &kernel.config;
+    let entries = candidates(&kernel).map_err(err_response)?;
+    let sizes: std::collections::HashMap<_, _> = entries
+        .iter()
+        .map(|(name, p)| (name, fs::metadata(p).map_or(0, |m| m.len())))
+        .collect();
     let models: Vec<_> = candidates(&kernel)
         .map_err(err_response)?
         .into_iter()
@@ -41,12 +46,15 @@ pub async fn gguf(Extension(k): Extension<SharedKernel>) -> ApiResult {
         && !cfg.disabled_providers.iter().any(|id| id == "pocketnpu");
     Ok((
         StatusCode::OK,
-        Json(json!({"models": models, "ready": ready})),
+        Json(
+            json!({"models": models, "sizes":sizes,"ready": ready,"engines":crate::resources::engines(&kernel),"platform":format!("{} · {}",std::env::consts::OS,std::env::consts::ARCH)}),
+        ),
     ))
 }
 
 #[derive(Deserialize)]
 pub struct Selection {
+    engine: Option<String>,
     name: String,
 }
 
@@ -57,35 +65,47 @@ pub async fn load(
     let mut kernel = k.lock().await;
     let stop = kernel.emergency_stop.clone();
     stop.check("load GGUF").map_err(err_response)?;
-    let cfg = &kernel.config;
-    if cfg.disabled_providers.iter().any(|id| id == "pocketnpu") {
-        return Err(err_response(WarkamError::PolicyViolation(
-            "PocketNPU disabled".into(),
-        )));
-    }
+    let id = input.engine.as_deref().unwrap_or("pocketnpu");
+    let binary = crate::resources::binary(&kernel, id).map_err(err_response)?;
     let (_, path) = candidates(&kernel)
         .map_err(err_response)?
         .into_iter()
         .find(|(name, _)| name == &input.name)
         .ok_or_else(|| err_response(WarkamError::NotFound("Select a local GGUF".into())))?;
-    let mut header = [0; 8];
-    if fs::File::open(&path)
-        .and_then(|mut f| f.read_exact(&mut header))
-        .is_err()
-        || &header[..4] != b"GGUF"
-        || !matches!(&header[4..], [2 | 3, 0, 0, 0])
+    crate::resources::valid_header(&path).map_err(err_response)?;
+    let bin = binary.ok_or_else(|| {
+        err_response(WarkamError::Validation(
+            "Install the selected runtime first".into(),
+        ))
+    })?;
+    let free = kernel
+        .telemetry
+        .collect(&kernel.config.data_dir)
+        .free_ram_mb;
+    if free > 0
+        && fs::metadata(&path)
+            .map_err(|e| err_response(e.into()))?
+            .len()
+            > free.saturating_mul(1048576)
     {
         return Err(err_response(WarkamError::Validation(
-            "Invalid GGUF header".into(),
+            "The model exceeds free RAM. Choose a smaller GGUF.".into(),
         )));
     }
-    let mut adapter =
-        PocketNpuAdapter::new(None, cfg.pocketnpu_binary.clone(), Some(path.clone()), true);
-    if !adapter.probe().await {
-        return Err(err_response(WarkamError::Validation(
-            "Configure WARKAM_POCKETNPU_BIN".into(),
-        )));
-    }
+    let adapter: Arc<dyn InferenceAdapter> = if id == "llama-cpp" {
+        Arc::new(warkam_inference::LlamaCppAdapter {
+            binary: bin,
+            model: path.clone(),
+        })
+    } else {
+        let mut a = PocketNpuAdapter::new(None, Some(bin), Some(path.clone()), true);
+        if !a.probe().await {
+            return Err(err_response(WarkamError::Validation(
+                "Check PocketNPU executable".into(),
+            )));
+        }
+        Arc::new(a)
+    };
     let request = InferenceRequest {
         objective: "Model test".into(),
         prompt: "Reply with OK".into(),
@@ -95,7 +115,7 @@ pub async fn load(
         temperature: 0.0,
     };
     let reply = tokio::select! {
-        result = adapter.infer(&request) => result.map_err(err_response)?,
+        result = async {let _permit=warkam_kernel::inference_permit().await?; adapter.infer(&request).await} => result.map_err(err_response)?,
         _ = async {
             while !stop.is_active() {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -108,8 +128,10 @@ pub async fn load(
         )));
     }
     stop.check("select GGUF").map_err(err_response)?;
-    kernel.gateway.set_pocket_model(adapter);
-    kernel.config.pocketnpu_model = Some(path);
+    kernel.gateway.select_file_model(adapter);
+    if id == "pocketnpu" {
+        kernel.config.pocketnpu_model = Some(path);
+    }
     Ok((StatusCode::OK, Json(json!({"model": input.name}))))
 }
 

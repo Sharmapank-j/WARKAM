@@ -1,0 +1,66 @@
+[
+  {
+    "id": "llama-cpp",
+    "os": "android",
+    "arch": "aarch64",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13751/llama-b13751-bin-android-arm64.tar.gz",
+    "size": 89115624,
+    "sha256": "9e70e4924ba1c359849d54ae977b4b56c9bbf50ccafefdd9ef10dacca5bfc0cb"
+  },
+  {
+    "id": "llama-cpp",
+    "os": "macos",
+    "arch": "aarch64",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13751/llama-b13751-bin-macos-arm64.tar.gz",
+    "size": 17926809,
+    "sha256": "2a02258c145384f428207ac4b315861250a4b798a005188d2a7f48309a881b41"
+  },
+  {
+    "id": "llama-cpp",
+    "os": "linux",
+    "arch": "aarch64",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13751/llama-b13751-bin-ubuntu-arm64.tar.gz",
+    "size": 20280283,
+    "sha256": "3faec8796c792c4bdc9f84259646ea86b5f396c030b83ddc1d9cd51bb0308586"
+  },
+  {
+    "id": "llama-cpp",
+    "os": "linux",
+    "arch": "x86_64",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13751/llama-b13751-bin-ubuntu-x64.tar.gz",
+    "size": 24850186,
+    "sha256": "f740b64cefd0de80e83fb9075fad7be447b48fa2e68417ea1158219d8cb97f2c"
+  },
+  {
+    "id": "llama-cpp",
+    "os": "windows",
+    "arch": "aarch64",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13751/llama-b13751-bin-win-cpu-arm64.zip",
+    "size": 15615939,
+    "sha256": "8c365d6eef650a5559ca49fea6db3457ddbd9073dedc45a478ee9897224ad4d7"
+  },
+  {
+    "id": "llama-cpp",
+    "os": "windows",
+    "arch": "x86_64",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13751/llama-b13751-bin-win-cpu-x64.zip",
+    "size": 27796475,
+    "sha256": "504738c571cbdaed69e8ac227e0dc8f4b618741fb63989da823f6d7faffac9d5"
+  },
+  {
+    "id": "pocketnpu",
+    "os": "android",
+    "arch": "aarch64",
+    "url": "https://github.com/Sharmapank-j/pocketnpu/releases/download/v0.1.1/pocketnpu-engine-0.1.1-android-arm64-cli.zip",
+    "size": 3816203,
+    "sha256": "8dfcc12f0fee9c8852e3b00e80dc43de70d5d4631cda95a1de37f5a6d163c6c0"
+  },
+  {
+    "id": "pocketnpu",
+    "os": "windows",
+    "arch": "x86_64",
+    "url": "https://github.com/Sharmapank-j/pocketnpu/releases/download/v0.1.1/pocketnpu-engine-0.1.1-windows-x64-cli.zip",
+    "size": 3938271,
+    "sha256": "6e9e73a141b5b3cb4dc9bbcfd86fcba048f7d4d1673cdf87ae26742a15358382"
+  }
+]

@@ -99,6 +99,20 @@ class WarkamRuntimeService : Service() {
                 pb.redirectErrorStream(true)
                 pb.environment()["WARKAM_WEB_DIR"] = webDir.absolutePath
 
+                // Load only APK-installed executables. Model files stay in project storage.
+                val nativeDir = applicationInfo.nativeLibraryDir
+                val engines = mapOf(
+                    "WARKAM_LLAMA_CPP_BIN" to "libllama_completion.so",
+                    "WARKAM_POCKETNPU_BIN" to "libpocketnpu.so",
+                )
+                engines.forEach { (key, name) ->
+                    val runner = File(nativeDir, name)
+                    if (runner.isFile && runner.canExecute()) {
+                        pb.environment()[key] = runner.absolutePath
+                    }
+                }
+                pb.environment()["LD_LIBRARY_PATH"] = nativeDir
+
                 val proc = synchronized(this@WarkamRuntimeService) {
                     if (generation != ticket) return@launch
                     pb.start().also { serverProcess = it }

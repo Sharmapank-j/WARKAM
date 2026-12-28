@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowUp,
+  ArrowUp, Square,
   Camera,
   Clock,
   Globe,
@@ -34,12 +34,12 @@ const DEPTH_LEVELS: IntelligenceDepth[] = ["instant", "quick", "adaptive", "deep
 
 export function UniversalComposer({
   providers,
-  busy,
+  busy, onStop,
   offline,
   onSubmit,
 }: {
   providers: ProviderDescriptor[];
-  busy: boolean;
+  busy: boolean; onStop?: () => void;
   offline: boolean;
   onSubmit: (text: string) => void;
 }) {
@@ -236,7 +236,7 @@ export function UniversalComposer({
           setDraggingFile(false);
           Array.from(e.dataTransfer.files).forEach(handleFile);
         }}
-        className={`rounded-2xl border bg-surface px-3.5 pb-2.5 pt-3 shadow-[var(--wk-shadow-composer)] transition-all duration-150 focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15 ${
+        className={`wk-composer rounded-[24px] border bg-surface px-3.5 pb-3 pt-4 shadow-[var(--wk-shadow-composer)] transition-all duration-150 focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15 ${
           draggingFile ? "border-accent ring-2 ring-accent/30" : "border-border/90"
         }`}
       >
@@ -255,7 +255,7 @@ export function UniversalComposer({
           rows={1}
           placeholder="Ask anything…"
           aria-label="Objective composer"
-          className="max-h-[180px] min-h-[44px] w-full resize-none bg-transparent px-1 py-0.5 text-[14.5px] leading-relaxed text-text placeholder:text-muted/60 focus:outline-none"
+          className="max-h-[180px] min-h-[54px] w-full resize-none bg-transparent px-1 py-0.5 text-[16px] leading-relaxed text-text placeholder:text-muted focus:outline-none"
         />
 
         {/* Progressive Advanced Routing & Intelligence Controls */}
@@ -366,6 +366,7 @@ export function UniversalComposer({
             >
               <Mic className="h-4 w-4" />
             </Button>
+            {showControls && <>
             <Button
               variant="ghost"
               size="icon"
@@ -411,6 +412,7 @@ export function UniversalComposer({
             >
               <Clock className="h-4 w-4" />
             </Button>
+            </>}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -432,7 +434,7 @@ export function UniversalComposer({
               size="sm"
               aria-expanded={showControls}
               aria-label="More tools and response settings"
-              className="h-8 rounded-full px-2.5 text-xs"
+              className="h-10 rounded-full bg-elevated/60 px-3 text-xs"
               onClick={() => setShowControls(!showControls)}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -440,13 +442,13 @@ export function UniversalComposer({
             </Button>
             <button
               type="button"
-              disabled={busy || offline || (!text.trim() && attachments.length === 0)}
-              onClick={send}
-              aria-label="Send objective"
-              title="Send (Enter)"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-ink shadow-sm transition-all duration-150 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-muted disabled:opacity-60 disabled:shadow-none"
+              disabled={busy ? !onStop : offline || (!text.trim() && attachments.length === 0)}
+              onClick={busy ? onStop : send}
+              aria-label={busy ? "Stop task" : "Send objective"}
+              title={busy ? "Stop this task" : "Send (Enter)"}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-ink shadow-sm transition-all duration-150 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-muted disabled:opacity-60 disabled:shadow-none"
             >
-              {busy ? (
+              {busy && onStop ? <Square className="h-4 w-4 fill-current" /> : busy ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <ArrowUp className="h-4 w-4 stroke-[2.25]" />

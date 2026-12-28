@@ -10,6 +10,6 @@ pub use compiler::{
 };
 pub use hooks::{ArgValidationHook, HookRegistry, SecretRedactionHook, TelemetryMetricsHook};
 pub use kernel::{
-    MilestoneScenarioResult, MilestoneSuiteReport, PlannedToolCall, TaskOutcome, TaskRequest,
-    WarkamKernel,
+    inference_permit, MilestoneScenarioResult, MilestoneSuiteReport, PlannedToolCall, RunControl,
+    TaskOutcome, TaskRequest, WarkamKernel,
 };

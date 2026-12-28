@@ -331,7 +331,7 @@ impl WarkamKernel {
             "warkam-state",
             format!("Rolled back task {task_id} to checkpoint {}", last_chk.id),
             json!({"checkpoint_id": last_chk.id}),
-        ));
+        ))?;
         self.audit.record(
             Some(task_id.clone()),
             "warkam-state",
@@ -346,6 +346,7 @@ impl WarkamKernel {
     pub fn cancel_task(&self, task_id: &TaskId) -> Result<UniversalTaskContract> {
         let mut task = self.state_store.load_task(task_id)?;
         task.current_state = TaskStatus::Cancelled;
+        task.verified_result = None;
         task.touch();
         self.state_store.save_task(&task)?;
         self.audit.record(
@@ -358,22 +359,36 @@ impl WarkamKernel {
         Ok(task)
     }
 
-    fn emit(&self, event: ExecutionEvent) {
-        let _ = self.events.append(&event);
+    fn emit(&self, event: ExecutionEvent) -> Result<()> {
+        self.events.append(&event)
+    }
+
+    fn record_call(&self, task: &mut UniversalTaskContract, role: &str, model: &str) -> Result<()> {
+        task.touch();
+        self.state_store.save_task(task)?;
+        self.emit(ExecutionEvent::new(Some(task.id.clone()), EventSeverity::Info,
+            EventKind::InferenceRouted, "warkam-inference", "Starting model call",
+            json!({"role":role, "model":model, "calls":task.budget.inference_calls_used, "limit":task.budget.max_inference_calls})))
     }
 
     /// Executes the full unified end-to-end vertical slice (Section 41).
     pub async fn execute_objective(&mut self, request: TaskRequest) -> Result<TaskOutcome> {
+        let task = self.prepare_task(&request)?;
+        self.execute_prepared(request, task, Default::default())
+            .await
+    }
+
+    pub fn prepare_task(&self, request: &TaskRequest) -> Result<UniversalTaskContract> {
         self.emergency_stop.check("execute_objective")?;
 
         // 1. Task initialization
         let mut task = UniversalTaskContract::new(
             &request.objective,
-            request.session_id,
+            request.session_id.clone(),
             request.mode,
             request.workspace_root.to_string_lossy().to_string(),
             request.granted_permissions.clone(),
-            request.budget,
+            request.budget.clone(),
         );
         task.inference_config.preferred_provider = request
             .preferred_provider
@@ -388,7 +403,7 @@ impl WarkamKernel {
             "warkam-kernel",
             "Task contract initialized",
             json!({"objective_bytes": task.objective.len()}),
-        ));
+        ))?;
         self.audit.record(
             Some(task.id.clone()),
             "warkam-kernel",
@@ -397,6 +412,17 @@ impl WarkamKernel {
             json!({"mode": format!("{}", request.mode)}),
         )?;
 
+        Ok(task)
+    }
+
+    pub async fn execute_prepared(
+        &mut self,
+        request: TaskRequest,
+        mut task: UniversalTaskContract,
+        control: RunControl,
+    ) -> Result<TaskOutcome> {
+        control.check()?;
+        self.emergency_stop.check("start")?;
         // 2. Resource inspection (live telemetry or injected constrained snapshot)
         let snapshot = request
             .snapshot_override
@@ -415,7 +441,7 @@ impl WarkamKernel {
                 "thermal_throttling": snapshot.thermal_throttling,
                 "source": snapshot.telemetry_source,
             }),
-        ));
+        ))?;
 
         // 3. Objective intelligence, auto-inferred safe tools & gap check
         let mut effective_tools = request.planned_tools.clone();
@@ -448,7 +474,7 @@ impl WarkamKernel {
                 "warkam-capabilities",
                 format!("Capability gap detected: {gap}"),
                 json!({"capability": gap}),
-            ));
+            ))?;
         }
 
         // 4. Adaptive Harness Compilation
@@ -499,7 +525,7 @@ impl WarkamKernel {
                 task.observer_config.depth
             ),
             json!({"degradation": compiled.elastic_plan.degradation_notice}),
-        ));
+        ))?;
 
         // 5. Task-specific Observer initialization (+ hierarchical sub-observer when needed)
         let mut observer = TaskObserver::for_task(task.observer_config.clone());
@@ -510,7 +536,7 @@ impl WarkamKernel {
             "warkam-observer",
             format!("Task observer {} initialized", observer.config.observer_id),
             json!({"depth": observer.config.depth}),
-        ));
+        ))?;
         if task.relevant_disciplines.len() > 1
             || task.risk_classification >= warkam_core::RiskLevel::High
         {
@@ -522,7 +548,7 @@ impl WarkamKernel {
                 "warkam-observer",
                 format!("Spawned hierarchical sub-observer {sub}"),
                 json!({"parent": observer.config.observer_id}),
-            ));
+            ))?;
         }
 
         // 6. Resource-adaptive knowledge tiering + hybrid retrieval + injection-guarded context virtualization + experience reuse
@@ -546,7 +572,7 @@ impl WarkamKernel {
                     effective_profile
                 ),
                 json!({"target_tier": compiled.elastic_plan.knowledge_tier}),
-            ));
+            ))?;
         }
         let integrity = ResourceAdaptiveKnowledgeEngine::validate_integrity(&self.knowledge);
         self.emit(ExecutionEvent::new(
@@ -560,7 +586,7 @@ impl WarkamKernel {
             "warkam-knowledge",
             format!("Knowledge integrity healthy={}", integrity.healthy),
             json!({"archives_checked": integrity.checked_archives}),
-        ));
+        ))?;
 
         let active_tier_limit = match compiled.elastic_plan.knowledge_tier {
             KnowledgeTierTarget::Hot => KnowledgeTier::Hot,
@@ -610,7 +636,7 @@ impl WarkamKernel {
                     exp.id, exp.reuse_count
                 ),
                 json!({"strategy": exp.strategy_summary}),
-            ));
+            ))?;
         }
 
         let mut base_segments = vec![
@@ -677,7 +703,7 @@ impl WarkamKernel {
                         n.id
                     ),
                     json!({"patterns": guarded.matched_patterns}),
-                ));
+                ))?;
             }
             base_segments.push(ContextSegment {
                 layer: ContextLayer::PersistentProjectKnowledge,
@@ -701,7 +727,7 @@ impl WarkamKernel {
                     "warkam-security",
                     format!("Prompt-injection marker isolated inside memory {}", m.id),
                     json!({"patterns": guarded.matched_patterns}),
-                ));
+                ))?;
             }
             base_segments.push(ContextSegment {
                 layer: ContextLayer::UserKnowledge,
@@ -769,7 +795,7 @@ impl WarkamKernel {
                             "warkam-kernel",
                             format!("PreTool hook modified args for '{}'", call.capability_id),
                             json!({"capability": call.capability_id}),
-                        ));
+                        ))?;
                     }
                 }
                 HookDecision::Deny(reason) => {
@@ -794,7 +820,7 @@ impl WarkamKernel {
                         "warkam-kernel",
                         format!("PreTool hook rejected '{}': {reason}", call.capability_id),
                         json!({"capability": call.capability_id}),
-                    ));
+                    ))?;
                     self.audit.record(
                         Some(task.id.clone()),
                         "hook-registry",
@@ -806,10 +832,27 @@ impl WarkamKernel {
                 }
             }
             let mut attempt = 0u32;
-            let max_attempts = task.budget.max_retries + 1;
+            control.check()?;
+            self.emergency_stop.check("tool")?;
+            let idem_key = format!("{}:{node_id}", task.id.as_str());
+            if !self.state_store.claim_idempotency(&idem_key)? {
+                return Err(WarkamError::StorageError(
+                    "Operation already attempted. Reconcile its result before continuing.".into(),
+                ));
+            }
+            let max_attempts = if matches!(
+                call.capability_id.as_str(),
+                "sim.flaky_probe" | "compute.eval_math" | "fs.read" | "fs.list"
+            ) {
+                1 + task.budget.max_retries.min(1)
+            } else {
+                1
+            };
             let mut succeeded = false;
 
             while attempt < max_attempts {
+                control.check()?;
+                self.emergency_stop.check("attempt")?;
                 attempt += 1;
                 if let Some(n) = task
                     .execution_graph
@@ -830,7 +873,7 @@ impl WarkamKernel {
                         call.capability_id
                     ),
                     json!({"attempt": attempt}),
-                ));
+                ))?;
 
                 match self.tools.execute(
                     &call.capability_id,
@@ -855,7 +898,7 @@ impl WarkamKernel {
                                 "warkam-kernel",
                                 format!("PostTool hooks executed for '{}'", call.capability_id),
                                 json!({"hooks": self.hooks.hook_ids()}),
-                            ));
+                            ))?;
                         }
                         let raw = serde_json::to_vec(&post_ctx.output)?;
                         let ev = EvidenceRecord::from_content(
@@ -884,7 +927,7 @@ impl WarkamKernel {
                             ac.evidence_id = Some(ev_id);
                         }
                         tool_outputs.push(post_ctx.output);
-                        let idem_key = format!("{}:{node_id}", task.id.as_str());
+
                         self.state_store
                             .record_idempotency(idem_key, &res.summary)?;
                         self.emit(ExecutionEvent::new(
@@ -894,7 +937,7 @@ impl WarkamKernel {
                             "warkam-capabilities",
                             res.summary,
                             json!({"attempt": attempt}),
-                        ));
+                        ))?;
                         self.audit.record(
                             Some(task.id.clone()),
                             "tool-executor",
@@ -930,7 +973,7 @@ impl WarkamKernel {
                                 call.capability_id
                             ),
                             json!({"capability": call.capability_id}),
-                        ));
+                        ))?;
                         self.audit.record(
                             Some(task.id.clone()),
                             "security-engine",
@@ -953,7 +996,7 @@ impl WarkamKernel {
                                 call.capability_id
                             ),
                             json!({"will_retry": attempt < max_attempts}),
-                        ));
+                        ))?;
                         if attempt < max_attempts {
                             task.budget.retries_used += 1;
                         } else if let Some(n) = task
@@ -1084,7 +1127,7 @@ impl WarkamKernel {
                 virt.compacted_count
             ),
             json!({"cache_prefix_sha256": virt.cache_prefix_sha256}),
-        ));
+        ))?;
 
         // 9. Model Routing & Inference Execution (prefer deterministic when sufficient)
         let pure_verified_math = task
@@ -1150,7 +1193,7 @@ impl WarkamKernel {
                 "warkam-kernel",
                 format!("PreModel hook rejected inference: {reason}"),
                 json!({}),
-            ));
+            ))?;
             self.audit.record(
                 Some(task.id.clone()),
                 "hook-registry",
@@ -1168,7 +1211,7 @@ impl WarkamKernel {
                 "warkam-kernel",
                 "PreModel hooks executed",
                 json!({"hooks": self.hooks.hook_ids()}),
-            ));
+            ))?;
         }
         let mut infer_req = InferenceRequest {
             objective: task.objective.clone(),
@@ -1180,7 +1223,7 @@ impl WarkamKernel {
         };
         let stop = self.emergency_stop.clone();
         let interrupted = async {
-            while !stop.is_active() {
+            while !stop.is_active() && !control.cancelled() {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
             Err(WarkamError::EmergencyStop("Inference interrupted".into()))
@@ -1193,6 +1236,13 @@ impl WarkamKernel {
                 OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality
             );
             let route = self.gateway.route(&routing_ctx)?;
+            // One host-wide lane covers the whole review/synthesis sequence.
+            // A queued run spends no calls and can be cancelled by the outer select.
+            let _permit = if route.selected_provider_id != "deterministic-local" {
+                Some(inference_permit().await?)
+            } else {
+                None
+            };
             let mut notes = Vec::new();
             let local = routing_ctx.require_local_only
                 && route.selected_provider_id != "deterministic-local";
@@ -1213,7 +1263,8 @@ impl WarkamKernel {
                 json!({"review_plan": plan}),
             ))?;
             if plan.reviewers > 0 {
-                let domains = task.relevant_disciplines.iter().take(plan.reviewers);
+                let reviewers = task.relevant_disciplines.clone();
+                let domains = reviewers.iter().take(plan.reviewers);
                 for (slot, domain) in domains.enumerate() {
                     self.emergency_stop.check("specialist")?;
                     let mut pass = infer_req.clone();
@@ -1236,6 +1287,13 @@ impl WarkamKernel {
                     pass.disciplines = vec![domain.clone()];
                     pass.max_tokens = 128;
                     CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
+                    let model = match &self.specialists {
+                        Some(pair) if route.selected_provider_id == "ollama-local" => {
+                            pair[slot].descriptor().model_name
+                        }
+                        _ => route.selected_model.clone(),
+                    };
+                    self.record_call(&mut task, domain, &model)?;
                     let reply = match &self.specialists {
                         Some(pair) if route.selected_provider_id == "ollama-local" => {
                             pair[slot].infer(&pass).await?
@@ -1260,7 +1318,7 @@ impl WarkamKernel {
                         "warkam-kernel",
                         format!("Provisional review from {domain}"),
                         json!({"provider": reply.provider_id, "model": reply.model_name}),
-                    ));
+                    ))?;
                 }
             }
             if !notes.is_empty() {
@@ -1286,6 +1344,7 @@ impl WarkamKernel {
             }
             self.emergency_stop.check("inference")?;
             CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
+            self.record_call(&mut task, "Synthesis", &route.selected_model)?;
             self.gateway.infer_routed(&routing_ctx, &infer_req).await
         };
         let result = tokio::select! {
@@ -1297,9 +1356,9 @@ impl WarkamKernel {
             output = work => output,
         };
         let (decision, response) = match result {
-            Ok(output) if !stop.is_active() => output,
+            Ok(output) if !stop.is_active() && control.seal() => output,
             other => {
-                task.current_state = if stop.is_active() {
+                task.current_state = if stop.is_active() || control.cancelled() {
                     TaskStatus::Cancelled
                 } else {
                     TaskStatus::Failed
@@ -1313,7 +1372,7 @@ impl WarkamKernel {
                     "warkam-kernel",
                     format!("Inference ended with {:?}", task.current_state),
                     json!({"state": task.current_state}),
-                ));
+                ))?;
                 return Err(other
                     .err()
                     .unwrap_or_else(|| WarkamError::EmergencyStop("Stopped".into())));
@@ -1395,7 +1454,7 @@ impl WarkamKernel {
                 decision.selected_provider_id, decision.selected_model
             ),
             json!({"deterministic": response.is_deterministic, "rationale": decision.rationale}),
-        ));
+        ))?;
 
         // 10. Independent Verification, Observer Grading, Meta-Observer, and Proof-of-Completion
         task.current_state = TaskStatus::Verifying;
@@ -1450,7 +1509,6 @@ impl WarkamKernel {
         };
         task.verified_result = Some(proof.clone());
         task.touch();
-        self.state_store.save_task(&task)?;
         self.hooks.run_post_verify(&PostVerifyHookContext {
             task_id: task.id.clone(),
             objective: task.objective.clone(),
@@ -1465,7 +1523,7 @@ impl WarkamKernel {
                 "warkam-kernel",
                 "PostVerify hooks executed",
                 json!({"verified": proof.status == CompletionStatus::VerifiedComplete}),
-            ));
+            ))?;
         }
 
         self.emit(ExecutionEvent::new(
@@ -1480,7 +1538,7 @@ impl WarkamKernel {
                 "meta_justified": meta_assessment.grade_justified,
                 "attestation": proof.attestation_sha256,
             }),
-        ));
+        ))?;
         self.audit.record(
             Some(task.id.clone()),
             "warkam-observer",
@@ -1531,6 +1589,7 @@ impl WarkamKernel {
             false,
         );
 
+        self.state_store.save_task(&task)?;
         Ok(TaskOutcome {
             task,
             proof,
@@ -1799,5 +1858,38 @@ impl WarkamKernel {
             scenarios,
             audit_chain_entries,
         })
+    }
+}
+
+/// Serial admission is conservative on unknown or low-headroom hosts.
+pub async fn inference_permit() -> Result<tokio::sync::SemaphorePermit<'static>> {
+    static LOCAL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    LOCAL
+        .acquire()
+        .await
+        .map_err(|_| WarkamError::StorageError("Inference unavailable".into()))
+}
+
+/// Arbitration between cancellation and the non-interruptible verification commit.
+#[derive(Debug, Clone, Default)]
+pub struct RunControl(std::sync::Arc<std::sync::atomic::AtomicU8>);
+impl RunControl {
+    pub fn cancel(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.0.compare_exchange(0, 1, SeqCst, SeqCst).is_ok() || self.cancelled()
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) == 1
+    }
+    fn seal(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.0.compare_exchange(0, 2, SeqCst, SeqCst).is_ok()
+    }
+    fn check(&self) -> Result<()> {
+        if self.cancelled() {
+            Err(WarkamError::EmergencyStop("Task cancelled".into()))
+        } else {
+            Ok(())
+        }
     }
 }

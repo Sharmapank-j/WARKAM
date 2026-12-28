@@ -124,6 +124,78 @@ def run_checks():
     assert call("models/gguf", {"name": "fixture.gguf"})["model"] == "fixture.gguf"
     assert call("tasks", dict(req, preferred_provider="pocketnpu", mode="quick"))["inference_model"] == "fixture.gguf"
     print("PASS GGUF path, header rejection and simulated PocketNPU invocation")
+    def upload(kind, name, data, expected=201):
+        request = Request(url + "/api/resources/" + kind + "?name=" + name, data,
+                          {"Content-Type": "application/octet-stream", "X-Warkam-Project": "default"})
+        try:
+            with urlopen(request, timeout=40) as response:
+                assert response.status == expected
+        except HTTPError as exc:
+            assert exc.code == expected, (exc.code, exc.read())
+
+    def remove(kind, name, expected=200):
+        request = Request(url + "/api/resources/" + kind, json.dumps({"name": name}).encode(),
+                          {"Content-Type": "application/json", "X-Warkam-Project": "default"}, method="DELETE")
+        try:
+            with urlopen(request, timeout=10) as response:
+                assert response.status == expected
+        except HTTPError as exc:
+            assert exc.code == expected, (exc.code, exc.read())
+
+    data = b"GGUF" + bytes([3, 0, 0, 0]) + bytes(2**21)
+    upload("models", "test.gguf", b"not-a-model", 400)
+    upload("models", "..%2Fescape.gguf", data[:24], 400)
+    upload("models", "test.gguf", data)
+    upload("models", "test.gguf", data[:24], 400)
+    assert "test.gguf" not in call("models/gguf", project="studio")["models"]
+    assert call("models/gguf")["sizes"]["test.gguf"] == len(data)
+    call("models/gguf", {"name":"test.gguf", "engine":"pocketnpu"})
+    remove("models", "test.gguf", 400)
+    remove("active","pocketnpu")
+    remove("models","test.gguf")
+    assert "test.gguf" not in call("models/gguf")["models"]
+    upload("runtimes","llama-cpp",data[:24],400)
+    print("PASS model import above 2 MiB, invalid data, traversal, duplicates, isolation, unload and delete")
+    if os.getenv("TEST_LLAMA_ARCHIVE") and os.getenv("TEST_GGUF"):
+        upload("runtimes", "llama-cpp", Path(os.environ["TEST_LLAMA_ARCHIVE"]).read_bytes())
+        upload("models", "synthetic.gguf", Path(os.environ["TEST_GGUF"]).read_bytes())
+        call("models/gguf", {"name":"synthetic.gguf","engine":"llama-cpp"})
+        outcome = call("tasks", dict(req, mode="quick", preferred_provider="llama-cpp"))
+        assert outcome["inference_provider"]=="llama-cpp" and outcome["output_text"].strip()
+        remove("runtimes","llama-cpp",400)
+        remove("active","llama-cpp")
+        remove("runtimes","llama-cpp")
+        remove("models","synthetic.gguf")
+        print("PASS native llama.cpp process, verified install, GGUF inference and cleanup")
+    accepted = call("tasks", dict(req, objective="slow-test isolated", async_run=True), 202)
+    active_id = accepted["task_id"]
+    path = "tasks/" + active_id
+    assert waiting.wait(5)
+    try:
+        assert call("status")["active_task"] == active_id
+        assert call("status", project="studio")["active_task"] is None
+        assert call(path + "/trace")["calls"] == 1
+        call(path + "/stream", expected=404, project="studio")
+        call(path + "/stream?project=studio", expected=400)
+        call(path + "/cancel", {}, 404, "studio")
+        stream = Request(url + "/api/" + path + "/stream?project=default",
+                         headers={"Last-Event-ID": "2"})
+        with urlopen(stream, timeout=3) as response:
+            assert response.headers.get_content_type() == "text/event-stream"
+            data = next(line for line in response if line.startswith(b"data:"))
+            assert json.loads(data[5:])["sequence"] == 3
+            assert b"slow-test" not in data
+        assert call(path + "/cancel", {})["current_state"] == "cancelled"
+        assert not call("security/emergency-stop")["active"]
+        assert not release.is_set()
+    finally:
+        release.set()
+    assert call(path)["verified_result"] is None
+    assert call(path)["current_state"] == "cancelled"
+    call(path + "/cancel", {}, 409)
+    print("PASS live status, scoped replay and task-only stop while the provider is blocked")
+    waiting.clear()
+    release.clear()
     with ThreadPoolExecutor(1) as executor:
         pending = executor.submit(call, "tasks", dict(req, objective="slow-test"), 423)
         assert waiting.wait(5), "Slow provider was never reached"
@@ -160,7 +232,7 @@ if __name__ == "__main__":
         runner = Path(tmp) / "fixture"
         runner.write_text("""#!/usr/bin/env python3
 import sys,json
-assert sys.argv[sys.argv.index("--model")+1].endswith("/fixture.gguf")
+assert sys.argv[sys.argv.index("--model")+1].endswith(("/fixture.gguf", "/test.gguf"))
 print(json.dumps(dict(text="fixture reply")))
 """)
         runner.chmod(0o700)

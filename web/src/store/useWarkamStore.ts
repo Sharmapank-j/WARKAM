@@ -29,6 +29,7 @@ export interface ChatTurn {
   text: string;
   createdAt: string;
   pending?: boolean;
+  runId?: string;
   error?: string;
   errorStatus?: number;
   outcome?: TaskOutcome;
@@ -93,6 +94,7 @@ const DEFAULT_PINNED_NAV: NavId[] = [
   "chat",
   "projects",
   "history",
+  "models",
   "knowledge",
   "research",
   "studio",
@@ -235,7 +237,7 @@ function snapshotSessions(
   activeProjectId: string | null,
   turns: ChatTurn[]
 ): SavedSession[] {
-  const clean = turns.filter((t) => !t.pending);
+  const clean = turns;
   if (!clean.length) return existing;
   const now = new Date().toISOString();
   const id = activeSessionId ?? `ses_${Date.now()}`;
@@ -390,13 +392,16 @@ export const useWarkamStore = create<WarkamState>()(
           return {
             turns: nextTurns,
             activeSessionId: nextSessionId,
-            savedSessions: turn.pending
-              ? s.savedSessions
-              : snapshotSessions(s.savedSessions, nextSessionId, s.activeProjectId, nextTurns),
+            savedSessions: snapshotSessions(s.savedSessions, nextSessionId, s.activeProjectId, nextTurns),
           };
         }),
       replaceTurn: (id, next) =>
         set((s) => {
+          if (!s.turns.some(t => t.id === id)) {
+            return {savedSessions:s.savedSessions.map(session => ({
+              ...session, turns:session.turns.map(t => t.id === id ? {...t,...next} : t)
+            }))};
+          }
           const nextTurns = s.turns.map((t) => (t.id === id ? { ...t, ...next } : t));
           return {
             turns: nextTurns,
@@ -685,7 +690,9 @@ export const useWarkamStore = create<WarkamState>()(
         }),
     }),
     {
-      name: "warkam_ui_v01",
+      name: new URLSearchParams(location.search).get("project") && new URLSearchParams(location.search).get("project") !== "default"
+        ? "warkam_ui_v01_" + new URLSearchParams(location.search).get("project")
+        : "warkam_ui_v01",
       version: 5,
       migrate: (persisted, version) => {
         if (persisted && typeof persisted === "object") {
@@ -726,6 +733,9 @@ export const useWarkamStore = create<WarkamState>()(
         return persisted;
       },
       partialize: (s) => ({
+        ...(s.turns.some(t => t.pending && t.runId) ? {
+          activeSessionId:s.activeSessionId,activeProjectId:s.activeProjectId,turns:s.turns,
+        } : {}),
         userDisplayName: s.userDisplayName,
         theme: s.theme,
         accent: s.accent,
@@ -751,7 +761,9 @@ export const useWarkamStore = create<WarkamState>()(
         outputFormat: s.outputFormat,
         projects: s.projects,
         selectedProjectId: s.selectedProjectId,
-        savedSessions: s.savedSessions,
+        savedSessions: s.savedSessions.map(session => ({
+          ...session, turns:session.turns.filter(t => !t.pending || !!t.runId)
+        })),
         studioCode: s.studioCode,
         studioLanguage: s.studioLanguage,
         studioMarkdown: s.studioMarkdown,

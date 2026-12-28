@@ -327,15 +327,15 @@ export interface TaskSummary {
 export interface TaskOutcome {
   task: UniversalTaskContract;
   proof: ProofOfCompletion;
-  meta_assessment: {
+  meta_assessment?: {
     observer_id: string;
     grade_justified: boolean;
     warnings: string[];
   };
-  fusion_brief: unknown;
-  reused_experience_id: string | null;
-  knowledge_integrity_healthy: boolean;
-  tool_outputs: unknown[];
+  fusion_brief?: unknown;
+  reused_experience_id?: string | null;
+  knowledge_integrity_healthy?: boolean;
+  tool_outputs?: unknown[];
   inference_provider: string;
   inference_model: string;
   output_text: string;

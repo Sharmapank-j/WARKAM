@@ -7,11 +7,13 @@ on:
       - "crates/**"
       - "web/**"
       - "android/**"
+      - "scripts/stage_android_engines.py"
       - ".github/workflows/android.yml"
   push:
     branches: ["main"]
     paths:
       - "android/**"
+      - "scripts/stage_android_engines.py"
       - ".github/workflows/android.yml"
 
 permissions:
@@ -85,5 +87,24 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: warkam-android-arm64-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+      - name: Stage pinned llama.cpp and PocketNPU engines for the offline Android package
+        run: python3 scripts/stage_android_engines.py
+
+      - name: Build and inspect Android APK with local engines
+        working-directory: android
+        run: |
+          gradle assembleDebug --no-daemon
+          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk > /tmp/warkam-files
+          for lib in libwarkam_server.so libllama_completion.so libllama-completion-impl.so libpocketnpu.so; do
+            grep -Fx "lib/arm64-v8a/$lib" /tmp/warkam-files
+          done
+
+      - name: Upload Android APK with both local runners
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: warkam-android-arm64-engines-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7

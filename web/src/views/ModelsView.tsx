@@ -1,3 +1,4 @@
+import { ModelLibrary } from "./ModelLibrary";
 import { LocalRouting } from "./LocalRouting";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -54,8 +55,9 @@ export function ModelsView() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+      <ModelLibrary />
       <section className="rounded-card border border-border bg-surface p-5" aria-label="Local model setup">
-        <h1 className="text-lg font-semibold">Run a model on this device</h1>
+        <h2 className="font-semibold">Ollama</h2>
         <p className="my-2 text-sm text-muted">Choose a model installed in local Ollama. WARKAM sends a short test prompt before switching this runtime. Loading can use significant memory.</p>
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="Installed Ollama models" value={selectedName} disabled={load.isPending}

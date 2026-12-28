@@ -1,3 +1,4 @@
+import { ModelPicker } from "@/views/ModelLibrary";
 import {
   Command,
   LayoutGrid,
@@ -66,6 +67,7 @@ export function TopBar({
           <Menu className="h-4 w-4" />
         </Button>
         <div className="flex min-w-0 items-center gap-2.5">
+          {isChat && <ModelPicker />}
           {!isChat && (
             <span className="truncate text-[14px] font-semibold tracking-[-0.015em] text-text">
               {current.label}

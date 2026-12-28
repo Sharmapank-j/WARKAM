@@ -139,3 +139,16 @@
 @media(prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.wk-welcome {
+  background: radial-gradient(ellipse 65% 42% at 50% 43%, rgb(var(--wk-accent-rgb) / .058), transparent);
+}
+.wk-composer { border-color: rgb(var(--wk-muted-rgb) / .27); }
+.wk-composer:focus-within { border-color: rgb(var(--wk-accent-rgb) / .6); }
+.wk-library { background: linear-gradient(115deg, rgb(var(--wk-accent-rgb) / .045), transparent 65%), var(--wk-surface); }
+.wk-library button, .wk-library a { min-height: 38px; }
+@media (max-width: 640px) {
+  .wk-composer button, .wk-library button { min-height: 42px; min-width: 42px; }
+  .wk-composer { padding-inline: 10px; }
+  .wk-welcome { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+}
