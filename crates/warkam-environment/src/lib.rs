@@ -5,6 +5,7 @@ pub mod env;
 
 pub use env::{
     default_android_evaluation, default_ecosystem_apps, AndroidCapabilityEvaluation,
-    DistributedUltraLinkStub, EnvironmentDiscovery, EnvironmentReport, InteractionTier,
-    PrivilegedActionReceipt, PrivilegedActionRequest, PrivilegedExecutionBroker,
+    ConfiguredUltraLinkMesh, DistributedUltraLinkStub, EnvironmentDiscovery, EnvironmentReport,
+    InteractionTier, LocalScopedSandboxRunner, PrivilegedActionReceipt, PrivilegedActionRequest,
+    PrivilegedExecutionBroker, WorkUnitSandbox, WorkUnitSandboxManager,
 };

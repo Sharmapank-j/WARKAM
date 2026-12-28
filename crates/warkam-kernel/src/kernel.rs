@@ -2,23 +2,32 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 use warkam_capabilities::{CapabilityAcquisitionEngine, CapabilityGraph, ToolExecutor};
 use warkam_cognition::{FusionBrief, MultidisciplinaryFusionEngine, PersonalIntelligenceStore};
 use warkam_core::{
-    CompletionStatus, DataTrustLevel, EpistemicStatus, EventKind, EventSeverity, EvidenceRecord,
-    ExecutionEvent, FullTextStoreBackend, HookDecision, NodeStatus, OperatingMode, PermissionScope,
+    AgentRole, CompletionStatus, DataTrustLevel, DirectiveRecord, EpistemicStatus, EventKind,
+    EventSeverity, EventStreamBus, EvidenceRecord, ExecutionEvent, FullTextStoreBackend,
+    HookDecision, NodeStatus, ObserverDirective, OperatingMode, PermissionScope,
     PostToolHookContext, PostVerifyHookContext, PreModelHookContext, PreToolHookContext,
-    ProofOfCompletion, ResourceProfile, ResourceSnapshot, Result, SessionId, TaskBudget, TaskId,
-    TaskStatus, UniversalTaskContract, VectorStoreBackend, WarkamConfig, WarkamError,
+    ProductivitySnapshot, ProofOfCompletion, ResourceProfile, ResourceSnapshot, Result, SessionId,
+    StreamObserver, TaskBudget, TaskId, TaskStatus, UniversalTaskContract, VectorStoreBackend,
+    WarkamConfig, WarkamError, WorkUnitId,
 };
-use warkam_environment::{PrivilegedActionRequest, PrivilegedExecutionBroker};
+use warkam_environment::{
+    PrivilegedActionRequest, PrivilegedExecutionBroker, WorkUnitSandboxManager,
+};
 use warkam_evolution::{
     ExperienceRecord, ExperienceStore, MetaLearningTracker, SelfEvolutionEngine, SkillRegistry,
+    TeamRunFeedback,
 };
 use warkam_inference::{
-    InferenceAdapter, InferenceRequest, ModelCapabilityKind, ProviderRegistry, RoutingContext,
-    UniversalModelGateway,
+    InferenceAdapter, InferenceRequest, ModelCapabilityKind, ProviderRegistry, ReasoningEffort,
+    RoutingContext, UniversalModelGateway,
 };
 use warkam_knowledge::{
     hash_embed_text, reciprocal_rank_fusion, ContextLayer, ContextSegment,
@@ -27,16 +36,18 @@ use warkam_knowledge::{
     ResourceAdaptiveKnowledgeEngine, UserKnowledgeProfile,
 };
 use warkam_observer::{
-    MetaObserverAssessment, ObserverIntervention, TaskObserver, UniversalVerificationEngine,
+    ClosedLoopObserver, MetaObserverAssessment, ObserverIntervention, TaskObserver,
+    UniversalVerificationEngine,
 };
 use warkam_resources::{CognitiveBudgetOptimizer, HardwareTelemetryCollector, KnowledgeTierTarget};
 use warkam_security::{
     AuditLedger, EmergencyStop, PermissionEngine, PromptBoundaryGuard, ProtectedPolicyKernel,
 };
-use warkam_state::{EventStore, TaskStateStore};
+use warkam_state::{ArtifactBlackboard, BlackboardArtifact, EventStore, TaskStateStore};
 
-use crate::compiler::{AdaptiveHarnessCompiler, ObjectiveIntelligence};
+use crate::compiler::{AdaptiveHarnessCompiler, CompiledHarness, ObjectiveIntelligence};
 use crate::hooks::HookRegistry;
+use crate::stream::EventStreamHub;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlannedToolCall {
@@ -121,6 +132,11 @@ pub struct WarkamKernel {
     pub permission_engine: PermissionEngine,
     pub audit: AuditLedger,
     pub events: EventStore,
+    pub event_bus: EventStreamHub,
+    pub blackboard: ArtifactBlackboard,
+    pub directive_tx: tokio::sync::mpsc::UnboundedSender<(TaskId, ObserverDirective)>,
+    directive_rx:
+        tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<(TaskId, ObserverDirective)>>,
     pub state_store: TaskStateStore,
     pub telemetry: HardwareTelemetryCollector,
     pub memory: MemoryStore,
@@ -181,6 +197,23 @@ impl WarkamKernel {
 
         let audit = AuditLedger::open(data.join("audit.jsonl"))?;
         let events = EventStore::open(data.join("events.jsonl"))?;
+        let initial_seq = events
+            .read_all()
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .map(|(idx, e)| {
+                if e.sequence > 0 {
+                    e.sequence
+                } else {
+                    (idx + 1) as u64
+                }
+            })
+            .max()
+            .unwrap_or(0);
+        let event_bus = EventStreamHub::new(initial_seq);
+        let blackboard = ArtifactBlackboard::open(data)?;
+        let (directive_tx, directive_rx) = tokio::sync::mpsc::unbounded_channel();
         let state_store = TaskStateStore::open(data.join("state"))?;
         let telemetry = HardwareTelemetryCollector::new();
         let mut memory = MemoryStore::open(data.join("memory.json"))?;
@@ -214,6 +247,10 @@ impl WarkamKernel {
             permission_engine,
             audit,
             events,
+            event_bus,
+            blackboard,
+            directive_tx,
+            directive_rx: tokio::sync::Mutex::new(directive_rx),
             state_store,
             telemetry,
             memory,
@@ -359,8 +396,570 @@ impl WarkamKernel {
         Ok(task)
     }
 
-    fn emit(&self, event: ExecutionEvent) -> Result<()> {
-        self.events.append(&event)
+    /// Persists an execution event durably before broadcasting it to live SSE/Observer subscribers.
+    pub fn emit(&self, mut event: ExecutionEvent) -> Result<()> {
+        if event.sequence == 0 {
+            event.sequence = self.event_bus.next_sequence();
+        }
+        self.events.append(&event)?;
+        self.event_bus.publish(event);
+        Ok(())
+    }
+
+    /// Applies Observer or operator directives mid-flight via non-destructive delta recompilation.
+    pub fn apply_observer_directives(
+        &mut self,
+        task: &mut UniversalTaskContract,
+        compiled: &mut CompiledHarness,
+        directives: &[ObserverDirective],
+    ) -> Result<Vec<DirectiveRecord>> {
+        if directives.is_empty() {
+            return Ok(Vec::new());
+        }
+        for directive in directives {
+            let mut ev = ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Warn,
+                EventKind::ObserverDirectiveIssued,
+                "warkam-observer",
+                format!(
+                    "Directive '{}' issued: {}",
+                    directive.kind_label(),
+                    directive.reason()
+                ),
+                serde_json::to_value(directive).unwrap_or_else(|_| json!({})),
+            );
+            ev.squad_id = directive.target_squad_id().cloned();
+            ev.work_unit_id = directive.target_work_unit_id().cloned();
+            self.emit(ev)?;
+        }
+
+        let records = AdaptiveHarnessCompiler::recompile_delta(compiled, directives);
+        task.compiler_revision = compiled.revision;
+        task.execution_graph = compiled.execution_graph.clone();
+        task.team_tier = Some(compiled.team_tier);
+        task.directive_history.extend(records.clone());
+        task.touch();
+        self.state_store.save_task(task)?;
+
+        for rec in &records {
+            let mut ev = ExecutionEvent::new(
+                Some(task.id.clone()),
+                if rec.applied {
+                    EventSeverity::Info
+                } else {
+                    EventSeverity::Warn
+                },
+                if rec.applied {
+                    EventKind::MasterDirectiveApplied
+                } else {
+                    EventKind::MasterDirectiveRejected
+                },
+                "warkam-kernel",
+                format!(
+                    "Directive '{}' {} at graph rev {}",
+                    rec.directive_kind,
+                    if rec.applied { "applied" } else { "rejected" },
+                    rec.graph_revision
+                ),
+                serde_json::to_value(rec).unwrap_or_else(|_| json!({})),
+            );
+            ev.squad_id = rec.target_squad_id.clone();
+            ev.work_unit_id = rec.target_work_unit_id.clone();
+            self.emit(ev)?;
+        }
+
+        Ok(records)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_divided_team(
+        &mut self,
+        request: &TaskRequest,
+        task: &mut UniversalTaskContract,
+        compiled: &mut CompiledHarness,
+        control: &RunControl,
+        snapshot: &ResourceSnapshot,
+        base_segments: &mut Vec<ContextSegment>,
+    ) -> Result<()> {
+        let start = std::time::Instant::now();
+        let squads = compiled.squads.clone();
+        let work_nodes: Vec<_> = compiled
+            .execution_graph
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "work_unit" && n.work_unit_id.is_some())
+            .cloned()
+            .collect();
+        if squads.is_empty() || work_nodes.is_empty() {
+            return Ok(());
+        }
+
+        self.emit(ExecutionEvent::new(
+            Some(task.id.clone()),
+            EventSeverity::Info,
+            EventKind::WorkDivided,
+            "warkam-kernel",
+            format!(
+                "Divided objective into {} squad(s) and {} work unit(s) (tier={})",
+                squads.len(),
+                work_nodes.len(),
+                compiled.team_tier
+            ),
+            json!({
+                "team_tier": compiled.team_tier,
+                "squads": squads.len(),
+                "work_units": work_nodes.len(),
+                "max_parallel_workers": compiled.elastic_plan.max_parallel_workers,
+                "max_concurrent_local_inference": compiled.elastic_plan.max_concurrent_local_inference,
+            }),
+        ))?;
+
+        for squad in &squads {
+            let mut ev = ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Info,
+                EventKind::SquadCreated,
+                "warkam-kernel",
+                format!(
+                    "Squad '{}' created with {} worker(s)",
+                    squad.name,
+                    squad.worker_agent_ids.len()
+                ),
+                json!({
+                    "squad_name": squad.name,
+                    "work_units": squad.work_unit_ids.len(),
+                    "token_budget": squad.token_budget,
+                }),
+            );
+            ev.squad_id = Some(squad.id.clone());
+            self.emit(ev)?;
+        }
+
+        let total_token_budget: u64 = squads
+            .iter()
+            .map(|s| s.token_budget)
+            .sum::<u64>()
+            .max(4_096);
+        let mut live_observer =
+            ClosedLoopObserver::new(task.observer_config.clone(), total_token_budget);
+        let mut event_rx = self.event_bus.subscribe();
+
+        let root_token = CancellationToken::new();
+        let mut unit_tokens: HashMap<WorkUnitId, CancellationToken> = HashMap::new();
+        let sandbox_mgr = WorkUnitSandboxManager::new(&request.workspace_root);
+        let mut allocated_sandboxes: Vec<warkam_environment::WorkUnitSandbox> = Vec::new();
+        type WorkerUnitOutput = std::result::Result<(String, u64, String, String), String>;
+        type WorkerJoinItem = (
+            String,
+            WorkUnitId,
+            Option<warkam_core::SquadId>,
+            Vec<String>,
+            WorkerUnitOutput,
+        );
+        let mut join_set: JoinSet<WorkerJoinItem> = JoinSet::new();
+
+        let worker_limit = compiled.elastic_plan.max_parallel_workers.max(1);
+        let worker_sem = Arc::new(tokio::sync::Semaphore::new(worker_limit));
+        let mut current_effort = ReasoningEffort::Low;
+        let require_local_only = self.config.offline_only || request.mode == OperatingMode::Offline;
+        let resolved_provider = request
+            .preferred_provider
+            .clone()
+            .or_else(|| self.config.preferred_provider.clone());
+        let gateway_snapshot = self.gateway.clone_shared();
+
+        for node in &work_nodes {
+            let Some(wku) = node.work_unit_id.clone() else {
+                continue;
+            };
+            let child_token = root_token.child_token();
+            unit_tokens.insert(wku.clone(), child_token.clone());
+
+            if let Ok(sb) = sandbox_mgr.prepare(&wku) {
+                allocated_sandboxes.push(sb);
+            }
+
+            let squad_prefix = node
+                .squad_id
+                .as_ref()
+                .and_then(|sid| squads.iter().find(|s| &s.id == sid))
+                .map(|s| s.system_prefix.clone());
+            let prefix_key = node.squad_id.as_ref().map(|s| s.as_str().to_string());
+
+            let mut ev = ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Info,
+                EventKind::WorkUnitAssigned,
+                "warkam-kernel",
+                format!("Assigned work unit '{}'", node.label),
+                json!({"node_id": node.id, "scoped_paths": node.scoped_paths}),
+            );
+            ev.squad_id = node.squad_id.clone();
+            ev.work_unit_id = Some(wku.clone());
+            self.emit(ev)?;
+
+            let gw = gateway_snapshot.clone_shared();
+            let sem = worker_sem.clone();
+            let node_id = node.id.clone();
+            let label = node.label.clone();
+            let squad_id = node.squad_id.clone();
+            let scoped_paths = node.scoped_paths.clone();
+            let objective = task.objective.clone();
+            let routing_ctx = RoutingContext {
+                preferred_tier: compiled.elastic_plan.preferred_model_tier,
+                require_local_only,
+                require_privacy: self.config.privacy_strict,
+                cost_limit_usd: task.budget.max_cost_usd,
+                available_vram_mb: snapshot.free_vram_mb,
+                preferred_provider: resolved_provider.clone(),
+                required_capability: ModelCapabilityKind::Reasoning,
+                agent_role: Some(AgentRole::Worker),
+                capability_tier_override: None,
+            };
+            let max_local_inf = compiled.elastic_plan.max_concurrent_local_inference;
+            let req = InferenceRequest {
+                objective: objective.clone(),
+                prompt: format!(
+                    "Work unit: {label}. Provide concise, verified domain constraints and risks."
+                ),
+                disciplines: vec![label.clone()],
+                required_capability: ModelCapabilityKind::Reasoning,
+                max_tokens: 192,
+                temperature: 0.2,
+                reasoning_effort: current_effort,
+                system_prefix: squad_prefix,
+                prefix_cache_key: prefix_key,
+                squad_id: squad_id.clone(),
+                work_unit_id: Some(wku.clone()),
+            };
+
+            join_set.spawn(async move {
+                let Ok(_worker_permit) = sem.acquire_owned().await else {
+                    return (
+                        node_id,
+                        wku,
+                        squad_id,
+                        scoped_paths,
+                        Err("worker semaphore closed".to_string()),
+                    );
+                };
+                if child_token.is_cancelled() {
+                    return (
+                        node_id,
+                        wku,
+                        squad_id,
+                        scoped_paths,
+                        Err("cancelled before execution".to_string()),
+                    );
+                }
+                let run_fut = async {
+                    let route = gw.route(&routing_ctx).map_err(|e| e.to_string())?;
+                    let _inf_permit = if route.selected_provider_id != "deterministic-local"
+                        && max_local_inf <= 1
+                    {
+                        Some(inference_permit().await.map_err(|e| e.to_string())?)
+                    } else {
+                        None
+                    };
+                    let (_, resp) = gw
+                        .infer_routed_shared(&routing_ctx, &req)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok((
+                        resp.output_text,
+                        resp.tokens_used,
+                        resp.provider_id,
+                        resp.model_name,
+                    ))
+                };
+                let outcome = tokio::select! {
+                    biased;
+                    _ = child_token.cancelled() => Err("pruned or cancelled".to_string()),
+                    res = run_fut => res,
+                };
+                (node_id, wku, squad_id, scoped_paths, outcome)
+            });
+        }
+
+        let mut completed_units = 0usize;
+        let mut failed_units = 0usize;
+        let mut verified_artifacts = 0usize;
+        let mut branches_pruned = 0usize;
+        let mut directives_issued_labels: Vec<String> = Vec::new();
+        let mut aborted = false;
+
+        while !join_set.is_empty() {
+            if self.emergency_stop.is_active() || control.cancelled() {
+                root_token.cancel();
+                aborted = true;
+                break;
+            }
+
+            let external_dir = {
+                let mut rx = self.directive_rx.lock().await;
+                rx.try_recv().ok()
+            };
+            if let Some((target_tid, dir)) = external_dir {
+                if target_tid == task.id {
+                    if let ObserverDirective::PruneBranch { work_unit_id, .. } = &dir {
+                        if let Some(tok) = unit_tokens.get(work_unit_id) {
+                            tok.cancel();
+                            branches_pruned += 1;
+                        }
+                    } else if let ObserverDirective::SwapModelTier {
+                        escalate_effort: true,
+                        ..
+                    } = &dir
+                    {
+                        current_effort = current_effort.escalate();
+                    }
+                    directives_issued_labels.push(dir.kind_label().to_string());
+                    let _ = self.apply_observer_directives(task, compiled, &[dir]);
+                }
+            }
+
+            tokio::select! {
+                biased;
+                joined = join_set.join_next() => {
+                    let Some(join_res) = joined else { break; };
+                    match join_res {
+                        Ok((node_id, wku, squad_id, scoped_paths, Ok((text, tokens, provider, model)))) => {
+                            completed_units += 1;
+                            task.total_tokens_spent = task.total_tokens_spent.saturating_add(tokens);
+                            let is_verified = !text.trim().is_empty();
+                            if is_verified {
+                                verified_artifacts += 1;
+                            }
+                            // Commit-Before-End: persist blackboard artifact & event before publishing SSE.
+                            let artifact = BlackboardArtifact::new(
+                                task.id.clone(),
+                                squad_id.clone(),
+                                Some(wku.clone()),
+                                None,
+                                "work_unit_output",
+                                format!("Unit {node_id} output via {provider}/{model}"),
+                                text,
+                                scoped_paths,
+                                is_verified,
+                            );
+                            let art_id = artifact.id.clone();
+                            self.blackboard.publish(&artifact)?;
+
+                            if let Some(n) = compiled.execution_graph.nodes.iter_mut().find(|n| n.id == node_id) {
+                                n.status = NodeStatus::Succeeded;
+                                n.attempts = n.attempts.max(1);
+                                n.tokens_spent = tokens;
+                                n.output_summary = Some(artifact.summary.clone());
+                            }
+
+                            let mut art_ev = ExecutionEvent::new(
+                                Some(task.id.clone()),
+                                EventSeverity::Info,
+                                EventKind::ArtifactProduced,
+                                "warkam-state",
+                                format!("Published blackboard artifact {}", art_id),
+                                json!({
+                                    "artifact_id": art_id,
+                                    "verified": is_verified,
+                                    "tokens_spent": tokens,
+                                }),
+                            );
+                            art_ev.squad_id = squad_id.clone();
+                            art_ev.work_unit_id = Some(wku.clone());
+                            self.emit(art_ev)?;
+
+                            let mut done_ev = ExecutionEvent::new(
+                                Some(task.id.clone()),
+                                EventSeverity::Info,
+                                EventKind::WorkUnitCompleted,
+                                "warkam-kernel",
+                                format!("Completed work unit {node_id}"),
+                                json!({"provider": provider, "model": model, "tokens_spent": tokens}),
+                            );
+                            done_ev.squad_id = squad_id;
+                            done_ev.work_unit_id = Some(wku);
+                            self.emit(done_ev)?;
+                        }
+                        Ok((node_id, wku, squad_id, scoped_paths, Err(err_msg))) => {
+                            failed_units += 1;
+                            // Keep failed attempt in EventStore/blackboard (verified: false) for telemetry only.
+                            let failed_art = BlackboardArtifact::new(
+                                task.id.clone(),
+                                squad_id.clone(),
+                                Some(wku.clone()),
+                                None,
+                                "work_unit_failed",
+                                format!("Unit {node_id} failed: {err_msg}"),
+                                err_msg.clone(),
+                                scoped_paths,
+                                false,
+                            );
+                            let _ = self.blackboard.publish(&failed_art);
+                            if let Some(n) = compiled.execution_graph.nodes.iter_mut().find(|n| n.id == node_id) {
+                                if n.status != NodeStatus::Skipped {
+                                    n.status = NodeStatus::Failed;
+                                }
+                                n.error = Some(err_msg.clone());
+                            }
+                            let mut fail_ev = ExecutionEvent::new(
+                                Some(task.id.clone()),
+                                EventSeverity::Warn,
+                                EventKind::WorkUnitFailed,
+                                "warkam-kernel",
+                                format!("Work unit {node_id} failed: {err_msg}"),
+                                json!({"error": err_msg}),
+                            );
+                            fail_ev.squad_id = squad_id;
+                            fail_ev.work_unit_id = Some(wku);
+                            self.emit(fail_ev)?;
+                        }
+                        Err(join_err) => {
+                            failed_units += 1;
+                            self.emit(ExecutionEvent::new(
+                                Some(task.id.clone()),
+                                EventSeverity::Warn,
+                                EventKind::WorkUnitFailed,
+                                "warkam-kernel",
+                                format!("Worker task join error: {join_err}"),
+                                json!({}),
+                            ))?;
+                        }
+                    }
+
+                    // Sample productivity and feed into ClosedLoopObserver
+                    let prod = ProductivitySnapshot {
+                        task_id: task.id.clone(),
+                        sampled_at: chrono::Utc::now(),
+                        active_workers: join_set.len(),
+                        completed_units,
+                        failed_units,
+                        total_units: work_nodes.len(),
+                        tokens_spent: task.total_tokens_spent,
+                        verified_artifacts,
+                        yield_per_1k_tokens: ProductivitySnapshot::compute_yield(
+                            verified_artifacts,
+                            task.total_tokens_spent,
+                        ),
+                        squad_yields: Default::default(),
+                        free_ram_mb: Some(snapshot.free_ram_mb),
+                        free_vram_mb: snapshot.free_vram_mb,
+                    };
+                    let _ = self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Info,
+                        EventKind::ProductivitySampled,
+                        "warkam-resources",
+                        format!(
+                            "Productivity: {completed_units}/{} units, yield={:.2}/1k tok",
+                            work_nodes.len(),
+                            prod.yield_per_1k_tokens
+                        ),
+                        serde_json::to_value(&prod).unwrap_or_else(|_| json!({})),
+                    ));
+                }
+                Ok(ev) = event_rx.recv() => {
+                    if ev.task_id.as_ref() == Some(&task.id) {
+                        let triggers = live_observer.observe_event(&ev);
+                        if !triggers.is_empty() {
+                            let dirs = live_observer.evaluate_triggers(&task.id, &triggers);
+                            if !dirs.is_empty() {
+                                for d in &dirs {
+                                    if let ObserverDirective::PruneBranch { work_unit_id, .. } = d {
+                                        if let Some(tok) = unit_tokens.get(work_unit_id) {
+                                            tok.cancel();
+                                            branches_pruned += 1;
+                                        }
+                                    } else if let ObserverDirective::SwapModelTier {
+                                        escalate_effort: true,
+                                        ..
+                                    } = d
+                                    {
+                                        current_effort = current_effort.escalate();
+                                    }
+                                    directives_issued_labels.push(d.kind_label().to_string());
+                                }
+                                let _ = self.apply_observer_directives(task, compiled, &dirs);
+                            }
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        // Cancel-Drain Safety: always cancel and drain JoinSet before cleaning up worktrees!
+        root_token.cancel();
+        while join_set.join_next().await.is_some() {}
+        for sb in &allocated_sandboxes {
+            let _ = sandbox_mgr.cleanup(sb);
+        }
+
+        if aborted {
+            return Err(WarkamError::EmergencyStop(
+                "Divided team execution cancelled".into(),
+            ));
+        }
+
+        // Cross-squad conflict detection over blackboard touched_paths
+        let conflicts = self.blackboard.detect_cross_squad_conflicts(&task.id)?;
+        if !conflicts.is_empty() {
+            let paths: Vec<String> = conflicts.iter().map(|c| c.path.clone()).collect();
+            let squad_ids: Vec<_> = conflicts.iter().flat_map(|c| c.squad_ids.clone()).collect();
+            self.emit(ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Warn,
+                EventKind::BranchConflictDetected,
+                "warkam-state",
+                format!("Detected {} cross-squad path conflict(s)", conflicts.len()),
+                json!({"paths": paths, "squad_ids": squad_ids}),
+            ))?;
+            let resolve = ObserverDirective::ResolveConflict {
+                conflicting_paths: paths,
+                squad_ids,
+                reason: "cross-squad overlapping touched_paths detected".into(),
+            };
+            directives_issued_labels.push(resolve.kind_label().to_string());
+            let _ = self.apply_observer_directives(task, compiled, &[resolve]);
+        }
+
+        // Attempt Isolation: feed ONLY verified: true blackboard artifacts into SquadLead/Master fusion context.
+        let verified_list: Vec<_> = self
+            .blackboard
+            .list_for_task(&task.id)?
+            .into_iter()
+            .filter(|a| a.verified)
+            .collect();
+        for art in &verified_list {
+            base_segments.push(ContextSegment {
+                layer: ContextLayer::ActiveWorkingContext,
+                label: format!("verified_blackboard_{}", art.id.as_str()),
+                content: format!("[{}] {}", art.summary, art.content),
+                pinned: false,
+            });
+        }
+
+        task.execution_graph = compiled.execution_graph.clone();
+        let feedback = TeamRunFeedback {
+            task_id: task.id.clone(),
+            team_tier: compiled.team_tier,
+            disciplines: task.relevant_disciplines.clone(),
+            verified: failed_units == 0 && !verified_list.is_empty(),
+            observer_score: if work_nodes.is_empty() {
+                0.0
+            } else {
+                verified_list.len() as f64 / work_nodes.len() as f64
+            },
+            tokens_spent: task.total_tokens_spent,
+            wall_time_ms: start.elapsed().as_millis() as u64,
+            directives_issued: directives_issued_labels,
+            branches_pruned,
+            conflicts_detected: conflicts.len(),
+        };
+        self.meta_learning.record_team_run(&feedback);
+        let _ = self.evolution.ingest_team_run_feedback(&feedback);
+
+        Ok(())
     }
 
     fn record_call(&self, task: &mut UniversalTaskContract, role: &str, model: &str) -> Result<()> {
@@ -483,7 +1082,7 @@ impl WarkamKernel {
             .iter()
             .map(|p| (p.capability_id.clone(), p.label.clone()))
             .collect();
-        let compiled = AdaptiveHarnessCompiler::compile(
+        let mut compiled = AdaptiveHarnessCompiler::compile(
             task.id.as_str(),
             1,
             profile,
@@ -499,18 +1098,20 @@ impl WarkamKernel {
         )?;
 
         task.compiler_revision = compiled.revision;
-        task.requirements = compiled.profile.requirements;
-        task.acceptance_criteria = compiled.profile.acceptance_criteria;
-        task.observer_config = compiled.observer_config;
-        task.agents = compiled.agents;
-        task.relevant_disciplines = compiled.profile.disciplines;
-        task.reasoning_strategies = compiled.reasoning_strategies;
-        task.required_capabilities = compiled.profile.inferred_capabilities;
-        task.missing_capabilities = compiled.missing_capabilities;
-        task.execution_graph = compiled.execution_graph;
+        task.requirements = compiled.profile.requirements.clone();
+        task.acceptance_criteria = compiled.profile.acceptance_criteria.clone();
+        task.observer_config = compiled.observer_config.clone();
+        task.agents = compiled.agents.clone();
+        task.relevant_disciplines = compiled.profile.disciplines.clone();
+        task.reasoning_strategies = compiled.reasoning_strategies.clone();
+        task.required_capabilities = compiled.profile.inferred_capabilities.clone();
+        task.missing_capabilities = compiled.missing_capabilities.clone();
+        task.execution_graph = compiled.execution_graph.clone();
         task.risk_classification = compiled.risk.level;
-        task.domain_policy = compiled.profile.domain_policy;
-        task.verification_requirements = compiled.verification_requirements;
+        task.domain_policy = compiled.profile.domain_policy.clone();
+        task.verification_requirements = compiled.verification_requirements.clone();
+        task.team_tier = Some(compiled.team_tier);
+        task.squads = compiled.squads.clone();
 
         self.emit(ExecutionEvent::new(
             Some(task.id.clone()),
@@ -783,6 +1384,9 @@ impl WarkamKernel {
                 capability_id: call.capability_id.clone(),
                 args: effective_args.clone(),
                 workspace_root: request.workspace_root.to_string_lossy().to_string(),
+                squad_id: None,
+                work_unit_id: None,
+                working_dir: None,
             }) {
                 HookDecision::Allow => {}
                 HookDecision::ModifyArgs(modified) => {
@@ -1040,6 +1644,24 @@ impl WarkamKernel {
             ac.verified = all_tools_ok && safety_gate_passed;
         }
 
+        // 7b. Divided Multi-Agent Team Execution (only when hardware & mode permit parallel squads)
+        if !compiled.squads.is_empty()
+            && compiled.elastic_plan.max_parallel_workers > 1
+            && request.mode != OperatingMode::ResourceSaver
+            && snapshot.profile != ResourceProfile::Critical
+            && effective_tools.is_empty()
+        {
+            self.execute_divided_team(
+                &request,
+                &mut task,
+                &mut compiled,
+                &control,
+                &snapshot,
+                &mut base_segments,
+            )
+            .await?;
+        }
+
         // 8. Multidisciplinary Fusion
         let fusion_brief = if task.relevant_disciplines.len() > 1 {
             let brief = MultidisciplinaryFusionEngine::synthesize(
@@ -1161,6 +1783,8 @@ impl WarkamKernel {
             } else {
                 ModelCapabilityKind::Language
             },
+            agent_role: Some(AgentRole::Master),
+            capability_tier_override: None,
         };
         let has_grounded_context = virt
             .included
@@ -1220,6 +1844,7 @@ impl WarkamKernel {
             required_capability: routing_ctx.required_capability,
             max_tokens: 512,
             temperature: 0.2,
+            ..InferenceRequest::default()
         };
         let stop = self.emergency_stop.clone();
         let interrupted = async {
@@ -1254,7 +1879,7 @@ impl WarkamKernel {
                 safety_gate_passed && blocked_reason.is_none(),
                 effective_context_budget.saturating_sub(infer_req.prompt.len()),
             );
-            self.events.append(&ExecutionEvent::new(
+            self.emit(ExecutionEvent::new(
                 Some(task.id.clone()),
                 EventSeverity::Info,
                 EventKind::ReasoningSelected,

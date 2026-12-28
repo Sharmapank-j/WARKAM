@@ -1,7 +1,9 @@
-//! Project-scoped read and control handles. The executor exclusively owns mutable engine state.
+//! Project-scoped lock-free read, SSE streaming, and mid-flight control handles.
+//! The executor exclusively owns mutable kernel state while `Live` serves status,
+//! SSE replay/live streaming, blackboard reads, cancellation, and directive injection without blocking.
 use crate::api::{err_response, ApiResult};
 use axum::{
-    extract::Path,
+    extract::{Path, Query},
     http::{HeaderMap, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -9,6 +11,7 @@ use axum::{
     },
     Extension, Json,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     convert::Infallible,
@@ -20,14 +23,17 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
-use warkam_core::{EventKind, ExecutionEvent, TaskId, TaskStatus, WarkamError};
-use warkam_kernel::{RunControl, WarkamKernel};
-use warkam_state::{EventStore, TaskStateStore};
+use warkam_core::{EventKind, ExecutionEvent, ObserverDirective, TaskId, TaskStatus, WarkamError};
+use warkam_kernel::{EventStreamHub, RunControl, WarkamKernel};
+use warkam_state::{ArtifactBlackboard, EventStore, TaskStateStore};
 
 #[derive(Clone, Debug)]
 pub struct Live {
     pub state_store: TaskStateStore,
     pub events: EventStore,
+    pub event_bus: EventStreamHub,
+    pub blackboard: ArtifactBlackboard,
+    pub directive_tx: mpsc::UnboundedSender<(TaskId, ObserverDirective)>,
     pub status: Arc<Mutex<Value>>,
     pub count: Arc<AtomicUsize>,
     pub active: Arc<watch::Sender<Option<(TaskId, RunControl)>>>,
@@ -40,6 +46,9 @@ impl Live {
         Self {
             state_store: k.state_store.clone(),
             events: k.events.clone(),
+            event_bus: k.event_bus.clone(),
+            blackboard: k.blackboard.clone(),
+            directive_tx: k.directive_tx.clone(),
             status: Arc::new(Mutex::new(crate::api::snapshot(k))),
             count: Arc::new(AtomicUsize::new(count)),
             active: Arc::new(watch::channel(None).0),
@@ -87,40 +96,133 @@ pub async fn cancel(Extension(live): Extension<Live>, Path(raw): Path<String>) -
     Ok((StatusCode::OK, Json(json!(task))))
 }
 
-pub fn step(sequence: usize, e: &ExecutionEvent) -> Value {
-    let mut v = json!({"sequence":sequence,"kind":e.kind,"source":e.source_subsystem,"timestamp":e.timestamp,"severity":e.severity});
+/// Injects a live mid-flight operator/Observer directive without blocking on the kernel execution lock.
+pub async fn inject_directive(
+    Extension(live): Extension<Live>,
+    Path(raw): Path<String>,
+    Json(directive): Json<ObserverDirective>,
+) -> ApiResult {
+    let id = TaskId::from_raw(raw);
+    live.state_store.load_task(&id).map_err(err_response)?;
+    let kind = directive.kind_label();
+    live.directive_tx
+        .send((id.clone(), directive))
+        .map_err(|_| err_response(WarkamError::StorageError("Directive channel closed".into())))?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "accepted": true,
+            "task_id": id,
+            "directive_kind": kind,
+        })),
+    ))
+}
+
+/// Returns blackboard artifacts and cross-squad path conflicts for a task without acquiring the kernel lock.
+pub async fn blackboard(Extension(live): Extension<Live>, Path(raw): Path<String>) -> ApiResult {
+    let id = TaskId::from_raw(raw);
+    live.state_store.load_task(&id).map_err(err_response)?;
+    let artifacts = live.blackboard.list_for_task(&id).map_err(err_response)?;
+    let conflicts = live
+        .blackboard
+        .detect_cross_squad_conflicts(&id)
+        .map_err(err_response)?;
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "task_id": id,
+            "artifacts": artifacts,
+            "conflicts": conflicts,
+        })),
+    ))
+}
+
+pub fn step(sequence: u64, e: &ExecutionEvent) -> Value {
+    let mut v = json!({
+        "sequence": sequence,
+        "kind": e.kind,
+        "source": e.source_subsystem,
+        "timestamp": e.timestamp,
+        "severity": e.severity,
+        "message": e.message,
+    });
+    if let Some(sq) = &e.squad_id {
+        v["squad_id"] = json!(sq);
+    }
+    if let Some(wku) = &e.work_unit_id {
+        v["work_unit_id"] = json!(wku);
+    }
     if e.kind == EventKind::InferenceRouted {
         for key in ["role", "model", "calls", "limit"] {
             v[key] = e.payload[key].clone();
         }
+    } else if matches!(
+        e.kind,
+        EventKind::WorkDivided
+            | EventKind::SquadCreated
+            | EventKind::WorkUnitCompleted
+            | EventKind::WorkUnitFailed
+            | EventKind::ArtifactProduced
+            | EventKind::BranchConflictDetected
+            | EventKind::ProductivitySampled
+            | EventKind::ObserverDirectiveIssued
+            | EventKind::MasterDirectiveApplied
+            | EventKind::MasterDirectiveRejected
+    ) {
+        v["payload"] = e.payload.clone();
     }
     v
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct StreamQuery {
+    #[serde(default)]
+    pub after_sequence: Option<u64>,
 }
 
 pub async fn stream(
     Extension(live): Extension<Live>,
     Path(raw): Path<String>,
+    Query(query): Query<StreamQuery>,
     headers: HeaderMap,
 ) -> Response {
     let id = TaskId::from_raw(raw);
     if let Err(e) = live.state_store.load_task(&id) {
         return err_response(e).into_response();
     }
-    let mut cursor = match headers.get("last-event-id") {
-        None => 0,
-        Some(v) => match v.to_str().ok().and_then(|s| s.parse::<usize>().ok()) {
-            Some(n) => n,
+    let header_cursor = match headers.get("last-event-id") {
+        None => None,
+        Some(v) => match v.to_str().ok().and_then(|s| s.parse::<u64>().ok()) {
+            Some(n) => Some(n),
             None => return StatusCode::BAD_REQUEST.into_response(),
         },
     };
-    match live.events.count(&id) {
-        Ok(n) if cursor > n => return StatusCode::GONE.into_response(),
+    let mut cursor = header_cursor.or(query.after_sequence).unwrap_or(0);
+
+    // Compute the highest persisted sequence for this task (supports monotonic sequences and legacy 1-based counts).
+    let max_seq = match live.events.for_task(&id) {
+        Ok(existing) => existing
+            .iter()
+            .enumerate()
+            .map(|(idx, e)| {
+                if e.sequence > 0 {
+                    e.sequence
+                } else {
+                    (idx + 1) as u64
+                }
+            })
+            .max()
+            .unwrap_or(0),
         Err(e) => return err_response(e).into_response(),
-        _ => (),
+    };
+    if cursor > max_seq {
+        return StatusCode::GONE.into_response();
     }
-    let (tx, rx) = mpsc::channel::<std::result::Result<Event, Infallible>>(16);
+
+    let mut bus_rx = live.event_bus.subscribe();
+    let (tx, rx) = mpsc::channel::<std::result::Result<Event, Infallible>>(32);
     tokio::spawn(async move {
-        // A single durable cursor serves replay and live delivery. No subscribe/replay gap.
+        // Durable replay + live event_bus delivery with monotonic cursor deduplication.
         loop {
             let running = live.current().as_ref() == Some(&id);
             let page = match live.events.for_task_since(&id, cursor, 32) {
@@ -129,10 +231,18 @@ pub async fn stream(
             };
             let full = page.len() == 32;
             for e in page {
-                cursor += 1;
+                let seq = if e.sequence > 0 {
+                    e.sequence
+                } else {
+                    cursor + 1
+                };
+                if seq <= cursor {
+                    continue;
+                }
+                cursor = seq;
                 let event = Event::default()
-                    .id(cursor.to_string())
-                    .data(step(cursor, &e).to_string());
+                    .id(seq.to_string())
+                    .data(step(seq, &e).to_string());
                 if tx.send(Ok(event)).await.is_err() {
                     return;
                 }
@@ -149,11 +259,30 @@ pub async fn stream(
                 }
                 return;
             }
-            tokio::select! { _=tx.closed()=>return, _=tokio::time::sleep(Duration::from_millis(150))=>{} }
+            tokio::select! {
+                _ = tx.closed() => return,
+                bus_ev = bus_rx.recv() => {
+                    if let Ok(e) = bus_ev {
+                        if e.task_id.as_ref() == Some(&id) {
+                            let seq = if e.sequence > 0 { e.sequence } else { cursor + 1 };
+                            if seq > cursor {
+                                cursor = seq;
+                                let event = Event::default()
+                                    .id(seq.to_string())
+                                    .data(step(seq, &e).to_string());
+                                if tx.send(Ok(event)).await.is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(Duration::from_millis(150)) => {}
+            }
         }
     });
     Sse::new(ReceiverStream::new(rx))
-        .keep_alive(KeepAlive::default())
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
         .into_response()
 }
 
@@ -180,7 +309,7 @@ pub fn interrupted(
         WarkamError::EmergencyStop(_) => "stopped",
         _ => "execution",
     };
-    kernel.events.append(&ExecutionEvent::new(
+    kernel.emit(ExecutionEvent::new(
         Some(id.clone()),
         warkam_core::EventSeverity::Warn,
         EventKind::WorkUnitFailed,
@@ -188,4 +317,124 @@ pub fn interrupted(
         "Execution interrupted",
         json!({"reason":reason}),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::build_router;
+    use crate::projects::Projects;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use warkam_core::{EventSeverity, WarkamConfig};
+    use warkam_security::EmergencyStop;
+
+    async fn http_get(addr: std::net::SocketAddr, path: &str, extra_headers: &str) -> String {
+        let mut stream = TcpStream::connect(addr).await.expect("connect");
+        let req = format!(
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{extra_headers}\r\n"
+        );
+        stream.write_all(req.as_bytes()).await.expect("write");
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.expect("read");
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    #[tokio::test]
+    async fn sse_stream_project_demo_replays_after_last_event_id_while_status_stays_nonblocking() {
+        let temp = std::env::temp_dir().join(format!("warkam_sse_{}", uuid::Uuid::new_v4()));
+        let base_data = temp.join("data");
+        let demo_dir = base_data.join("projects").join("p-demo");
+        std::fs::create_dir_all(&demo_dir).expect("create demo project");
+
+        let cfg = WarkamConfig {
+            data_dir: base_data,
+            workspace_root: temp.join("ws"),
+            ..WarkamConfig::default()
+        };
+        let stop = EmergencyStop::new();
+        let base_kernel = WarkamKernel::with_stop(cfg.clone(), Default::default(), stop.clone())
+            .await
+            .expect("base kernel");
+        let base_live = Live::new(&base_kernel);
+        let projects = Projects::new(
+            (Arc::new(tokio::sync::Mutex::new(base_kernel)), base_live),
+            cfg,
+            stop.clone(),
+        );
+
+        // Prepare a task with 3 monotonically sequenced events inside project "demo".
+        let (demo_kernel_arc, _demo_live) = projects.select("demo").await.expect("select demo");
+        let task_id = {
+            let demo_k = demo_kernel_arc.lock().await;
+            let req = warkam_kernel::TaskRequest::simple(
+                "SSE replay test",
+                demo_k.config.workspace_root.clone(),
+            );
+            let task = demo_k.prepare_task(&req).expect("prepare task");
+            demo_k
+                .emit(ExecutionEvent::new(
+                    Some(task.id.clone()),
+                    EventSeverity::Info,
+                    EventKind::WorkerProgress,
+                    "warkam-kernel",
+                    "step 2",
+                    json!({}),
+                ))
+                .expect("emit 2");
+            demo_k
+                .emit(ExecutionEvent::new(
+                    Some(task.id.clone()),
+                    EventSeverity::Info,
+                    EventKind::WorkUnitCompleted,
+                    "warkam-kernel",
+                    "step 3",
+                    json!({}),
+                ))
+                .expect("emit 3");
+            task.id
+        };
+
+        let app = build_router(projects).layer(Extension(stop));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        // Hold the demo kernel execution lock to prove SSE stream & /api/status are non-blocking!
+        let _held_lock = demo_kernel_arc.lock().await;
+
+        let sse_path = format!("/api/tasks/{}/stream?project=demo", task_id.as_str());
+        let (sse_resp, status_resp) = tokio::join!(
+            http_get(addr, &sse_path, "Last-Event-ID: 1\r\n"),
+            http_get(addr, "/api/status", "x-warkam-project: demo\r\n"),
+        );
+
+        assert!(
+            status_resp.starts_with("HTTP/1.1 200 OK"),
+            "concurrent /api/status must respond 200 without blocking: {status_resp}"
+        );
+        assert!(
+            sse_resp.starts_with("HTTP/1.1 200 OK"),
+            "SSE stream must respond 200: {sse_resp}"
+        );
+        // Sequence 1 was skipped by Last-Event-ID: 1; sequences 2 and 3 must be replayed.
+        assert!(
+            !sse_resp.contains("id: 1\n"),
+            "should not replay sequence 1: {sse_resp}"
+        );
+        assert!(
+            sse_resp.contains("id: 2"),
+            "should replay sequence 2: {sse_resp}"
+        );
+        assert!(
+            sse_resp.contains("id: 3"),
+            "should replay sequence 3: {sse_resp}"
+        );
+
+        drop(_held_lock);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&temp);
+    }
 }

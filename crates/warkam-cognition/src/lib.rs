@@ -5,11 +5,11 @@ pub mod agents;
 pub mod intelligence;
 
 pub use agents::{
-    DynamicAgentFactory, ExecutionPlanner, FusionBrief, IntelligentReasoningRouter,
-    MultidisciplinaryFusionEngine,
+    DividedWorkItem, DynamicAgentFactory, ExecutionPlanner, FusionBrief,
+    IntelligentReasoningRouter, MultidisciplinaryFusionEngine,
 };
 pub use intelligence::{
     CreativeIdea, CreativeIntelligenceEngine, Hypothesis, HypothesisGenerationEngine,
     PersonalIntelligenceStore, PersonalObjective, ScheduledTask, ScientificResearchEngine,
-    ScientificStage, ScientificStudy, SyntheticSimulation,
+    ScientificStage, ScientificStudy, SyntheticSimulation, SyntheticSimulationEngine,
 };

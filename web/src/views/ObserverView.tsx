@@ -1,4 +1,5 @@
 import { ReviewPanel } from "./ReviewPanel";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { warkamApi } from "@/lib/api";
@@ -20,7 +21,21 @@ export function ObserverView() {
   const tasksQuery = useQuery({ queryKey: ["tasks"], queryFn: warkamApi.tasks });
   const eventsQuery = useQuery({ queryKey: ["events"], queryFn: warkamApi.events });
 
+  const [directiveMsg, setDirectiveMsg] = useState<string | null>(null);
   const activeId = selectedTaskId ?? tasksQuery.data?.tasks[0]?.id ?? null;
+
+  const issueDirective = async (payload: Record<string, unknown>, label: string) => {
+    if (!activeId) return;
+    setDirectiveMsg(`Sending ${label}…`);
+    try {
+      await warkamApi.sendDirective(activeId, payload);
+      setDirectiveMsg(`${label} accepted.`);
+      void trace.refetch();
+      void taskDetail.refetch();
+    } catch (e) {
+      setDirectiveMsg((e as Error).message);
+    }
+  };
 
   const trace = useQuery({
     queryKey: ["trace", activeId],
@@ -117,6 +132,67 @@ export function ObserverView() {
                 ) : (
                   <ObserverSummary contract={taskDetail.data} />
                 )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader><CardTitle>Team &amp; Mid-Flight Controls</CardTitle></CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void issueDirective(
+                        {
+                          kind: "throttle_concurrency",
+                          max_workers: 1,
+                          max_local_inference: 1,
+                          reason: "Operator requested concurrency throttle",
+                        },
+                        "Throttle Workers"
+                      )
+                    }
+                  >
+                    Throttle Workers
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void issueDirective(
+                        {
+                          kind: "swap_model_tier",
+                          target_tier: "large_or_remote",
+                          escalate_effort: true,
+                          reason: "Operator escalated reasoning effort",
+                        },
+                        "Escalate Model Tier"
+                      )
+                    }
+                  >
+                    Escalate Model Tier
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={async () => {
+                      if (!activeId) return;
+                      setDirectiveMsg("Cancelling run…");
+                      try {
+                        await warkamApi.cancelTask(activeId);
+                        setDirectiveMsg("Run cancelled.");
+                        void taskDetail.refetch();
+                        void trace.refetch();
+                      } catch (e) {
+                        setDirectiveMsg((e as Error).message);
+                      }
+                    }}
+                  >
+                    Cancel Run
+                  </Button>
+                  {directiveMsg && <span className="text-muted">{directiveMsg}</span>}
+                </div>
               </CardContent>
             </Card>
 

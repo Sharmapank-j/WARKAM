@@ -4,6 +4,7 @@
 pub mod compiler;
 pub mod hooks;
 pub mod kernel;
+pub mod stream;
 
 pub use compiler::{
     AdaptiveHarnessCompiler, CompiledHarness, ObjectiveIntelligence, ObjectiveProfile,
@@ -13,3 +14,4 @@ pub use kernel::{
     inference_permit, MilestoneScenarioResult, MilestoneSuiteReport, PlannedToolCall, RunControl,
     TaskOutcome, TaskRequest, WarkamKernel,
 };
+pub use stream::EventStreamHub;

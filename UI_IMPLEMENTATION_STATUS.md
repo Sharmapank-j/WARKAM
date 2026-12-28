@@ -45,3 +45,8 @@ Legacy zero-bundler fallback remains in `frontend/` and is served automatically 
 ## 3. Not Production-Ready Yet
 
 This UI is **`v0.1.0`**. Do not claim production readiness before: WebSocket/SSE live streaming, real server-side auth/RBAC, native Playwright connector, background scheduler daemon, Tauri sidecar lifecycle, Android/iOS native builds, and automated Playwright E2E regression tests are validated.
+
+## Multi-Agent & Observer Controls (v0.2 upgrade)
+- `web/src/lib/stream.ts`: `?project=` + `after_sequence` + `Last-Event-ID` monotonic SSE streaming.
+- `web/src/lib/api.ts` & `web/src/views/ObserverView.tsx`: live `POST /api/tasks/{id}/directives` (`Throttle Workers`, `Escalate Model Tier`), `GET /api/tasks/{id}/blackboard`, and `Cancel Run` controls (TypeScript `tsc -b` verified; Vite 8 / Rolldown bundle requires Node >= 20.12).
+- `frontend/app.js`: `?project=`-aware `EventSource` registry with clean teardown and inline Observer drawer team/directive controls.

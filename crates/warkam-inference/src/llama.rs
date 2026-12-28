@@ -57,6 +57,11 @@ impl InferenceAdapter for LlamaCppAdapter {
             provider: "llama-cpp".into(),
             message: message.into(),
         };
+        let prompt = match req.system_prefix.as_deref() {
+            Some(prefix) if !prefix.trim().is_empty() => format!("{prefix}\n\n{}", req.prompt),
+            _ => req.prompt.clone(),
+        };
+        let timeout_ms = req.reasoning_effort.timeout_ms(120_000);
         let mut cmd = tokio::process::Command::new(&self.binary);
         cmd.kill_on_drop(true)
             .arg("-m")
@@ -77,9 +82,9 @@ impl InferenceAdapter for LlamaCppAdapter {
             .arg("--temp")
             .arg(req.temperature.to_string())
             .arg("-p")
-            .arg(&req.prompt)
+            .arg(&prompt)
             .stdin(std::process::Stdio::null());
-        let out = tokio::time::timeout(Duration::from_secs(120), cmd.output())
+        let out = tokio::time::timeout(Duration::from_millis(timeout_ms), cmd.output())
             .await
             .map_err(|_| fail("llama.cpp timed out"))?
             .map_err(|_| {
@@ -91,6 +96,8 @@ impl InferenceAdapter for LlamaCppAdapter {
                 "No usable output. Check the GGUF, context size and available memory.",
             ));
         }
+        let tokens_used = InferenceResponse::estimate_tokens(&prompt)
+            .saturating_add(InferenceResponse::estimate_tokens(&text));
         Ok(InferenceResponse {
             provider_id: desc.id,
             model_name: desc.model_name,
@@ -98,7 +105,8 @@ impl InferenceAdapter for LlamaCppAdapter {
             is_deterministic: false,
             latency_ms: started.elapsed().as_millis() as u64,
             estimated_cost_usd: 0.0,
-            notes: vec![],
+            tokens_used,
+            notes: vec![format!("effort={}", req.reasoning_effort.as_str())],
         })
     }
 }

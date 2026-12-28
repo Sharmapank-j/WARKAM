@@ -149,6 +149,15 @@ export const warkamApi = {
     apiJson<UniversalTaskContract>(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
     }),
+  sendDirective: (id: string, directive: Record<string, unknown>) =>
+    apiJson<{ accepted: boolean; task_id: string; directive_kind: string }>(
+      `/api/tasks/${encodeURIComponent(id)}/directives`,
+      post(directive)
+    ),
+  blackboard: (id: string) =>
+    apiJson<{ task_id: string; artifacts: Array<Record<string, unknown>>; conflicts: Array<Record<string, unknown>> }>(
+      `/api/tasks/${encodeURIComponent(id)}/blackboard`
+    ),
   memory: (q?: string) =>
     apiJson<{ count: number; entries: MemoryEntry[] }>(
       `/api/memory${q ? `?q=${encodeURIComponent(q)}` : ""}`

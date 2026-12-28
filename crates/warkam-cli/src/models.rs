@@ -113,6 +113,7 @@ pub async fn load(
         required_capability: ModelCapabilityKind::Language,
         max_tokens: 8,
         temperature: 0.0,
+        ..InferenceRequest::default()
     };
     let reply = tokio::select! {
         result = async {let _permit=warkam_kernel::inference_permit().await?; adapter.infer(&request).await} => result.map_err(err_response)?,

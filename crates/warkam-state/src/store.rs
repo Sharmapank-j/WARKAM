@@ -9,8 +9,8 @@ use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use warkam_core::{
-    CheckpointId, CheckpointRef, ExecutionEvent, ImplementationStatus, Result, SessionId, TaskId,
-    TaskStatus, UniversalTaskContract, WarkamError,
+    CheckpointId, CheckpointRef, EventKind, ExecutionEvent, ImplementationStatus, Result,
+    SessionId, TaskId, TaskStatus, UniversalTaskContract, WarkamError,
 };
 
 /// Atomic write helper (write temp file, fsync, rename) to prevent partial snapshot corruption.
@@ -20,6 +20,7 @@ pub use warkam_core::atomic_write_json;
 #[derive(Debug, Clone)]
 pub struct EventStore {
     path: PathBuf,
+    write_lock: Arc<Mutex<()>>,
     offsets: Arc<Mutex<HashMap<TaskId, Vec<u64>>>>,
 }
 
@@ -54,11 +55,16 @@ impl EventStore {
         }
         Ok(Self {
             path,
+            write_lock: Arc::new(Mutex::new(())),
             offsets: Arc::new(Mutex::new(offsets)),
         })
     }
 
     pub fn append(&self, event: &ExecutionEvent) -> Result<()> {
+        let _write_guard = self
+            .write_lock
+            .lock()
+            .map_err(|_| WarkamError::StorageError("EventStore write lock poisoned".into()))?;
         let mut offsets = self
             .offsets
             .lock()
@@ -70,7 +76,13 @@ impl EventStore {
         let line = serde_json::to_string(event)?;
         let offset = file.metadata()?.len();
         file.write_all(format!("{line}\n").as_bytes())?;
-        file.sync_data()?;
+        let is_high_frequency_telemetry = matches!(
+            event.kind,
+            EventKind::WorkerProgress | EventKind::ProductivitySampled
+        );
+        if !is_high_frequency_telemetry {
+            file.sync_data()?;
+        }
         if let Some(id) = &event.task_id {
             offsets.entry(id.clone()).or_default().push(offset);
         }
@@ -78,6 +90,10 @@ impl EventStore {
     }
 
     pub fn read_all(&self) -> Result<Vec<ExecutionEvent>> {
+        let _write_guard = self
+            .write_lock
+            .lock()
+            .map_err(|_| WarkamError::StorageError("EventStore write lock poisoned".into()))?;
         let _guard = self
             .offsets
             .lock()
@@ -110,41 +126,55 @@ impl EventStore {
             .map_or(0, Vec::len))
     }
 
-    /// One-based, project-local task cursors. Only committed offsets are visible.
+    /// Replays committed task events strictly newer than `after_sequence` (supports SSE `Last-Event-ID`
+    /// resume as well as legacy 1-based cursor offsets when `event.sequence == 0`).
     pub fn for_task_since(
         &self,
         id: &TaskId,
-        after: usize,
+        after_sequence: u64,
         limit: usize,
     ) -> Result<Vec<ExecutionEvent>> {
-        let page = {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let rows = {
             let index = self
                 .offsets
                 .lock()
                 .map_err(|_| WarkamError::StorageError("Journal unavailable".into()))?;
-            let Some(rows) = index.get(id).and_then(|v| v.get(after..)) else {
-                return Ok(vec![]);
+            let Some(rows) = index.get(id) else {
+                return Ok(Vec::new());
             };
-            rows[..rows.len().min(limit)].to_vec()
+            rows.clone()
         };
-        if page.is_empty() {
-            return Ok(vec![]);
+        if rows.is_empty() {
+            return Ok(Vec::new());
         }
         let mut reader = BufReader::new(fs::File::open(&self.path)?);
-        page.into_iter()
-            .map(|pos| {
-                reader.seek(SeekFrom::Start(pos))?;
-                let mut row = String::new();
-                reader.read_line(&mut row)?;
-                let event: ExecutionEvent = serde_json::from_str(&row)?;
-                if event.task_id.as_ref() != Some(id) {
-                    return Err(WarkamError::StorageError(
-                        "Journal changed during replay".into(),
-                    ));
+        let mut out = Vec::new();
+        for (idx, pos) in rows.into_iter().enumerate() {
+            reader.seek(SeekFrom::Start(pos))?;
+            let mut row = String::new();
+            reader.read_line(&mut row)?;
+            let event: ExecutionEvent = serde_json::from_str(&row)?;
+            if event.task_id.as_ref() != Some(id) {
+                return Err(WarkamError::StorageError(
+                    "Journal changed during replay".into(),
+                ));
+            }
+            let effective_seq = if event.sequence > 0 {
+                event.sequence
+            } else {
+                (idx as u64) + 1
+            };
+            if effective_seq > after_sequence {
+                out.push(event);
+                if out.len() >= limit {
+                    break;
                 }
-                Ok(event)
-            })
-            .collect()
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -165,6 +195,7 @@ pub struct IdempotencyEntry {
 #[derive(Debug, Clone)]
 pub struct TaskStateStore {
     root_dir: PathBuf,
+    idempotency_lock: Arc<Mutex<()>>,
 }
 
 impl TaskStateStore {
@@ -172,7 +203,10 @@ impl TaskStateStore {
         let root_dir = root_dir.as_ref().to_path_buf();
         fs::create_dir_all(root_dir.join("tasks"))?;
         fs::create_dir_all(root_dir.join("checkpoints"))?;
-        Ok(Self { root_dir })
+        Ok(Self {
+            root_dir,
+            idempotency_lock: Arc::new(Mutex::new(())),
+        })
     }
 
     fn task_path(&self, id: &TaskId) -> PathBuf {
@@ -309,9 +343,13 @@ impl TaskStateStore {
     }
 
     /// An existing claim without a result is uncertain even after restart.
-    /// Never replay the effect automatically. create_new arbitrates across processes.
+    /// Never replay the effect automatically. `create_new` arbitrates across processes.
     pub fn claim_idempotency(&self, key: &str) -> Result<bool> {
-        if self.check_idempotency(key)?.is_some() {
+        let _guard = self
+            .idempotency_lock
+            .lock()
+            .map_err(|_| WarkamError::StorageError("Idempotency lock poisoned".into()))?;
+        if self.check_idempotency_unlocked(key)?.is_some() {
             return Ok(false);
         }
         let path = self.operation_path(key).with_extension("claim");
@@ -330,6 +368,14 @@ impl TaskStateStore {
     }
 
     pub fn check_idempotency(&self, key: &str) -> Result<Option<String>> {
+        let _guard = self
+            .idempotency_lock
+            .lock()
+            .map_err(|_| WarkamError::StorageError("Idempotency lock poisoned".into()))?;
+        self.check_idempotency_unlocked(key)
+    }
+
+    fn check_idempotency_unlocked(&self, key: &str) -> Result<Option<String>> {
         let path = self.operation_path(key).with_extension("json");
         if path.try_exists()? {
             let result: IdempotencyEntry = serde_json::from_slice(&fs::read(path)?)?;
@@ -349,15 +395,20 @@ impl TaskStateStore {
         key: impl Into<String>,
         output_summary: impl Into<String>,
     ) -> Result<()> {
+        let _guard = self
+            .idempotency_lock
+            .lock()
+            .map_err(|_| WarkamError::StorageError("Idempotency lock poisoned".into()))?;
         let key = key.into();
-        atomic_write_json(
-            &self.operation_path(&key).with_extension("json"),
-            &IdempotencyEntry {
-                key,
-                output_summary: output_summary.into(),
-                recorded_at: Utc::now(),
-            },
-        )
+        let entry = IdempotencyEntry {
+            key: key.clone(),
+            output_summary: output_summary.into(),
+            recorded_at: Utc::now(),
+        };
+        atomic_write_json(&self.operation_path(&key).with_extension("json"), &entry)?;
+        let mut map = self.load_idempotency_map()?;
+        map.insert(key, entry);
+        atomic_write_json(&self.idempotency_path(), &map)
     }
 
     fn load_idempotency_map(&self) -> Result<HashMap<String, IdempotencyEntry>> {
@@ -420,7 +471,7 @@ pub fn default_storage_adapters() -> Vec<StorageAdapterDescriptor> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use warkam_core::{OperatingMode, TaskBudget};
+    use warkam_core::{EventSeverity, OperatingMode, TaskBudget};
 
     #[test]
     fn checkpoint_rollback_and_idempotency_work() {
@@ -457,11 +508,42 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn event_store_for_task_since_replays_newer_sequences() {
+        let dir = std::env::temp_dir().join(format!("warkam_evt_{}", uuid::Uuid::new_v4()));
+        let store = EventStore::open(dir.join("events.jsonl")).unwrap();
+        let task_id = TaskId::new();
+        for seq in 1..=5u64 {
+            let ev = ExecutionEvent::new(
+                Some(task_id.clone()),
+                EventSeverity::Info,
+                if seq % 2 == 0 {
+                    EventKind::WorkerProgress
+                } else {
+                    EventKind::WorkUnitCompleted
+                },
+                "test",
+                format!("event {seq}"),
+                serde_json::json!({ "seq": seq }),
+            )
+            .with_sequence(seq);
+            store.append(&ev).unwrap();
+        }
+        let replayed = store.for_task_since(&task_id, 3, 10).unwrap();
+        assert_eq!(replayed.len(), 2);
+        assert_eq!(replayed[0].sequence, 4);
+        assert_eq!(replayed[1].sequence, 5);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
 mod concurrency {
     use super::*;
+    use crate::blackboard::{ArtifactBlackboard, BlackboardArtifact};
+    use warkam_core::SquadId;
+
     #[test]
     fn claims_survive_reopen_and_independent_keys_survive_concurrency() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
@@ -492,5 +574,74 @@ mod concurrency {
             );
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_idempotency_and_cross_squad_conflict_detection() {
+        let root = std::env::temp_dir().join(format!("warkam_conc_{}", uuid::Uuid::new_v4()));
+        let store = TaskStateStore::open(&root).unwrap();
+        let handles: Vec<_> = (0..24)
+            .map(|idx| {
+                let s = store.clone();
+                std::thread::spawn(move || {
+                    s.record_idempotency(format!("unit_{idx}"), format!("ok_{idx}"))
+                        .unwrap();
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let reloaded = TaskStateStore::open(&root).unwrap();
+        for idx in 0..24 {
+            assert_eq!(
+                reloaded
+                    .check_idempotency(&format!("unit_{idx}"))
+                    .unwrap()
+                    .as_deref(),
+                Some(format!("ok_{idx}").as_str())
+            );
+        }
+        let idemp_map = reloaded.load_idempotency_map().unwrap();
+        assert_eq!(idemp_map.len(), 24);
+
+        let board = ArtifactBlackboard::open(&root).unwrap();
+        let task_id = TaskId::new();
+        let sq_a = SquadId::new();
+        let sq_b = SquadId::new();
+        let a1 = BlackboardArtifact::new(
+            task_id.clone(),
+            Some(sq_a.clone()),
+            None,
+            None,
+            "patch",
+            "squad A edit",
+            "fn a() {}",
+            vec!["crates/warkam-core/src/task.rs".into(), "src/a.rs".into()],
+            true,
+        );
+        let a2 = BlackboardArtifact::new(
+            task_id.clone(),
+            Some(sq_b.clone()),
+            None,
+            None,
+            "patch",
+            "squad B edit",
+            "fn b() {}",
+            vec![
+                "crates\\warkam-core\\src\\task.rs".into(),
+                "src/b.rs".into(),
+            ],
+            true,
+        );
+        board.publish(&a1).unwrap();
+        board.publish(&a2).unwrap();
+
+        let conflicts = board.detect_cross_squad_conflicts(&task_id).unwrap();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].path, "crates/warkam-core/src/task.rs");
+        assert_eq!(conflicts[0].squad_ids.len(), 2);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

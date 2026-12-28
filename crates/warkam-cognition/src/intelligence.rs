@@ -5,7 +5,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use warkam_core::{EpistemicStatus, Result};
+use warkam_core::{EpistemicStatus, ObserverDirective, Result, TaskId, TeamTier, WorkUnitId};
+
+use crate::agents::DividedWorkItem;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreativeIdea {
@@ -35,6 +37,31 @@ impl CreativeIntelligenceEngine {
             }
         }
         ideas
+    }
+
+    /// Converts creative ideas into parallel exploration work items for divided-team execution.
+    pub fn into_exploration_items(ideas: &[CreativeIdea]) -> Vec<DividedWorkItem> {
+        ideas
+            .iter()
+            .enumerate()
+            .map(|(idx, idea)| DividedWorkItem {
+                work_unit_id: WorkUnitId::new(),
+                squad_id: None,
+                label: format!("Explore creative branch #{}: {}", idx + 1, idea.title),
+                objective: format!(
+                    "Evaluate feasibility ({:.2}) and novelty ({:.2}) of '{}' combining [{}]",
+                    idea.feasibility_score,
+                    idea.novelty_score,
+                    idea.title,
+                    idea.combined_concepts.join(", ")
+                ),
+                capability_id: None,
+                allowed_tools: vec!["workspace.inspect".into()],
+                scoped_paths: Vec::new(),
+                token_budget: 1_500,
+                assigned_agent: None,
+            })
+            .collect()
     }
 }
 
@@ -105,6 +132,29 @@ impl ScientificResearchEngine {
             reproducible_protocol: "Fix model, seed/inputs, and hardware profile; run baseline vs WARKAM ablation; record raw evidence digests.".to_string(),
         }
     }
+
+    /// Converts competing hypotheses in a scientific study into parallel falsification work items.
+    pub fn into_parallel_work_items(study: &ScientificStudy) -> Vec<DividedWorkItem> {
+        study
+            .hypotheses
+            .iter()
+            .enumerate()
+            .map(|(idx, hyp)| DividedWorkItem {
+                work_unit_id: WorkUnitId::new(),
+                squad_id: None,
+                label: format!("Test hypothesis #{} for '{}'", idx + 1, study.question),
+                objective: format!(
+                    "Hypothesis: {}. Falsification protocol: {}",
+                    hyp.statement, hyp.falsification_test
+                ),
+                capability_id: None,
+                allowed_tools: vec!["workspace.inspect".into(), "math.eval".into()],
+                scoped_paths: Vec::new(),
+                token_budget: 2_000,
+                assigned_agent: None,
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,12 +164,83 @@ pub struct SyntheticSimulation {
     pub epistemic_status: EpistemicStatus,
 }
 
+/// Deterministic synthetic preview engine for evaluating Observer directives before applying them.
+#[derive(Debug, Clone, Default)]
+pub struct SyntheticSimulationEngine;
+
+impl SyntheticSimulationEngine {
+    pub fn preview_directive(
+        directive: &ObserverDirective,
+        active_workers: usize,
+        tokens_spent: u64,
+    ) -> SyntheticSimulation {
+        let outcome_summary = match directive {
+            ObserverDirective::ThrottleConcurrency {
+                max_workers,
+                max_local_inference,
+                reason,
+            } => format!(
+                "Projected worker reduction from {active_workers} to {} (local inference cap={max_local_inference}); lowers contention. Reason: {reason}",
+                (*max_workers).max(1)
+            ),
+            ObserverDirective::SwapModelTier {
+                target_tier,
+                escalate_effort,
+                reason,
+                ..
+            } => format!(
+                "Projected reasoning update to tier '{target_tier}' (zero-reload escalate_effort={escalate_effort}) at {tokens_spent} tokens spent. Reason: {reason}"
+            ),
+            ObserverDirective::PruneBranch {
+                work_unit_id,
+                reason,
+                ..
+            } => format!(
+                "Projected cancellation and drain of work unit '{}' preserving completed sibling nodes. Reason: {reason}",
+                work_unit_id.as_str()
+            ),
+            ObserverDirective::ReassignUnit {
+                work_unit_id,
+                reason,
+                ..
+            } => format!(
+                "Projected reassignment of stalled unit '{}' to fresh worker context. Reason: {reason}",
+                work_unit_id.as_str()
+            ),
+            ObserverDirective::ResolveConflict {
+                conflicting_paths,
+                reason,
+                ..
+            } => format!(
+                "Projected conflict resolution barrier across {} overlapping path(s). Reason: {reason}",
+                conflicting_paths.len()
+            ),
+            ObserverDirective::RequestHumanApproval {
+                action_summary,
+                reason,
+                ..
+            } => format!(
+                "Projected pause into AwaitingAuthorization for '{action_summary}'. Reason: {reason}"
+            ),
+        };
+        SyntheticSimulation {
+            scenario: format!("directive_preview:{}", directive.kind_label()),
+            outcome_summary,
+            epistemic_status: EpistemicStatus::SyntheticOutput,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersonalObjective {
     pub id: String,
     pub title: String,
     pub active: bool,
     pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub preferred_tier: Option<TeamTier>,
+    #[serde(default)]
+    pub last_task_id: Option<TaskId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -128,6 +249,10 @@ pub struct ScheduledTask {
     pub trigger: String,
     pub objective: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub preferred_tier: Option<TeamTier>,
+    #[serde(default)]
+    pub last_task_id: Option<TaskId>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -176,6 +301,8 @@ impl PersonalIntelligenceStore {
             title: title.into(),
             active: true,
             updated_at: Utc::now(),
+            preferred_tier: None,
+            last_task_id: None,
         };
         self.state.objectives.push(obj.clone());
         self.persist()?;
@@ -200,6 +327,8 @@ impl PersonalIntelligenceStore {
             trigger: trigger.into(),
             objective: objective.into(),
             enabled: true,
+            preferred_tier: None,
+            last_task_id: None,
         };
         self.state.schedules.push(task.clone());
         self.persist()?;
@@ -242,8 +371,10 @@ impl PersonalIntelligenceStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::DynamicAgentFactory;
-    use warkam_core::{AgentLifecycleState, ReasoningStrategy, RoleSynthesisKind};
+    use crate::agents::{DynamicAgentFactory, ExecutionPlanner};
+    use warkam_core::{
+        AgentLifecycleState, ReasoningStrategy, RoleSynthesisKind, SquadId, SquadSpec,
+    };
 
     #[test]
     fn agent_fusion_and_personal_store_persistence_work() {
@@ -273,6 +404,46 @@ mod tests {
         assert_eq!(copy.state, AgentLifecycleState::Suspended);
         DynamicAgentFactory::resume(&mut copy);
         assert_eq!(copy.state, AgentLifecycleState::Active);
+
+        let study = ScientificResearchEngine::draft_study("Does prefix caching lower latency?");
+        let mut items = ScientificResearchEngine::into_parallel_work_items(&study);
+        let sq = SquadId::new();
+        for item in &mut items {
+            item.squad_id = Some(sq.clone());
+        }
+        let graph = ExecutionPlanner::build_divided_graph(
+            "tsk_demo",
+            1,
+            TeamTier::BigGroup,
+            vec![SquadSpec {
+                id: sq,
+                name: "Research Squad".into(),
+                lead_agent_id: None,
+                worker_agent_ids: vec![],
+                work_unit_ids: items.iter().map(|i| i.work_unit_id.clone()).collect(),
+                system_prefix: "Shared prefix".into(),
+                token_budget: 4_000,
+                tokens_spent: 0,
+            }],
+            &items,
+        );
+        assert!(graph.nodes.iter().any(|n| n.kind == "squad_fusion"));
+        assert!(graph
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "work_unit")
+            .all(|n| n.depends_on == vec!["n_knowledge".to_string()]));
+
+        let preview = SyntheticSimulationEngine::preview_directive(
+            &ObserverDirective::ThrottleConcurrency {
+                max_workers: 2,
+                max_local_inference: 1,
+                reason: "ram ceiling".into(),
+            },
+            4,
+            1200,
+        );
+        assert_eq!(preview.epistemic_status, EpistemicStatus::SyntheticOutput);
 
         let dir = std::env::temp_dir().join(format!(
             "warkam_cog_{}",

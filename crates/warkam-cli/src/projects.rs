@@ -15,7 +15,7 @@ use warkam_core::{Result, WarkamConfig, WarkamError};
 use warkam_kernel::WarkamKernel;
 use warkam_security::EmergencyStop;
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Projects {
     base: (SharedKernel, Live),
     config: WarkamConfig,
@@ -51,7 +51,7 @@ impl Projects {
         Ok(path)
     }
 
-    async fn select(&self, name: &str) -> Result<(SharedKernel, Live)> {
+    pub async fn select(&self, name: &str) -> Result<(SharedKernel, Live)> {
         if name == "default" {
             return Ok(self.base.clone());
         }
@@ -96,10 +96,15 @@ pub async fn scope(State(projects): State<Projects>, mut req: Request, next: Nex
     if req.uri().path().ends_with("/stream") {
         if let Some(q) = req.uri().query() {
             for field in q.split('&') {
+                if field.is_empty() {
+                    continue;
+                }
                 if let Some(value) = field.strip_prefix("project=") {
                     if query_name.replace(value).is_some() || header.is_some_and(|h| h != value) {
                         return StatusCode::BAD_REQUEST.into_response();
                     }
+                } else if field.starts_with("after_sequence=") {
+                    // Handled by the SSE stream handler.
                 } else {
                     return StatusCode::BAD_REQUEST.into_response();
                 }
@@ -137,7 +142,7 @@ pub async fn list(Extension(projects): Extension<Projects>) -> ApiResult {
     Ok((StatusCode::OK, Json(json!({"names": names}))))
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct Name {
     name: String,
 }

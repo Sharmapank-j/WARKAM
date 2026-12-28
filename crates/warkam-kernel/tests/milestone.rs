@@ -189,6 +189,7 @@ impl InferenceAdapter for CustomStubAdapter {
             is_deterministic: true,
             latency_ms: 1,
             estimated_cost_usd: 0.0,
+            tokens_used: 16,
             notes: vec!["stub-adapter".into()],
         })
     }
@@ -352,6 +353,9 @@ async fn slice2_provider_registry_and_trait_seams_work() {
         args: serde_json::json!({ "expr": "6 * 7" }),
         timeout_ms: 2000,
         network_allowed: false,
+        squad_id: None,
+        work_unit_id: None,
+        working_dir: None,
     }) else {
         panic!("sandbox execution failed");
     };

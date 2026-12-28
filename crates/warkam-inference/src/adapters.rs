@@ -1,6 +1,6 @@
 //! Inference provider adapters: Deterministic, Ollama (real HTTP), OpenAI-compat (real HTTP),
-//! PocketNPU (real HTTP OpenAI-server + CLI GGUF adapter), and interface-only stubs for
-//! llama.cpp native, MLC LLM, and Distributed nodes.
+//! PocketNPU (real HTTP OpenAI-server + CLI GGUF adapter), configurable DistributedNodeAdapter,
+//! and interface-only stubs for llama.cpp native and MLC LLM.
 
 use async_trait::async_trait;
 use serde_json::json;
@@ -10,12 +10,57 @@ use warkam_core::{ImplementationStatus, PocketNpuAuditStatus, Result, WarkamErro
 
 use crate::gateway::{
     InferenceAdapter, InferenceRequest, InferenceResponse, ModelCapabilityKind, ProviderDescriptor,
+    ReasoningEffort,
 };
 use crate::http::http_request;
 use crate::math::eval_math_expression;
 
+const DEFAULT_SYSTEM_PROMPT: &str = "You are warkam, a helpful, concise, local-first universal AI workspace assistant. Respond naturally to greetings and conversational messages without echoing bracketed context tags. When verified tool outputs are supplied, stay strictly faithful to their exact values.";
+
 fn is_loopback(endpoint: &str) -> bool {
     crate::http::parse_http_url(endpoint).is_ok_and(|(_, _, _, local)| local)
+}
+
+fn build_system_message(req: &InferenceRequest) -> String {
+    match req.system_prefix.as_deref() {
+        Some(prefix) if !prefix.trim().is_empty() => format!("{prefix}\n\n{DEFAULT_SYSTEM_PROMPT}"),
+        _ => DEFAULT_SYSTEM_PROMPT.to_string(),
+    }
+}
+
+fn compose_prefixed_prompt(req: &InferenceRequest) -> String {
+    match req.system_prefix.as_deref() {
+        Some(prefix) if !prefix.trim().is_empty() => format!("{prefix}\n\n{}", req.prompt),
+        _ => req.prompt.clone(),
+    }
+}
+
+fn extract_openai_tokens(
+    val: &serde_json::Value,
+    fallback_input: &str,
+    fallback_output: &str,
+) -> u64 {
+    val.get("usage")
+        .and_then(|u| u.get("total_tokens"))
+        .and_then(|v| v.as_u64())
+        .or_else(|| {
+            let p = val
+                .get("usage")
+                .and_then(|u| u.get("prompt_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let c = val
+                .get("usage")
+                .and_then(|u| u.get("completion_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let sum = p.saturating_add(c);
+            (sum > 0).then_some(sum)
+        })
+        .unwrap_or_else(|| {
+            InferenceResponse::estimate_tokens(fallback_input)
+                .saturating_add(InferenceResponse::estimate_tokens(fallback_output))
+        })
 }
 
 /// Always-available deterministic offline engine (never misrepresented as a neural LLM).
@@ -54,7 +99,6 @@ impl InferenceAdapter for DeterministicEngine {
         let start = Instant::now();
         let trimmed = req.objective.trim();
 
-        // Check for an explicit arithmetic expression (`calculate ...` or `compute ...`).
         let lower = trimmed.to_lowercase();
         let plain = lower
             .trim_matches(|c: char| matches!(c, '!' | '.' | ',' | '?' | ' '))
@@ -104,6 +148,9 @@ impl InferenceAdapter for DeterministicEngine {
             )
         };
 
+        let tokens_used = InferenceResponse::estimate_tokens(&req.prompt)
+            .saturating_add(InferenceResponse::estimate_tokens(&output_text));
+
         Ok(InferenceResponse {
             provider_id: "deterministic-local".to_string(),
             model_name: "warkam-deterministic-v0.1".to_string(),
@@ -111,7 +158,11 @@ impl InferenceAdapter for DeterministicEngine {
             is_deterministic: true,
             latency_ms: start.elapsed().as_millis() as u64,
             estimated_cost_usd: 0.0,
-            notes: vec!["deterministic-first local engine active".to_string()],
+            tokens_used,
+            notes: vec![
+                "deterministic-first local engine active".to_string(),
+                format!("effort={}", req.reasoning_effort.as_str()),
+            ],
         })
     }
 }
@@ -205,29 +256,33 @@ impl InferenceAdapter for OllamaAdapter {
     async fn infer(&self, req: &InferenceRequest) -> Result<InferenceResponse> {
         let start = Instant::now();
         let url = format!("{}/api/chat", self.endpoint);
+        let system_content = build_system_message(req);
+        let enable_think = matches!(
+            req.reasoning_effort,
+            ReasoningEffort::High | ReasoningEffort::XHigh
+        );
         let payload = json!({
             "model": self.model_name,
             "stream": false,
+            "think": enable_think,
             "options": {
                 "num_predict": req.max_tokens,
                 "temperature": req.temperature,
             },
             "messages": [
-                {
-                    "role": "system",
-                    "content": "You are warkam, a helpful, concise, local-first universal AI workspace assistant. Respond naturally to greetings and conversational messages without echoing bracketed context tags. When verified tool outputs are supplied, stay strictly faithful to their exact values."
-                },
+                {"role": "system", "content": system_content},
                 {"role": "user", "content": req.prompt}
             ]
         })
         .to_string();
+        let timeout_ms = req.reasoning_effort.timeout_ms(120_000);
         let (status, body) = http_request(
             "POST",
             &url,
             Some(&payload),
             None,
             self.offline_only,
-            120_000,
+            timeout_ms,
         )
         .await?;
         if status != 200 {
@@ -248,6 +303,17 @@ impl InferenceAdapter for OllamaAdapter {
                 "Expected a nonempty reply from the selected Ollama model".into(),
             ));
         }
+        let prompt_tokens = val
+            .get("prompt_eval_count")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let eval_tokens = val.get("eval_count").and_then(|v| v.as_u64()).unwrap_or(0);
+        let tokens_used = if prompt_tokens + eval_tokens > 0 {
+            prompt_tokens.saturating_add(eval_tokens)
+        } else {
+            InferenceResponse::estimate_tokens(&req.prompt)
+                .saturating_add(InferenceResponse::estimate_tokens(&content))
+        };
         Ok(InferenceResponse {
             provider_id: "ollama-local".to_string(),
             model_name: self.model_name.clone(),
@@ -255,7 +321,11 @@ impl InferenceAdapter for OllamaAdapter {
             is_deterministic: false,
             latency_ms: start.elapsed().as_millis() as u64,
             estimated_cost_usd: 0.0,
-            notes: vec!["ollama local inference".to_string()],
+            tokens_used,
+            notes: vec![
+                "ollama local inference".to_string(),
+                format!("effort={}", req.reasoning_effort.as_str()),
+            ],
         })
     }
 }
@@ -343,20 +413,29 @@ impl InferenceAdapter for OpenAiCompatAdapter {
             .api_key_env
             .as_deref()
             .and_then(|var| std::env::var(var).ok());
+        let mut messages = Vec::new();
+        if let Some(prefix) = req.system_prefix.as_deref() {
+            if !prefix.trim().is_empty() {
+                messages.push(json!({"role": "system", "content": prefix}));
+            }
+        }
+        messages.push(json!({"role": "user", "content": req.prompt}));
         let payload = json!({
             "model": self.model_name,
-            "messages": [{"role": "user", "content": req.prompt}],
+            "messages": messages,
             "temperature": req.temperature,
-            "max_tokens": req.max_tokens
+            "max_tokens": req.max_tokens,
+            "reasoning_effort": req.reasoning_effort.as_str(),
         })
         .to_string();
+        let timeout_ms = req.reasoning_effort.timeout_ms(30_000);
         let (status, body) = http_request(
             "POST",
             &url,
             Some(&payload),
             key.as_deref(),
             self.offline_only,
-            30_000,
+            timeout_ms,
         )
         .await?;
         if status != 200 {
@@ -374,6 +453,7 @@ impl InferenceAdapter for OpenAiCompatAdapter {
             .and_then(|t| t.as_str())
             .unwrap_or("")
             .to_string();
+        let tokens_used = extract_openai_tokens(&val, &req.prompt, &content);
         Ok(InferenceResponse {
             provider_id: "openai-compat".to_string(),
             model_name: self.model_name.clone(),
@@ -381,7 +461,11 @@ impl InferenceAdapter for OpenAiCompatAdapter {
             is_deterministic: false,
             latency_ms: start.elapsed().as_millis() as u64,
             estimated_cost_usd: if self.is_local { 0.0 } else { 0.002 },
-            notes: vec!["openai-compatible inference".to_string()],
+            tokens_used,
+            notes: vec![
+                "openai-compatible inference".to_string(),
+                format!("effort={}", req.reasoning_effort.as_str()),
+            ],
         })
     }
 }
@@ -473,7 +557,6 @@ impl PocketNpuAdapter {
                 http_request("GET", &url, None, token.as_deref(), self.offline_only, 800).await
             {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
-                    // Identify PocketNPU /health specifically so unrelated services on :8080 are ignored.
                     let is_pocketnpu = val.get("status").and_then(|v| v.as_str()) == Some("ok")
                         && val.get("hybrid_moe").is_some()
                         && val.get("thermal_regime").is_some();
@@ -550,6 +633,7 @@ impl InferenceAdapter for PocketNpuAdapter {
 
     async fn infer(&self, req: &InferenceRequest) -> Result<InferenceResponse> {
         let start = Instant::now();
+        let timeout_ms = req.reasoning_effort.timeout_ms(120_000);
         if self.http_ready {
             if let Some(ep) = &self.endpoint {
                 let url = format!("{ep}/v1/chat/completions");
@@ -558,11 +642,19 @@ impl InferenceAdapter for PocketNpuAdapter {
                     .as_deref()
                     .and_then(|k| std::env::var(k).ok())
                     .filter(|v| !v.trim().is_empty());
+                let mut messages = Vec::new();
+                if let Some(prefix) = req.system_prefix.as_deref() {
+                    if !prefix.trim().is_empty() {
+                        messages.push(json!({"role": "system", "content": prefix}));
+                    }
+                }
+                messages.push(json!({"role": "user", "content": req.prompt}));
                 let payload = json!({
                     "model": self.model_name,
-                    "messages": [{"role": "user", "content": req.prompt}],
+                    "messages": messages,
                     "max_tokens": req.max_tokens,
                     "temperature": req.temperature,
+                    "reasoning_effort": req.reasoning_effort.as_str(),
                     "stream": false
                 })
                 .to_string();
@@ -572,7 +664,7 @@ impl InferenceAdapter for PocketNpuAdapter {
                     Some(&payload),
                     token.as_deref(),
                     self.offline_only,
-                    120_000,
+                    timeout_ms,
                 )
                 .await?;
                 if status != 200 {
@@ -590,7 +682,11 @@ impl InferenceAdapter for PocketNpuAdapter {
                     .and_then(|t| t.as_str())
                     .unwrap_or("")
                     .to_string();
-                let mut notes = vec!["pocketnpu http inference".to_string()];
+                let tokens_used = extract_openai_tokens(&val, &req.prompt, &content);
+                let mut notes = vec![
+                    "pocketnpu http inference".to_string(),
+                    format!("effort={}", req.reasoning_effort.as_str()),
+                ];
                 if let Some(p) = val.get("pocketnpu") {
                     if let Some(tps) = p.get("decode_tok_per_sec").and_then(|v| v.as_f64()) {
                         notes.push(format!("decode_tok_per_sec={tps:.2}"));
@@ -606,6 +702,7 @@ impl InferenceAdapter for PocketNpuAdapter {
                     is_deterministic: false,
                     latency_ms: start.elapsed().as_millis() as u64,
                     estimated_cost_usd: 0.0,
+                    tokens_used,
                     notes,
                 });
             }
@@ -613,23 +710,24 @@ impl InferenceAdapter for PocketNpuAdapter {
 
         if self.cli_ready {
             if let (Some(bin), Some(model)) = (&self.binary_path, &self.model_path) {
+                let composed_prompt = compose_prefixed_prompt(req);
                 let mut cmd = tokio::process::Command::new(bin);
                 cmd.kill_on_drop(true)
                     .arg("run")
                     .arg("--model")
                     .arg(model)
                     .arg("--prompt")
-                    .arg(&req.prompt)
+                    .arg(&composed_prompt)
                     .arg("--max-tokens")
                     .arg(req.max_tokens.to_string())
                     .arg("--temp")
                     .arg(format!("{:.3}", req.temperature))
                     .arg("--json");
-                let output = tokio::time::timeout(Duration::from_secs(120), cmd.output())
+                let output = tokio::time::timeout(Duration::from_millis(timeout_ms), cmd.output())
                     .await
                     .map_err(|_| WarkamError::InferenceError {
                         provider: "pocketnpu".to_string(),
-                        message: "pocketnpu CLI timed out after 120s".to_string(),
+                        message: format!("pocketnpu CLI timed out after {timeout_ms}ms"),
                     })?
                     .map_err(|e| WarkamError::InferenceError {
                         provider: "pocketnpu".to_string(),
@@ -649,7 +747,17 @@ impl InferenceAdapter for PocketNpuAdapter {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                let mut notes = vec!["pocketnpu cli inference".to_string()];
+                let tokens_used = val
+                    .get("tokens_generated")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or_else(|| {
+                        InferenceResponse::estimate_tokens(&composed_prompt)
+                            .saturating_add(InferenceResponse::estimate_tokens(&text))
+                    });
+                let mut notes = vec![
+                    "pocketnpu cli inference".to_string(),
+                    format!("effort={}", req.reasoning_effort.as_str()),
+                ];
                 if let Some(tps) = val.get("decode_tok_per_sec").and_then(|v| v.as_f64()) {
                     notes.push(format!("decode_tok_per_sec={tps:.2}"));
                 }
@@ -660,6 +768,7 @@ impl InferenceAdapter for PocketNpuAdapter {
                     is_deterministic: false,
                     latency_ms: start.elapsed().as_millis() as u64,
                     estimated_cost_usd: 0.0,
+                    tokens_used,
                     notes,
                 });
             }
@@ -669,6 +778,103 @@ impl InferenceAdapter for PocketNpuAdapter {
             provider: "pocketnpu".to_string(),
             message: "PocketNPU is audited (v0.1.1) and wired, but no running `pocketnpu serve` HTTP instance or WARKAM_POCKETNPU_BIN + WARKAM_POCKETNPU_MODEL was detected".to_string(),
         })
+    }
+}
+
+/// Configurable distributed peer inference adapter (Default remains honest `InterfaceOnly`).
+#[derive(Debug, Clone, Default)]
+pub struct DistributedNodeAdapter {
+    pub endpoint: Option<String>,
+    pub model_name: String,
+    pub offline_only: bool,
+}
+
+impl DistributedNodeAdapter {
+    pub fn with_endpoint(
+        endpoint: impl Into<String>,
+        model_name: impl Into<String>,
+        offline_only: bool,
+    ) -> Self {
+        let ep = endpoint.into().trim_end_matches('/').to_string();
+        Self {
+            endpoint: (!ep.is_empty()).then_some(ep),
+            model_name: model_name.into(),
+            offline_only,
+        }
+    }
+}
+
+#[async_trait]
+impl InferenceAdapter for DistributedNodeAdapter {
+    fn descriptor(&self) -> ProviderDescriptor {
+        let Some(ep) = &self.endpoint else {
+            return ProviderDescriptor {
+                id: "distributed-node".to_string(),
+                display_name: "Distributed Inference Node (UltraLink)".to_string(),
+                status: ImplementationStatus::InterfaceOnly,
+                local: true,
+                requires_network: false,
+                privacy_preserving: true,
+                cost_per_1k_tokens_usd: 0.0,
+                estimated_vram_mb: 0,
+                estimated_latency_ms: 0,
+                relative_accuracy: 0.0,
+                energy_score: 0.0,
+                supported_capabilities: vec![ModelCapabilityKind::Language],
+                model_name: "unconfigured".to_string(),
+                available: false,
+                notes: "Interface only: pending authenticated peer discovery and workload partition verification".to_string(),
+            };
+        };
+        let local = is_loopback(ep);
+        ProviderDescriptor {
+            id: "distributed-node".to_string(),
+            display_name: "Distributed Inference Node (UltraLink)".to_string(),
+            status: ImplementationStatus::Experimental,
+            local,
+            requires_network: !local,
+            privacy_preserving: true,
+            cost_per_1k_tokens_usd: 0.0,
+            estimated_vram_mb: 0,
+            estimated_latency_ms: 1_100,
+            relative_accuracy: 0.84,
+            energy_score: 0.8,
+            supported_capabilities: vec![
+                ModelCapabilityKind::Language,
+                ModelCapabilityKind::Reasoning,
+                ModelCapabilityKind::Coding,
+            ],
+            model_name: if self.model_name.is_empty() {
+                "peer-default".to_string()
+            } else {
+                self.model_name.clone()
+            },
+            available: !self.offline_only || local,
+            notes: format!("Configured UltraLink peer endpoint: {ep}"),
+        }
+    }
+
+    async fn infer(&self, req: &InferenceRequest) -> Result<InferenceResponse> {
+        let Some(ep) = &self.endpoint else {
+            return Err(WarkamError::NotImplemented {
+                capability: "distributed-node".to_string(),
+                reason: "Interface only: pending authenticated peer discovery and workload partition verification".to_string(),
+            });
+        };
+        let delegate = OpenAiCompatAdapter::new(
+            ep.clone(),
+            if self.model_name.is_empty() {
+                "peer-default".to_string()
+            } else {
+                self.model_name.clone()
+            },
+            Some("WARKAM_ULTRALINK_TOKEN".to_string()),
+            self.offline_only,
+        );
+        let mut resp = delegate.infer(req).await?;
+        resp.provider_id = "distributed-node".to_string();
+        resp.notes.push("ultralink distributed peer".to_string());
+        Ok(resp)
     }
 }
 
@@ -722,13 +928,6 @@ define_interface_stub_adapter!(
     "MLC LLM Adapter",
     "unconfigured",
     "Interface only: planned mobile/GPU compilation adapter"
-);
-define_interface_stub_adapter!(
-    DistributedNodeAdapter,
-    "distributed-node",
-    "Distributed Inference Node (UltraLink)",
-    "unconfigured",
-    "Interface only: pending authenticated peer discovery and workload partition verification"
 );
 
 #[cfg(test)]
@@ -787,6 +986,11 @@ mod tests {
                             "message": { "role": "assistant", "content": "PocketNPU mock verified reply" },
                             "finish_reason": "stop"
                         }],
+                        "usage": {
+                            "prompt_tokens": 12,
+                            "completion_tokens": 9,
+                            "total_tokens": 21
+                        },
                         "pocketnpu": {
                             "decode_tok_per_sec": 27.4,
                             "thermal_regime": "normal"
@@ -820,6 +1024,9 @@ mod tests {
                 required_capability: ModelCapabilityKind::Language,
                 max_tokens: 32,
                 temperature: 0.0,
+                reasoning_effort: ReasoningEffort::High,
+                system_prefix: Some("Squad prefix".into()),
+                ..InferenceRequest::default()
             })
             .await;
         let _ = server.await;
@@ -828,6 +1035,7 @@ mod tests {
             assert_eq!(ok.provider_id, "pocketnpu");
             assert_eq!(ok.output_text, "PocketNPU mock verified reply");
             assert_eq!(ok.estimated_cost_usd, 0.0);
+            assert_eq!(ok.tokens_used, 21);
         }
     }
 
@@ -842,12 +1050,14 @@ mod tests {
                 required_capability: ModelCapabilityKind::Language,
                 max_tokens: 64,
                 temperature: 0.2,
+                ..InferenceRequest::default()
             })
             .await
         else {
             panic!("deterministic greeting should succeed");
         };
         assert!(resp.is_deterministic);
+        assert!(resp.tokens_used > 0);
         assert!(resp.output_text.starts_with("Hi!"));
         assert!(resp.output_text.contains("deterministic-local fallback"));
         assert!(!resp.output_text.contains("pull a local Ollama model"));

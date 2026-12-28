@@ -298,6 +298,11 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         .route("/api/tasks/{id}/rollback", post(api_rollback_task))
         .route("/api/tasks/{id}/cancel", post(crate::live::cancel))
         .route("/api/tasks/{id}/stream", get(crate::live::stream))
+        .route(
+            "/api/tasks/{id}/directives",
+            post(crate::live::inject_directive),
+        )
+        .route("/api/tasks/{id}/blackboard", get(crate::live::blackboard))
         .route("/api/memory", get(api_list_memory).post(api_add_memory))
         .route("/api/memory/{id}", delete(api_delete_memory))
         .route("/api/knowledge", get(api_knowledge).post(api_add_knowledge))
@@ -570,7 +575,7 @@ async fn api_task_trace(Extension(kernel): Extension<Live>, Path(id): Path<Strin
     let offset = total.saturating_sub(100);
     let events = kernel
         .events
-        .for_task_since(&id, offset, total - offset)
+        .for_task_since(&id, offset as u64, total - offset)
         .map_err(err_response)?;
     let plan = events
         .iter()
@@ -581,7 +586,14 @@ async fn api_task_trace(Extension(kernel): Extension<Live>, Path(id): Path<Strin
         .enumerate()
         .rev()
         .take(100)
-        .map(|(index, e)| crate::live::step(offset + index + 1, e))
+        .map(|(index, e)| {
+            let seq = if e.sequence > 0 {
+                e.sequence
+            } else {
+                (offset + index + 1) as u64
+            };
+            crate::live::step(seq, e)
+        })
         .collect();
     Ok((
         StatusCode::OK,
@@ -1159,6 +1171,7 @@ async fn load_local_model(
         required_capability: ModelCapabilityKind::Language,
         max_tokens: 8,
         temperature: 0.0,
+        ..InferenceRequest::default()
     };
     let reply = tokio::select! {
         result = async {let _permit=warkam_kernel::inference_permit().await?; adapter.infer(&probe).await} => result.map_err(err_response)?,

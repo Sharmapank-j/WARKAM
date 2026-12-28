@@ -7,13 +7,19 @@ export type Milestone = {
   model?: string;
   calls?: number;
   limit?: number;
+  message?: string;
+  squad_id?: string;
+  work_unit_id?: string;
+  payload?: Record<string, unknown>;
 };
 
 export async function followTask(id: string, signal: AbortSignal, update: (step: Milestone) => void) {
   let cursor = 0;
   for (let retries = 0; !signal.aborted; retries++) {
     try {
-      const response = await fetch("/api/tasks/" + encodeURIComponent(id) + "/stream", {
+      const qs = new URLSearchParams({ project });
+      if (cursor > 0) qs.set("after_sequence", String(cursor));
+      const response = await fetch(`/api/tasks/${encodeURIComponent(id)}/stream?${qs.toString()}`, {
         signal, cache: "no-store",
         headers: {"X-Warkam-Project":project, "Last-Event-ID":String(cursor), Accept:"text/event-stream"},
       });
@@ -38,7 +44,6 @@ export async function followTask(id: string, signal: AbortSignal, update: (step:
               return await warkamApi.task(id);
             }
             if (!Number.isSafeInteger(data.sequence) || data.sequence <= cursor) continue;
-            if (data.sequence !== cursor + 1) throw new Error("Gap in event sequence");
             cursor = data.sequence;
             update(data);
           }

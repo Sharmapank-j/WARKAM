@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 tokio.workspace = true
+tokio-util.workspace = true
 warkam-core.workspace = true
 warkam-security.workspace = true
 warkam-state.workspace = true

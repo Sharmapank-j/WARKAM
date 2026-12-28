@@ -1,13 +1,18 @@
 //! Objective & Expectation Intelligence (5) and Adaptive Harness Compiler (4).
 
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use warkam_cognition::{DynamicAgentFactory, ExecutionPlanner, IntelligentReasoningRouter};
+use warkam_cognition::{
+    DividedWorkItem, DynamicAgentFactory, ExecutionPlanner, IntelligentReasoningRouter,
+};
 use warkam_core::{
-    AcceptanceCriterion, AgentSpec, DomainPolicyKind, ExecutionGraph, ObserverConfig,
-    OperatingMode, PermissionScope, ReasoningStrategy, Requirement, ResourceSnapshot, RiskLevel,
+    AcceptanceCriterion, AgentRole, AgentSpec, DirectiveId, DirectiveRecord, DomainPolicyKind,
+    ExecutionGraph, NodeStatus, ObserverConfig, ObserverDirective, OperatingMode, PermissionScope,
+    ReasoningStrategy, Requirement, ResourceProfile, ResourceSnapshot, RiskLevel,
+    RoleSynthesisKind, SquadId, SquadSpec, TeamTier, WorkUnitId,
 };
 use warkam_observer::UniversalVerificationEngine;
-use warkam_resources::{ElasticIntelligenceEngine, ElasticPlan};
+use warkam_resources::{ElasticIntelligenceEngine, ElasticPlan, ModelTier};
 use warkam_security::{RiskAssessment, RiskEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,7 +264,8 @@ impl ObjectiveIntelligence {
         if disciplines.len() > 1 {
             acceptance_criteria.push(AcceptanceCriterion {
                 id: "ac_fusion".into(),
-                description: "Multidisciplinary fusion brief identifies shared constraints & tensions".into(),
+                description:
+                    "Multidisciplinary fusion brief identifies shared constraints & tensions".into(),
                 verification_method: "fusion_integrity_check".into(),
                 verified: false,
                 evidence_id: None,
@@ -319,6 +325,10 @@ pub struct CompiledHarness {
     pub execution_graph: ExecutionGraph,
     pub verification_requirements: Vec<String>,
     pub missing_capabilities: Vec<String>,
+    #[serde(default)]
+    pub team_tier: TeamTier,
+    #[serde(default)]
+    pub squads: Vec<SquadSpec>,
 }
 
 /// Compiles and live-recompiles per-objective execution topology.
@@ -326,6 +336,133 @@ pub struct CompiledHarness {
 pub struct AdaptiveHarnessCompiler;
 
 impl AdaptiveHarnessCompiler {
+    /// Selects the active team tier while strictly enforcing hardware and ResourceSaver envelopes.
+    pub fn select_team_tier(
+        profile: &ObjectiveProfile,
+        plan: &ElasticPlan,
+        mode: OperatingMode,
+        preferred_tier: Option<TeamTier>,
+    ) -> TeamTier {
+        if mode == OperatingMode::ResourceSaver
+            || plan.resource_profile == ResourceProfile::Critical
+            || plan.max_parallel_workers <= 1
+        {
+            return TeamTier::SmallGroup;
+        }
+        let ceiling = plan.recommended_team_tier;
+        let desired = preferred_tier.unwrap_or({
+            if profile.disciplines.len() >= 4 && profile.complexity >= 4 {
+                TeamTier::HugeTeam
+            } else if profile.disciplines.len() >= 2 || profile.complexity >= 3 {
+                TeamTier::BigGroup
+            } else {
+                TeamTier::SmallGroup
+            }
+        });
+        desired.min(ceiling)
+    }
+
+    /// Partitions work items into squads with byte-identical `system_prefix` per squad
+    /// to maximize local KV-cache prefix reuse.
+    pub fn partition_squads(
+        profile: &ObjectiveProfile,
+        plan: &ElasticPlan,
+        team_tier: TeamTier,
+        agents: &mut Vec<AgentSpec>,
+    ) -> (Vec<SquadSpec>, Vec<DividedWorkItem>) {
+        if plan.max_parallel_workers <= 1 || profile.disciplines.len() <= 1 {
+            return (Vec::new(), Vec::new());
+        }
+
+        let max_squads = match team_tier {
+            TeamTier::SmallGroup => 1,
+            TeamTier::BigGroup => 2,
+            TeamTier::HugeTeam => 4,
+        }
+        .min(plan.max_parallel_workers.max(1));
+
+        let disciplines = &profile.disciplines;
+        let squad_count = max_squads.min(disciplines.len()).max(1);
+        let chunk_size = disciplines.len().div_ceil(squad_count);
+        let mut squads = Vec::new();
+        let mut work_items = Vec::new();
+
+        for (sq_idx, chunk) in disciplines.chunks(chunk_size).enumerate() {
+            let squad_id = SquadId::new();
+            let squad_name = format!("squad_{}", sq_idx + 1);
+            // Byte-identical prefix shared across all workers in this squad for KV-cache reuse.
+            let system_prefix = format!(
+                "WARKAM::SQUAD={squad_name}::POLICY={:?}::OBJECTIVE={}",
+                profile.domain_policy,
+                profile.objective.trim()
+            );
+
+            let lead = DynamicAgentFactory::create_scoped(
+                format!("{squad_name}_lead"),
+                chunk.to_vec(),
+                RoleSynthesisKind::ParallelCollaboration,
+                vec![ReasoningStrategy::CriticalEvaluation],
+                AgentRole::SquadLead,
+                Some(squad_id.clone()),
+                None,
+                profile.inferred_capabilities.clone(),
+                Vec::new(),
+                (plan.per_worker_context_bytes as u64).saturating_mul(2),
+            );
+            let lead_id = lead.id.clone();
+            agents.push(lead);
+
+            let mut worker_ids = Vec::new();
+            let mut work_unit_ids = Vec::new();
+            for (unit_idx, disc) in chunk.iter().enumerate() {
+                let work_unit_id = WorkUnitId::new();
+                let worker = DynamicAgentFactory::create_scoped(
+                    format!("{squad_name}_worker_{disc}"),
+                    vec![disc.clone()],
+                    RoleSynthesisKind::SingleSpecialist,
+                    vec![ReasoningStrategy::ConstraintBased],
+                    AgentRole::Worker,
+                    Some(squad_id.clone()),
+                    Some(lead_id.clone()),
+                    profile.inferred_capabilities.clone(),
+                    vec![format!("squads/{squad_name}/unit_{unit_idx}")],
+                    plan.per_worker_context_bytes as u64,
+                );
+                worker_ids.push(worker.id.clone());
+                work_unit_ids.push(work_unit_id.clone());
+                work_items.push(DividedWorkItem {
+                    work_unit_id,
+                    squad_id: Some(squad_id.clone()),
+                    label: format!("Analyze {disc} constraints"),
+                    objective: format!(
+                        "Analyze {disc} constraints for {}",
+                        profile.objective.trim()
+                    ),
+                    capability_id: None,
+                    assigned_agent: Some(worker.id.clone()),
+                    allowed_tools: worker.allowed_tools.clone(),
+                    scoped_paths: worker.scoped_paths.clone(),
+                    token_budget: worker.token_budget,
+                });
+                agents.push(worker);
+            }
+
+            squads.push(SquadSpec {
+                id: squad_id,
+                name: squad_name,
+                lead_agent_id: Some(lead_id),
+                worker_agent_ids: worker_ids,
+                work_unit_ids,
+                system_prefix,
+                token_budget: (plan.per_worker_context_bytes as u64)
+                    .saturating_mul(chunk.len() as u64 + 1),
+                tokens_spent: 0,
+            });
+        }
+
+        (squads, work_items)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn compile(
         task_id: &str,
@@ -351,17 +488,36 @@ impl AdaptiveHarnessCompiler {
             risk.level,
             profile.complexity,
         );
-        let agents = DynamicAgentFactory::synthesize_for_objective(
+        let mut agents = DynamicAgentFactory::synthesize_for_objective(
             &profile.disciplines,
             &reasoning_strategies,
             &elastic_plan,
         );
-        let execution_graph = ExecutionPlanner::build_graph(
-            task_id,
-            revision,
-            tool_steps,
-            profile.disciplines.len() > 1,
-        );
+        let team_tier = Self::select_team_tier(&profile, &elastic_plan, mode, None);
+        let (squads, divided_items) =
+            Self::partition_squads(&profile, &elastic_plan, team_tier, &mut agents);
+
+        let mut execution_graph = if !divided_items.is_empty() && tool_steps.is_empty() {
+            ExecutionPlanner::build_divided_graph(
+                task_id,
+                revision,
+                team_tier,
+                squads.clone(),
+                &divided_items,
+            )
+        } else {
+            let mut g = ExecutionPlanner::build_graph(
+                task_id,
+                revision,
+                tool_steps,
+                profile.disciplines.len() > 1,
+            );
+            g.team_tier = Some(team_tier);
+            g.squads = squads.clone();
+            g
+        };
+        execution_graph.team_tier = Some(team_tier);
+
         let verification_requirements =
             UniversalVerificationEngine::domain_requirements(&profile.domain_policy);
 
@@ -376,6 +532,226 @@ impl AdaptiveHarnessCompiler {
             execution_graph,
             verification_requirements,
             missing_capabilities,
+            team_tier,
+            squads,
         }
+    }
+
+    /// Non-destructive mid-flight delta recompilation triggered by Observer -> Master directives.
+    /// Increments `revision`, mutates only pending/running nodes (never resetting `NodeStatus::Succeeded`),
+    /// updates `elastic_plan` constraints, and records durable `DirectiveRecord` entries.
+    pub fn recompile_delta(
+        harness: &mut CompiledHarness,
+        directives: &[ObserverDirective],
+    ) -> Vec<DirectiveRecord> {
+        if directives.is_empty() {
+            return Vec::new();
+        }
+        harness.revision = harness.revision.saturating_add(1);
+        harness.execution_graph.revision = harness.revision;
+
+        let mut records = Vec::new();
+        for directive in directives {
+            let applied = match directive {
+                ObserverDirective::ThrottleConcurrency {
+                    max_workers,
+                    max_local_inference,
+                    ..
+                } => {
+                    harness.elastic_plan.apply_directive(directive);
+                    harness.elastic_plan.max_parallel_workers = (*max_workers).max(1);
+                    harness.elastic_plan.max_concurrent_local_inference =
+                        (*max_local_inference).max(1);
+                    if harness.elastic_plan.max_parallel_workers <= 1 {
+                        harness.team_tier = TeamTier::SmallGroup;
+                        harness.execution_graph.team_tier = Some(TeamTier::SmallGroup);
+                    }
+                    true
+                }
+                ObserverDirective::SwapModelTier {
+                    target_tier,
+                    escalate_effort,
+                    ..
+                } => {
+                    harness.elastic_plan.apply_directive(directive);
+                    let parsed = match target_tier.to_lowercase().as_str() {
+                        "deterministic" => Some(ModelTier::Deterministic),
+                        "small_local" | "smalllocal" => Some(ModelTier::SmallLocal),
+                        "medium_local" | "mediumlocal" => Some(ModelTier::MediumLocal),
+                        "large_local" | "largelocal" | "large_or_remote" | "largeorremote"
+                        | "remote_api" | "remoteapi" => Some(ModelTier::LargeOrRemote),
+                        _ => None,
+                    };
+                    if let Some(tier) = parsed {
+                        harness.elastic_plan.preferred_model_tier = tier;
+                    }
+                    parsed.is_some() || *escalate_effort
+                }
+                ObserverDirective::PruneBranch { work_unit_id, .. } => {
+                    let mut touched = false;
+                    for node in &mut harness.execution_graph.nodes {
+                        let matches = node.work_unit_id.as_ref() == Some(work_unit_id)
+                            || node.id == work_unit_id.as_str();
+                        if matches && node.status != NodeStatus::Succeeded {
+                            node.status = NodeStatus::Skipped;
+                            node.error =
+                                Some(format!("Pruned by Observer: {}", directive.reason()));
+                            touched = true;
+                        }
+                    }
+                    touched
+                }
+                ObserverDirective::ReassignUnit {
+                    work_unit_id,
+                    target_squad_id,
+                    ..
+                } => {
+                    let mut touched = false;
+                    for node in &mut harness.execution_graph.nodes {
+                        let matches = node.work_unit_id.as_ref() == Some(work_unit_id)
+                            || node.id == work_unit_id.as_str();
+                        if matches && node.status != NodeStatus::Succeeded {
+                            if let Some(sq) = target_squad_id {
+                                node.squad_id = Some(sq.clone());
+                            }
+                            if node.status == NodeStatus::Failed {
+                                node.status = NodeStatus::Ready;
+                            }
+                            touched = true;
+                        }
+                    }
+                    touched
+                }
+                ObserverDirective::ResolveConflict {
+                    conflicting_paths, ..
+                } => {
+                    // Serialize any pending/ready nodes touching conflicting paths without resetting succeeded nodes.
+                    let mut prev_id: Option<String> = None;
+                    let mut touched = false;
+                    for node in &mut harness.execution_graph.nodes {
+                        if node.status == NodeStatus::Succeeded {
+                            continue;
+                        }
+                        let overlaps = node
+                            .scoped_paths
+                            .iter()
+                            .any(|p| conflicting_paths.contains(p));
+                        if overlaps {
+                            if let Some(prev) = &prev_id {
+                                if !node.depends_on.contains(prev) {
+                                    node.depends_on.push(prev.clone());
+                                    touched = true;
+                                }
+                            }
+                            prev_id = Some(node.id.clone());
+                        }
+                    }
+                    touched || !conflicting_paths.is_empty()
+                }
+                ObserverDirective::RequestHumanApproval { .. } => true,
+            };
+
+            let record = DirectiveRecord {
+                id: DirectiveId::new(),
+                issued_at: Utc::now(),
+                applied,
+                directive_kind: directive.kind_label().to_string(),
+                target_squad_id: directive.target_squad_id().cloned(),
+                target_work_unit_id: directive.target_work_unit_id().cloned(),
+                rationale: directive.reason().to_string(),
+                graph_revision: harness.revision,
+            };
+            harness.execution_graph.directives.push(record.clone());
+            records.push(record);
+        }
+
+        records
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use warkam_resources::HardwareTelemetryCollector;
+
+    #[test]
+    fn recompile_delta_applies_prune_and_swap_without_resetting_succeeded_nodes() {
+        let snap = HardwareTelemetryCollector::synthetic_snapshot(8192, Some(8192), false);
+        let profile = ObjectiveIntelligence::analyze(
+            "Design a distributed robotics telemetry architecture with cybersecurity encryption and thermal hardware checks",
+            &[],
+        );
+        let mut harness = AdaptiveHarnessCompiler::compile(
+            "tsk_delta_test",
+            1,
+            profile,
+            &snap,
+            OperatingMode::AutoAdaptive,
+            &[],
+            &[],
+            Vec::new(),
+        );
+        assert_eq!(harness.revision, 1);
+        assert!(harness.execution_graph.nodes.len() >= 4);
+
+        // Mark the first two work-unit nodes: one Succeeded, one Running/Pending.
+        let mut work_unit_ids = Vec::new();
+        for node in &mut harness.execution_graph.nodes {
+            if let Some(wku) = &node.work_unit_id {
+                if work_unit_ids.is_empty() {
+                    node.status = NodeStatus::Succeeded;
+                } else {
+                    node.status = NodeStatus::Running;
+                }
+                work_unit_ids.push(wku.clone());
+            }
+        }
+        assert!(work_unit_ids.len() >= 2);
+        let succeeded_unit = work_unit_ids[0].clone();
+        let prune_target = work_unit_ids[1].clone();
+
+        let directives = vec![
+            ObserverDirective::PruneBranch {
+                squad_id: None,
+                work_unit_id: prune_target.clone(),
+                reason: "repeated loop detected".into(),
+            },
+            ObserverDirective::SwapModelTier {
+                target_tier: "large_local".into(),
+                escalate_effort: true,
+                target_squad_id: None,
+                reason: "escalate reasoning effort".into(),
+            },
+        ];
+
+        let records = AdaptiveHarnessCompiler::recompile_delta(&mut harness, &directives);
+        assert_eq!(harness.revision, 2);
+        assert_eq!(harness.execution_graph.revision, 2);
+        assert_eq!(records.len(), 2);
+        assert!(records.iter().all(|r| r.applied));
+        assert_eq!(
+            harness.elastic_plan.preferred_model_tier,
+            ModelTier::LargeOrRemote
+        );
+
+        let succeeded_node = harness
+            .execution_graph
+            .nodes
+            .iter()
+            .find(|n| n.work_unit_id.as_ref() == Some(&succeeded_unit))
+            .expect("succeeded node present");
+        assert_eq!(
+            succeeded_node.status,
+            NodeStatus::Succeeded,
+            "Succeeded nodes must never be reset by recompile_delta"
+        );
+
+        let pruned_node = harness
+            .execution_graph
+            .nodes
+            .iter()
+            .find(|n| n.work_unit_id.as_ref() == Some(&prune_target))
+            .expect("pruned node present");
+        assert_eq!(pruned_node.status, NodeStatus::Skipped);
     }
 }

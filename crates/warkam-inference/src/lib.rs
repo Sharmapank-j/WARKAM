@@ -14,6 +14,6 @@ pub use adapters::{
 pub use gateway::{
     verify_adapter_descriptor, InferenceAdapter, InferenceRequest, InferenceResponse,
     IntelligentInferenceRouter, ModelCapabilityKind, ProviderDescriptor, ProviderRegistry,
-    RoutingContext, RoutingDecision, UniversalModelGateway,
+    ReasoningEffort, RoutingContext, RoutingDecision, UniversalModelGateway,
 };
 pub use math::eval_math_expression;

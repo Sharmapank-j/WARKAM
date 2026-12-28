@@ -43,6 +43,43 @@
   let activeTurns = [];
   let pendingAttachment = null;
   let inspectorLoadedOnce = false;
+  const activeStreams = new Map();
+
+  function closeTaskStream(taskId) {
+    const es = activeStreams.get(taskId);
+    if (es) {
+      es.close();
+      activeStreams.delete(taskId);
+    }
+  }
+
+  function openTaskStream(taskId, onStep) {
+    closeTaskStream(taskId);
+    if (typeof EventSource === "undefined") return;
+    const project = new URLSearchParams(location.search).get("project") || "default";
+    const es = new EventSource(`/api/tasks/${encodeURIComponent(taskId)}/stream?project=${encodeURIComponent(project)}`);
+    es.onmessage = (ev) => {
+      try {
+        const step = JSON.parse(ev.data);
+        if (onStep) onStep(step);
+      } catch (_) {}
+    };
+    es.addEventListener("end", () => closeTaskStream(taskId));
+    es.onerror = () => closeTaskStream(taskId);
+    activeStreams.set(taskId, es);
+  }
+
+  window.warkamSendDirective = async function (taskId, directive) {
+    try {
+      await apiFetch(`/api/tasks/${encodeURIComponent(taskId)}/directives`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(directive),
+      });
+    } catch (e) {
+      if (st) st.textContent = e.message;
+    }
+  };
 
   function esc(str) {
     return String(str ?? "")
@@ -236,6 +273,19 @@
         <div class="metric-item">
           <div class="metric-top"><span>Gates (Safety / Verify)</span><strong>${proof.safety_gate_passed ? "PASS" : "BLOCK"} / ${proof.verification_gate_passed ? "PASS" : "HOLD"}</strong></div>
           <div class="stat-sub">${esc(String(proof.attestation_sha256 || "").slice(0, 14))}</div>
+        </div>
+      </div>
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <div class="metric-top"><span>Team Tier / Squads</span><strong>${esc(task.team_tier || "small_group")} (${(task.squads || []).length})</strong></div>
+          <div class="stat-sub">Directives: ${(task.directive_history || []).length} · Tokens: ${task.total_tokens_spent ?? 0}</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-top"><span>Operator Controls</span><strong>Live</strong></div>
+          <div class="badge-grid">
+            <button type="button" class="pill" onclick='window.warkamSendDirective(${JSON.stringify(task.id || "")}, {kind:"throttle_concurrency",max_workers:1,max_local_inference:1,reason:"operator_throttle"})'>Throttle Workers</button>
+            <button type="button" class="pill" onclick='window.warkamSendDirective(${JSON.stringify(task.id || "")}, {kind:"swap_model_tier",target_tier:"large_or_remote",escalate_effort:true,reason:"operator_escalate"})'>Escalate Model Tier</button>
+          </div>
         </div>
       </div>
       <details class="raw-json-wrap">
