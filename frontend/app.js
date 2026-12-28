@@ -43,30 +43,39 @@
   let activeTurns = [];
   let pendingAttachment = null;
   let inspectorLoadedOnce = false;
-  const activeStreams = new Map();
-
-  function closeTaskStream(taskId) {
-    const es = activeStreams.get(taskId);
-    if (es) {
-      es.close();
-      activeStreams.delete(taskId);
-    }
-  }
-
-  function openTaskStream(taskId, onStep) {
-    closeTaskStream(taskId);
-    if (typeof EventSource === "undefined") return;
+  async function followAnswer(id, turn) {
     const project = new URLSearchParams(location.search).get("project") || "default";
-    const es = new EventSource(`/api/tasks/${encodeURIComponent(taskId)}/stream?project=${encodeURIComponent(project)}`);
-    es.onmessage = (ev) => {
-      try {
-        const step = JSON.parse(ev.data);
-        if (onStep) onStep(step);
-      } catch (_) {}
-    };
-    es.addEventListener("end", () => closeTaskStream(taskId));
-    es.onerror = () => closeTaskStream(taskId);
-    activeStreams.set(taskId, es);
+    const path = "/api/tasks/" + encodeURIComponent(id);
+    const response = await fetch(path + "/stream?preview=true&project=" + encodeURIComponent(project), {
+      headers: {"X-Warkam-Project":project, Accept:"text/event-stream"}, cache:"no-store"
+    });
+    if (!response.ok || !response.body) throw new Error("Live updates unavailable. Check Tasks.");
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let stash = "";
+    try {
+      for (;;) {
+        const {value, done} = await reader.read();
+        if (done) throw new Error("Connection interrupted. Check Tasks.");
+        const frames = (stash + value).replace(/\r\n/g,"\n").split("\n\n");
+        stash = frames.pop();
+        for (const frame of frames) {
+          const row = frame.split("\n").find(line => line.startsWith("data:"));
+          if (!row) continue;
+          const data = JSON.parse(row.slice(5));
+          if (data.task_id !== id) continue;
+          if (/^event: *end$/m.test(frame)) {
+            const task = await apiFetch(path);
+            if (!task.verified_result) throw new Error(task.current_state === "cancelled" ? "Task stopped." : "Task interrupted. Check Observer.");
+            return {task, proof:task.verified_result, output_text:task.output_summary,
+              inference_provider:task.inference_config.selected_provider, inference_model:task.inference_config.selected_model};
+          }
+          if (/^event: *preview$/m.test(frame) && typeof data.delta === "string") {
+            turn.draft = (turn.draft || "") + data.delta;
+            if (activeTurns.includes(turn)) renderChatFeed();
+          }
+        }
+      }
+    } finally { await reader.cancel().catch(() => {}); }
   }
 
   function esc(str) {
@@ -179,7 +188,7 @@
   document.getElementById("ggufSave").onclick = () => {
     if (!library.value) return;
     const link = document.createElement("a");
-    link.href = "/api/models/download/" + encodeURIComponent(library.value);
+    link.href = "/api/models/download/" + encodeURIComponent(library.value) + "?project=" + encodeURIComponent(new URLSearchParams(location.search).get("project") || "default");
     link.download = library.value;
     link.click();
   };
@@ -309,9 +318,9 @@
               <div class="msg-bubble assistant">
                 <div class="assistant-head">
                   <strong>WARKAM</strong>
-                  <span class="pill warn">observing &amp; compiling (${esc(turn.mode)})</span>
+                  <span class="pill warn">${turn.draft ? "Generating · draft" : "Starting " + esc(turn.mode)}</span>
                 </div>
-                <div class="assistant-body"><p>Compiling harness, routing inference, and verifying output...</p></div>
+                <div class="assistant-body"><p>${esc(turn.draft || "Waiting for the model…")}</p></div>
               </div>
             </div>`;
         }
@@ -370,7 +379,8 @@
     const displayPrompt = pendingAttachment
       ? `${raw || "Inspect attached file"}\n[Attached: ${pendingAttachment.name}]`
       : raw;
-    const submitObjectiveText = pendingAttachment
+    const images = pendingAttachment?.image ? [pendingAttachment.image] : [];
+    const submitObjectiveText = images.length ? raw || "Describe the attached image." : pendingAttachment
       ? `${raw ? raw + "\n\n" : ""}[Attached File: ${pendingAttachment.name} (${pendingAttachment.size} bytes)]\n${pendingAttachment.content}`
       : raw;
 
@@ -386,11 +396,12 @@
     renderChatFeed();
 
     try {
-      const data = await apiFetch("/api/tasks", {
+      const accepted = await apiFetch("/api/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ objective: submitObjectiveText, mode, preferred_provider:fileProvider }),
+        body: JSON.stringify({ objective: submitObjectiveText, mode, preferred_provider:fileProvider, images, async_run:true, preview:true }),
       });
+      const data = await followAnswer(accepted.task_id, pendingTurn);
       const turnKey = data.task ? data.task.id : `turn_${Date.now()}`;
       cachedOutcomes.set(turnKey, data);
       const idx = activeTurns.indexOf(pendingTurn);
@@ -464,13 +475,17 @@
         attachmentPreview.hidden = false;
       };
       reader.readAsText(file);
-    } else {
-      pendingAttachment = {
-        name: file.name,
-        size: file.size,
-        content: `[Binary or large file (${file.type || "unknown type"}, ${file.size} bytes) — metadata provided locally]`,
+    } else if (["image/png","image/jpeg"].includes(file.type) && file.size <= 4 * 1024 * 1024) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        pendingAttachment = {name:file.name, size:file.size, image:String(reader.result).split(",")[1]};
+        attachmentPreview.innerHTML = `<span class="pill">Image · ${esc(file.name)} · Requires local Ollama vision</span><button type="button" class="btn sm" id="removeAttachBtn">Remove</button>`;
+        attachmentPreview.hidden = false;
       };
-      attachmentPreview.innerHTML = `<span class="pill">Attached metadata: ${esc(file.name)} (${esc(file.size)} B)</span><button type="button" class="btn sm" id="removeAttachBtn">Remove</button>`;
+      reader.readAsDataURL(file);
+    } else {
+      clearAttachment();
+      attachmentPreview.textContent = "Select a small text file or a PNG or JPEG up to 4 MB.";
       attachmentPreview.hidden = false;
     }
   });

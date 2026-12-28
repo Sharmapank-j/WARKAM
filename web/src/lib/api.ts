@@ -87,6 +87,7 @@ export function transferResource(file: File, engine: EngineId | undefined, progr
 }
 
 type RunInput = {
+    images?: string[];
     objective: string;
     mode?: string;
     preferred_provider?: string;
@@ -108,6 +109,7 @@ export const warkamApi = {
   remove: (kind: "models" | "runtimes" | "active", name: string) =>
     apiJson<{removed: string}>("/api/resources/" + kind, {...post({name}), method: "DELETE"}),
   specialists: (models: string[]) => apiJson<{models: string[]}>("/api/models/specialists",post({models})),
+  vision: () => apiJson<{model:string;vision:boolean}>("/api/models/vision"),
   localModels: () => apiJson<{models: string[]}>("/api/models/local"),
   loadModel: (name: string) => apiJson<{model: string}>("/api/models/local", {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name}),
@@ -136,7 +138,7 @@ export const warkamApi = {
   tasks: () => apiJson<{ total: number; tasks: TaskSummary[] }>("/api/tasks"),
   task: (id: string) => apiJson<UniversalTaskContract>(`/api/tasks/${encodeURIComponent(id)}`),
   startTask: (payload: RunInput) =>
-    apiJson<TaskOutcome | {task_id:string}>("/api/tasks",post({...payload,async_run:true})),
+    apiJson<TaskOutcome | {task_id:string}>("/api/tasks",post({...payload,async_run:true,preview:true})),
   runTask: (payload: RunInput) =>
     apiJson<TaskOutcome>("/api/tasks", {
       method: "POST",

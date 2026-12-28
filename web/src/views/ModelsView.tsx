@@ -34,6 +34,10 @@ export function ModelsView() {
     },
   });
   const providers = statusQuery.data?.providers ?? [];
+  const vision = useQuery({
+    queryKey:["vision", load.data?.model],
+    queryFn:warkamApi.vision, enabled:!!load.data, retry:false, staleTime:0,
+  });
   const activeObj = providers.find((p) => p.id === preferredProvider);
   const readyCount = providers.filter((p) => p.available).length;
   const localCount = providers.filter((p) => p.local).length;
@@ -74,6 +78,8 @@ export function ModelsView() {
           {local.error?.message || load.error?.message || (load.data ? (
             <div className="flex flex-wrap items-center gap-3 text-verified">
               {load.data.model} answered the test.
+              <span className="text-muted">{vision.isFetching ? "Checking image support…" :
+                vision.data?.vision ? "Text + images" : "Text only · vision unavailable"}</span>
               <Button onClick={() => useWarkamStore.getState().setActiveView("chat")}>Open chat</Button>
             </div>
           ) : !local.isFetching && !selectedName ? "Start Ollama on this device and install a model, then refresh. You can still use the offline calculator." : null)}

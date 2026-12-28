@@ -190,6 +190,29 @@ impl OllamaAdapter {
         }
     }
 
+    pub async fn supports_vision(&self) -> bool {
+        let payload = json!({"model": self.model_name}).to_string();
+        let Ok((200, body)) = http_request(
+            "POST",
+            &format!("{}/api/show", self.endpoint),
+            Some(&payload),
+            None,
+            true,
+            5000,
+        )
+        .await
+        else {
+            return false;
+        };
+        serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .is_some_and(|v| {
+                v["capabilities"]
+                    .as_array()
+                    .is_some_and(|caps| caps.iter().any(|c| c == "vision"))
+            })
+    }
+
     /// Probes `/api/tags` to check whether Ollama is reachable and has models.
     pub async fn probe(&mut self) -> Vec<String> {
         let url = format!("{}/api/tags", self.endpoint);
@@ -261,9 +284,21 @@ impl InferenceAdapter for OllamaAdapter {
             req.reasoning_effort,
             ReasoningEffort::High | ReasoningEffort::XHigh
         );
+        let preview = req
+            .generation
+            .preview
+            .as_ref()
+            .filter(|_| is_loopback(&self.endpoint));
+        let mut user = json!({"role":"user", "content":req.prompt});
+        if !req.generation.images().is_empty() {
+            if !is_loopback(&self.endpoint) {
+                return Err(WarkamError::Validation("Images must stay local".into()));
+            }
+            user["images"] = json!(req.generation.images());
+        }
         let payload = json!({
             "model": self.model_name,
-            "stream": false,
+            "stream": preview.is_some(),
             "think": enable_think,
             "options": {
                 "num_predict": req.max_tokens,
@@ -271,27 +306,36 @@ impl InferenceAdapter for OllamaAdapter {
             },
             "messages": [
                 {"role": "system", "content": system_content},
-                {"role": "user", "content": req.prompt}
+                user
             ]
         })
         .to_string();
         let timeout_ms = req.reasoning_effort.timeout_ms(120_000);
-        let (status, body) = http_request(
-            "POST",
-            &url,
-            Some(&payload),
-            None,
-            self.offline_only,
-            timeout_ms,
-        )
-        .await?;
-        if status != 200 {
-            return Err(WarkamError::InferenceError {
-                provider: "ollama-local".to_string(),
-                message: format!("HTTP {status}: {body}"),
-            });
-        }
-        let val: serde_json::Value = serde_json::from_str(&body)?;
+        let val: serde_json::Value = if let Some(view) = preview {
+            tokio::time::timeout(
+                Duration::from_millis(timeout_ms),
+                crate::generation::ollama_chat(&url, payload, &self.model_name, view),
+            )
+            .await
+            .map_err(|_| WarkamError::Validation("Ollama timed out".into()))??
+        } else {
+            let (status, body) = http_request(
+                "POST",
+                &url,
+                Some(&payload),
+                None,
+                self.offline_only,
+                timeout_ms,
+            )
+            .await?;
+            if status != 200 {
+                return Err(WarkamError::InferenceError {
+                    provider: "ollama-local".to_string(),
+                    message: format!("HTTP {status}"),
+                });
+            }
+            serde_json::from_str(&body)?
+        };
         let content = val
             .get("message")
             .and_then(|m| m.get("content"))
@@ -721,8 +765,27 @@ impl InferenceAdapter for PocketNpuAdapter {
                     .arg("--max-tokens")
                     .arg(req.max_tokens.to_string())
                     .arg("--temp")
-                    .arg(format!("{:.3}", req.temperature))
-                    .arg("--json");
+                    .arg(format!("{:.3}", req.temperature));
+                if let Some(view) = req.generation.preview.as_ref() {
+                    let text = tokio::time::timeout(
+                        Duration::from_millis(timeout_ms),
+                        crate::generation::cli_text(&mut cmd, Some(view), true),
+                    )
+                    .await
+                    .map_err(|_| WarkamError::Validation("PocketNPU timed out".into()))??;
+                    return Ok(InferenceResponse {
+                        provider_id: "pocketnpu".into(),
+                        model_name: self.model_name.clone(),
+                        tokens_used: InferenceResponse::estimate_tokens(&composed_prompt)
+                            .saturating_add(InferenceResponse::estimate_tokens(&text)),
+                        output_text: text,
+                        is_deterministic: false,
+                        latency_ms: start.elapsed().as_millis() as u64,
+                        estimated_cost_usd: 0.0,
+                        notes: vec!["PocketNPU CLI streaming".into()],
+                    });
+                }
+                cmd.arg("--json");
                 let output = tokio::time::timeout(Duration::from_millis(timeout_ms), cmd.output())
                     .await
                     .map_err(|_| WarkamError::InferenceError {

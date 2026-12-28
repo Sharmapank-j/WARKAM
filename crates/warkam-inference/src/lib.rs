@@ -3,6 +3,8 @@
 pub mod adapters;
 pub mod llama;
 pub use llama::LlamaCppAdapter;
+pub mod generation;
+pub use generation::{Generation, Preview};
 pub mod gateway;
 pub mod http;
 pub mod math;

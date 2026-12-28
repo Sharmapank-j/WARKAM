@@ -13,11 +13,12 @@ export type Milestone = {
   payload?: Record<string, unknown>;
 };
 
-export async function followTask(id: string, signal: AbortSignal, update: (step: Milestone) => void) {
+export async function followTask(id: string, signal: AbortSignal, update: (step: Milestone) => void, onPreview?: (text: string) => void) {
   let cursor = 0;
   for (let retries = 0; !signal.aborted; retries++) {
     try {
       const qs = new URLSearchParams({ project });
+      if (onPreview) qs.set("preview","true");
       if (cursor > 0) qs.set("after_sequence", String(cursor));
       const response = await fetch(`/api/tasks/${encodeURIComponent(id)}/stream?${qs.toString()}`, {
         signal, cache: "no-store",
@@ -29,6 +30,7 @@ export async function followTask(id: string, signal: AbortSignal, update: (step:
       }
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       let stash = "";
+      let draft = "";
       try {
         for (;;) {
           const {value,done} = await reader.read();
@@ -40,6 +42,13 @@ export async function followTask(id: string, signal: AbortSignal, update: (step:
             const row = frame.split("\n").find(line => line.startsWith("data:"));
             if (!row) continue;
             const data = JSON.parse(row.slice(5));
+            if (/^event: *preview$/m.test(frame)) {
+              if (data.task_id === id && typeof data.delta === "string") {
+                draft += data.delta;
+                onPreview?.(draft);
+              }
+              continue;
+            }
             if (/^event: *end$/m.test(frame) && data.task_id === id) {
               return await warkamApi.task(id);
             }

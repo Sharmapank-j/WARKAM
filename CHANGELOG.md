@@ -2,6 +2,8 @@
 
 ## v0.2 multi-agent harness upgrade · Unreleased
 
+- Added live draft text with reconnect support, vision capability checks, image attachments, paste and still-frame capture. Fixed the mobile drawer covering a new chat. Measured cancellation starting at the actual stall.
+
 - Fixed duplicate team and specialist calls, missing worker charges, stale controls, trace replay gaps and sensitive event text in live updates. Added project-scoped GGUF export and a broader Android file chooser.
 
 - **Model-agnostic divided-team orchestration (`warkam-core`, `warkam-cognition`, `warkam-kernel`):** Added `TeamTier` (`SmallGroup` / `BigGroup` / `HugeTeam`), `AgentRole`, `SquadSpec`, `DirectiveRecord`, `ProductivitySnapshot`, `ObserverDirective`, `<10` tool-per-unit scoping, byte-identical squad `system_prefix` KV-cache reuse, and non-destructive `AdaptiveHarnessCompiler::recompile_delta` (incrementing `revision` without resetting `NodeStatus::Succeeded` nodes).

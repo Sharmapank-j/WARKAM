@@ -84,18 +84,12 @@ impl InferenceAdapter for LlamaCppAdapter {
             .arg("-p")
             .arg(&prompt)
             .stdin(std::process::Stdio::null());
-        let out = tokio::time::timeout(Duration::from_millis(timeout_ms), cmd.output())
-            .await
-            .map_err(|_| fail("llama.cpp timed out"))?
-            .map_err(|_| {
-                fail("Cannot start llama-completion. Check executable permissions and platform.")
-            })?;
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        if !out.status.success() || text.is_empty() {
-            return Err(fail(
-                "No usable output. Check the GGUF, context size and available memory.",
-            ));
-        }
+        let text = tokio::time::timeout(
+            Duration::from_millis(timeout_ms),
+            crate::generation::cli_text(&mut cmd, req.generation.preview.as_ref(), false),
+        )
+        .await
+        .map_err(|_| fail("llama.cpp timed out"))??;
         let tokens_used = InferenceResponse::estimate_tokens(&prompt)
             .saturating_add(InferenceResponse::estimate_tokens(&text));
         Ok(InferenceResponse {

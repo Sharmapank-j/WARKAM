@@ -167,6 +167,10 @@ async fn serve_spa_or_fallback(uri: Uri) -> Response {
 struct RunTaskPayload {
     #[serde(default)]
     async_run: bool,
+    #[serde(default)]
+    preview: bool,
+    #[serde(default)]
+    images: Vec<String>,
     max_inference_calls: Option<u32>,
     history: Option<String>,
     session: Option<String>,
@@ -278,6 +282,7 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
             post(crate::resources::upload).delete(crate::resources::remove),
         )
         .route("/api/models/download/{name}", get(crate::models::download))
+        .route("/api/models/vision", get(vision_status))
         .route("/api/models/specialists", post(crate::models::specialists))
         .route(
             "/api/models/local",
@@ -293,7 +298,12 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         )
         .route("/api/architecture", get(api_architecture))
         .route("/api/env", get(api_env))
-        .route("/api/tasks", get(api_list_tasks).post(api_run_task))
+        .route(
+            "/api/tasks",
+            get(api_list_tasks)
+                .post(api_run_task)
+                .layer(axum::extract::DefaultBodyLimit::max(7 * 1024 * 1024)),
+        )
         .route("/api/tasks/{id}", get(api_get_task))
         .route("/api/tasks/{id}/trace", get(api_task_trace))
         .route("/api/tasks/{id}/rollback", post(api_rollback_task))
@@ -694,12 +704,42 @@ async fn api_run_task(
             req.preferred_provider = Some(provider.to_string());
         }
     }
+    let preview = (payload.async_run && payload.preview).then(warkam_inference::Preview::default);
+    req.generation =
+        warkam_inference::Generation::new(payload.images, preview.clone()).map_err(err_response)?;
+    if !req.generation.images().is_empty() {
+        let unsupported = || {
+            err_response(WarkamError::Validation(
+                "Images require a local Ollama vision model. Select one in Models and try again."
+                    .into(),
+            ))
+        };
+        if req
+            .preferred_provider
+            .as_deref()
+            .is_some_and(|id| id != "ollama-local")
+        {
+            return Err(unsupported());
+        }
+        let selected = kernel
+            .gateway
+            .list_providers()
+            .into_iter()
+            .find(|p| p.id == "ollama-local" && p.available && p.local)
+            .ok_or_else(unsupported)?;
+        let mut adapter = local_adapter(&kernel).map_err(err_response)?;
+        adapter.model_name = selected.model_name;
+        if !adapter.supports_vision().await {
+            return Err(unsupported());
+        }
+        req.preferred_provider = Some("ollama-local".into());
+    }
     let task = kernel.prepare_task(&req).map_err(err_response)?;
     let id = task.id.clone();
     let accepted = json!({"task_id":id,"session":task.session_id,"state":task.current_state});
     let control = warkam_kernel::RunControl::default();
     *live.status.lock().unwrap_or_else(|e| e.into_inner()) = snapshot(&kernel);
-    live.begin(id.clone(), control.clone());
+    live.begin(id.clone(), control.clone(), preview);
     let worker = tokio::spawn(async move {
         let result = kernel.execute_prepared(req, task, control.clone()).await;
         let persist = if let Err(err) = &result {
@@ -1134,6 +1174,26 @@ pub(crate) fn local_adapter(kernel: &WarkamKernel) -> Result<warkam_inference::O
         String::new(),
         true,
     ))
+}
+
+async fn vision_status(Extension(k): Extension<SharedKernel>) -> ApiResult {
+    let kernel = k.lock().await;
+    let mut adapter = local_adapter(&kernel).map_err(err_response)?;
+    let selected = kernel
+        .gateway
+        .list_providers()
+        .into_iter()
+        .find(|p| p.id == "ollama-local" && p.available && p.local);
+    drop(kernel);
+    if let Some(provider) = selected {
+        adapter.model_name = provider.model_name;
+        let vision = adapter.supports_vision().await;
+        return Ok((
+            StatusCode::OK,
+            Json(json!({"model":adapter.model_name, "vision":vision})),
+        ));
+    }
+    Ok((StatusCode::OK, Json(json!({"model":"","vision":false}))))
 }
 
 async fn local_models(Extension(k): Extension<SharedKernel>) -> ApiResult {

@@ -58,6 +58,7 @@ pub struct PlannedToolCall {
 
 #[derive(Debug, Clone)]
 pub struct TaskRequest {
+    pub generation: warkam_inference::Generation,
     pub history: String,
     pub objective: String,
     pub session_id: SessionId,
@@ -73,6 +74,7 @@ pub struct TaskRequest {
 impl TaskRequest {
     pub fn simple(objective: impl Into<String>, workspace_root: PathBuf) -> Self {
         Self {
+            generation: Default::default(),
             objective: objective.into(),
             history: String::new(),
             session_id: SessionId::new(),
@@ -635,6 +637,7 @@ impl WarkamKernel {
                 .per_worker_context_bytes
                 .min(self.config.default_context_budget_bytes);
             let mut req = InferenceRequest {
+                generation: Default::default(),
                 objective: worker.prompt.clone(),
                 prompt: format!(
                     "Work unit: {label}. Provide concise domain constraints and risks.\n{}",
@@ -1148,6 +1151,7 @@ impl WarkamKernel {
             .iter()
             .map(|p| (p.capability_id.clone(), p.label.clone()))
             .collect();
+        let visual = !request.generation.images().is_empty();
         let mut compiled = AdaptiveHarnessCompiler::compile_with_budget(
             task.id.as_str(),
             1,
@@ -1157,10 +1161,14 @@ impl WarkamKernel {
             &request.granted_permissions,
             &tool_pairs,
             missing,
-            task.budget
-                .max_inference_calls
-                .saturating_sub(task.budget.inference_calls_used)
-                .saturating_sub(1) as usize,
+            if visual {
+                0
+            } else {
+                task.budget
+                    .max_inference_calls
+                    .saturating_sub(task.budget.inference_calls_used)
+                    .saturating_sub(1) as usize
+            },
         );
         self.policy_kernel.guard_gates(
             compiled.observer_config.mandatory_safety_gate,
@@ -1936,11 +1944,17 @@ impl WarkamKernel {
             .saturating_sub(team_duration);
         let work = async {
             // Reserve the final synthesis call before allocating any optional specialist passes.
-            let deep = matches!(
-                request.mode,
-                OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality
-            );
+            let deep = !visual
+                && matches!(
+                    request.mode,
+                    OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality
+                );
             let route = self.gateway.route(&routing_ctx)?;
+            if visual && route.selected_provider_id != "ollama-local" {
+                return Err(WarkamError::Validation(
+                    "The selected vision model is unavailable".into(),
+                ));
+            }
             // One host-wide lane covers the whole review/synthesis sequence.
             // A queued run spends no calls and can be cancelled by the outer select.
             let _permit = if route.selected_provider_id != "deterministic-local" {
@@ -2049,6 +2063,14 @@ impl WarkamKernel {
             }
             self.emergency_stop.check("inference")?;
             CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
+            // Specialist and worker notes are never published as assistant text.
+            infer_req.generation = request.generation.clone();
+            if !safety_gate_passed
+                || blocked_reason.is_some()
+                || compiled.risk.level >= warkam_core::RiskLevel::High
+            {
+                infer_req.generation.preview = None;
+            }
             self.record_call(&mut task, "Synthesis", &route.selected_model)?;
             self.gateway.infer_routed(&routing_ctx, &infer_req).await
         };

@@ -66,6 +66,7 @@ export interface LocalAttachment {
   size: number;
   kind: string;
   textContent?: string;
+  image?: string;
 }
 
 export const ALL_NAV_IDS: NavId[] = [
@@ -429,6 +430,7 @@ export const useWarkamStore = create<WarkamState>()(
           inspectorTurnId: null,
           attachments: [],
           activeView: "chat",
+          mobileDrawerOpen: false,
         })),
       startNewChatInProject: (projectId) =>
         set((s) => ({

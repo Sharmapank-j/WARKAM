@@ -2,6 +2,8 @@
 
 ## v0.2 foundation · Unreleased
 
+Chat can stream public draft text from local Ollama, llama.cpp and the PocketNPU command-line runner. Image input is experimental through a local Ollama model advertising vision. Each image task uses a single visual synthesis pass. Text-only workers and reviewers cannot inspect the images.
+
 Deep and Maximum Quality allocate sequential reviews. Adaptive teams run only when every worker and the final answer fit the call budget. The controller records worker dispatches after admission. Worker checks cover provider identity, size and stored content integrity. Their findings carry no independent factual verification.
 
 Divided-team multi-agent execution (`SmallGroup`/`BigGroup`/`HugeTeam`), lock-free `EventStreamHub` SSE streaming with `Last-Event-ID` replay, atomic `ArtifactBlackboard` cross-squad conflict detection, `ClosedLoopObserver` mid-flight directive steering, and non-destructive `AdaptiveHarnessCompiler::recompile_delta` are implemented and covered by unit/integration tests while preserving all 7 v0.1 milestone scenarios.

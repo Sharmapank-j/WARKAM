@@ -1,6 +1,7 @@
 """Exercise the real server against a loopback Ollama fixture. No weights or remote traffic."""
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import base64
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,9 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+preview_sent = threading.Event()
+finish_preview = threading.Event()
+seen_images = []
 waiting = threading.Event()
 release = threading.Event()
 prompts = []
@@ -19,6 +23,7 @@ models = []
 
 
 class Fixture(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def respond(self, body):
         data = json.dumps(body).encode()
         self.send_response(200)
@@ -35,11 +40,37 @@ class Fixture(BaseHTTPRequestHandler):
         self.respond({"models": [{"name": x} for x in ("first", "second", "wrong")]})
 
     def do_POST(self):
-        assert self.path == "/api/chat"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/show":
+            self.respond({"capabilities": ["completion", "vision"] if body["model"] == "first" else ["completion"]})
+            return
+        assert self.path == "/api/chat"
         prompt = next(m["content"] for m in body["messages"] if m["role"] == "user")
         prompts.append(prompt)
         models.append(body["model"])
+        images = next(m.get("images", []) for m in body["messages"] if m["role"] == "user")
+        if images:
+            seen_images.append(images)
+        if body.get("stream") and ("live-answers" in prompt or images):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            def emit(text, done):
+                row = (json.dumps({"model":body["model"], "done":done,
+                    "message":{"content":text, "thinking":"private reasoning"}}, ensure_ascii=False) + "\n").encode()
+                for part in (row[:6], row[6:]):
+                    self.wfile.write(("%x\r\n" % len(part)).encode() + part + b"\r\n")
+                self.wfile.flush()
+            emit("Visible Δ", False)
+            if images:
+                time.sleep(1.2)
+            else:
+                preview_sent.set()
+                finish_preview.wait(12)
+            emit(" final", True)
+            self.wfile.write(b"0\r\n\r\n")
+            return
         if "slow-test" in prompt:
             waiting.set()
             release.wait(12)
@@ -132,6 +163,45 @@ def run_checks():
     assert call(endpoint, project="studio")["entries"] == []
     assert call("tasks/" + task["id"])["verified_result"] == result["proof"]
     print("PASS review binding, audit isolation and unchanged verdict")
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    assert not call("models/vision")["vision"]
+    image_req = dict(req, images=[png], objective="Describe this picture")
+    call("tasks", image_req, 400)
+    call("models/local", {"name":"first"})
+    assert call("models/vision")["vision"]
+    call("tasks", dict(image_req, images=["not valid image data"]), 400)
+    call("tasks", dict(image_req, images=[png] * 4), 400)
+    call("tasks", dict(image_req, preferred_provider="pocketnpu"), 400)
+    image_result = call("tasks",image_req)
+    assert seen_images == [[png]] and png not in json.dumps(image_result)
+    assert png not in json.dumps(call("conversations"))
+    print("PASS image transport, capability checks, bad image rejection and history exclusion")
+    stream_id = call("tasks",dict(req, objective="live-answers", async_run=True, preview=True),202)["task_id"]
+    try:
+        assert preview_sent.wait(5)
+        for _ in range(2):
+            preview_req = Request(url + "/api/tasks/" + stream_id + "/stream?project=default&preview=true",
+                                  headers={"X-Warkam-Project":"default"})
+            with urlopen(preview_req,timeout=4) as response:
+                for line in response:
+                    if line.startswith(b"event: preview"):
+                        event = json.loads(next(response)[5:])
+                        assert event == {"delta":"Visible Δ","task_id":stream_id}
+                        break
+                else:
+                    raise AssertionError("Missing partial answer before completion")
+        trace = call("tasks/" + stream_id + "/trace")
+        assert trace["running"] and "Visible" not in json.dumps(trace)
+    finally:
+        finish_preview.set()
+    for _ in range(100):
+        if not call("tasks/" + stream_id + "/trace")["running"]:
+            break
+        time.sleep(.05)
+    generated = call("tasks/" + stream_id)
+    assert generated["output_summary"] == "Visible Δ final" and "private reasoning" not in json.dumps(generated)
+    call("models/local", {"name":"second"})
+    print("PASS live NDJSON text before completion, reconnect and final answer without reasoning")
     call("models/gguf", {"name": "../file.gguf"}, 404)
     call("models/gguf", {"name": "bad.gguf"}, 400)
     assert call("models/gguf", {"name": "fixture.gguf"})["model"] == "fixture.gguf"
@@ -287,6 +357,7 @@ print(json.dumps(dict(text="fixture reply")))
                     release.clear()
                     try:
                         check_chat(url)
+                        assert any(base64.b64decode(image[0]).startswith(bytes([255,216,255])) for image in seen_images)
                         assert waiting.is_set()
                         assert not call("security/emergency-stop")["active"]
                         assert sum("slow-test-browser" in p for p in prompts) == 1

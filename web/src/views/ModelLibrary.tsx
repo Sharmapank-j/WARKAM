@@ -114,7 +114,7 @@ export function ModelLibrary() {
       {info?.engines.map(e => <div key={e.id} className={"min-w-0 rounded-xl border p-4 " + (chosen?.id === e.id ? "border-accent/60 bg-accent/5" : "border-border bg-bg/50")}>
         <button className="flex w-full flex-wrap items-center gap-2 text-left" aria-pressed={chosen?.id===e.id}
           disabled={busy || e.disabled} onClick={() => {setRuntime(e.id); action.reset(); setMessage("");}}>
-          <Cpu className="h-4 w-4 text-accent"/><strong>{titles[e.id]}</strong>
+          <Cpu className="h-4 w-4 text-accent"/><strong>{titles[e.id]}</strong><span className="text-xs text-muted">Text only</span>
           <span className={"ml-auto text-xs " + (e.ready ? "text-verified" : "text-muted")}>{e.disabled ? "Disabled by policy" : e.ready ? "Ready" : "Setup required"}</span>
         </button>
         {e.active && <div className="mt-2 flex items-center gap-1 text-xs"><span className="min-w-0 flex-1 truncate text-verified">{e.active}</span>

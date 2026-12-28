@@ -93,6 +93,8 @@ pub struct ProviderDescriptor {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InferenceRequest {
+    #[serde(skip)]
+    pub generation: crate::Generation,
     pub objective: String,
     pub prompt: String,
     pub disciplines: Vec<String>,
@@ -114,6 +116,7 @@ pub struct InferenceRequest {
 impl Default for InferenceRequest {
     fn default() -> Self {
         Self {
+            generation: Default::default(),
             objective: String::new(),
             prompt: String::new(),
             disciplines: Vec::new(),
@@ -402,6 +405,11 @@ impl UniversalModelGateway {
         req: &InferenceRequest,
     ) -> Result<(RoutingDecision, InferenceResponse)> {
         let decision = self.route(ctx)?;
+        if !req.generation.images().is_empty() && decision.selected_provider_id != "ollama-local" {
+            return Err(WarkamError::Validation(
+                "Select a local Ollama vision model for images.".into(),
+            ));
+        }
         let adapter = self
             .adapters
             .iter()

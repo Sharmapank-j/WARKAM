@@ -231,6 +231,11 @@ export function ChatView({
   const pending = !!current;
   const runId = current?.runId;
   const turnId = current?.id;
+  const [draft, setDraft] = useState("");
+  const followBottom = useRef(true);
+  useEffect(() => {
+    if (draft && followBottom.current) feedEndRef.current?.scrollIntoView({block:"end"});
+  }, [draft]);
   const [step, setStep] = useState<Milestone>();
   const stopMut = useMutation({mutationFn: warkamApi.cancelTask});
   const runMutation = useMutation({
@@ -239,12 +244,16 @@ export function ChatView({
 
   useEffect(() => {
     setStep(undefined);
+    setDraft("");
+    followBottom.current = true;
     if (!runId || !turnId) return;
     const controller = new AbortController();
     const signal = controller.signal;
     setSelectedTaskId(runId);
     void followTask(runId, signal, s => {
       if (!signal.aborted) setStep(s);
+    }, text => {
+      if (!signal.aborted) setDraft(text);
     }).then(task => {
       if (signal.aborted || !task) return;
       const proof = task.verified_result;
@@ -293,7 +302,8 @@ export function ChatView({
   const handleSubmit = (rawText: string) => {
     if (pending || !online || status?.emergency_stop_active) return;
     const attachMeta = attachments.map((a) => ({ name: a.name, size: a.size, kind: a.kind }));
-    const attachContext = attachments
+    const images = attachments.flatMap(a => a.image ? [a.image.split(",")[1]] : []);
+    const attachContext = attachments.filter(a => !a.image)
       .map((a) =>
         a.textContent
           ? `[Attached File: ${a.name} (${a.size} B)]\n${a.textContent}`
@@ -301,7 +311,7 @@ export function ChatView({
       )
       .join("\n\n");
 
-    const promptText = [rawText, webResearchRequested ? "(User requested web research note)" : "", attachContext]
+    const promptText = [rawText || (images.length ? "Describe the attached images." : ""), webResearchRequested ? "(User requested web research note)" : "", attachContext]
       .filter(Boolean)
       .join("\n\n");
 
@@ -327,12 +337,12 @@ export function ChatView({
       createdAt: new Date().toISOString(),
       pending: true,
     });
-    clearAttachments();
 
     stopMut.reset();
     void runMutation.mutateAsync(
       {
         objective: promptText,
+        images: images.length ? images : undefined,
         intelligence_depth: intelligenceDepth,
         max_inference_calls: callLimit || undefined,
         preferred_provider: preferredProvider,
@@ -344,6 +354,7 @@ export function ChatView({
           .join("\n"),
       }
     ).then(outcome => {
+      if (useWarkamStore.getState().attachments === attachments) clearAttachments();
       if ("task_id" in outcome) {
         replaceTurn(assistantId,{runId:outcome.task_id});
       } else {
@@ -577,7 +588,10 @@ export function ChatView({
   ) : (
     <div className="flex h-full min-h-0 flex-1 flex-col">
       {projectBarEl}
-      <div className="flex-1 overflow-y-auto px-4 py-6">
+      <div className="flex-1 overflow-y-auto px-4 py-6" onScroll={e => {
+        const el = e.currentTarget;
+        followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+      }}>
         <div className={`mx-auto flex ${widthClass} flex-col gap-7`}>
           {turns.map((turn) => {
             if (turn.role === "user") {
@@ -608,7 +622,8 @@ export function ChatView({
                     className="mt-0.5 h-6 w-6 shrink-0 animate-pulse object-contain opacity-90"
                   />
                   <div className="min-w-0 space-y-1 pt-1 text-sm" role="status">
-                    <div className="font-medium">{stopMut.isPending ? "Stopping…" : step?.role ?? (step?.kind.replace(/_/g," ") || "Starting task…")}</div>
+                    {draft && <div data-live-answer className="mb-3 whitespace-pre-wrap break-words text-[15px] leading-7 text-text [overflow-wrap:anywhere]">{draft}<span aria-hidden="true" className="ml-1 inline-block h-3 w-1.5 animate-pulse rounded-full bg-accent" /></div>}
+                    <div className="font-medium text-muted">{stopMut.isPending ? "Stopping…" : draft ? "Generating · draft" : step?.role ?? (step?.kind.replace(/_/g," ") || "Starting task…")}</div>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                       {step?.model && <span className="break-all">{step.model}</span>}
                       {step?.limit && <span>Call {step.calls} of {step.limit}</span>}

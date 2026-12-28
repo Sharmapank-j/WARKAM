@@ -1,3 +1,5 @@
+import { warkamApi } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp, Square,
@@ -162,35 +164,77 @@ export function UniversalComposer({
     try { rec.start(); } catch { finish(); }
   };
 
-  const handleFile = (file: File) => {
-    const isText =
-      file.type.startsWith("text/") ||
-      /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log)$/i.test(file.name);
-    if (isText && file.size <= 64 * 1024) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (activeSessionId !== useWarkamStore.getState().activeSessionId) return;
-        addAttachment({
-          id: `att_${Date.now()}_${file.name}`,
-          name: file.name,
-          size: file.size,
-          kind: "text",
-          textContent: String(reader.result ?? "").slice(0, 6000),
-        });
-      };
-      reader.readAsText(file);
-    } else {
-      addAttachment({
-        id: `att_${Date.now()}_${file.name}`,
-        name: file.name,
-        size: file.size,
-        kind: file.type || "binary",
-      });
-    }
+  const [fileError, setFileError] = useState("");
+  const [loadingFiles, setLoadingFiles] = useState(0);
+  const images = attachments.filter(a => !!a.image);
+  const localModel = providers.find(p => p.id === "ollama-local" && p.available)?.model_name;
+  const vision = useQuery({
+    queryKey: ["vision", localModel],
+    queryFn: warkamApi.vision,
+    enabled: images.length > 0 && !busy,
+    retry: false,
+    staleTime: 0,
+  });
+  const incompatible = images.length > 0 && (!vision.data?.vision || vision.isFetching ||
+    !["auto", "ollama-local"].includes(preferredProvider));
+  const handleFile = async (file: File) => {
+    if (busy) return;
+    setFileError("");
+    setLoadingFiles(n => n + 1);
+    try {
+      const id = crypto.randomUUID();
+      const meta = {id, name:file.name, size:file.size};
+      let attachment;
+      if (/^image\/(png|jpeg|webp)$/i.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)) {
+        if (file.size > 16 * 1024 * 1024) throw Error("Choose an image under 16 MB.");
+        const bitmap = await createImageBitmap(file);
+        const canvas = document.createElement("canvas");
+        try {
+          const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) throw Error("Image processing unavailable.");
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(0,0,canvas.width,canvas.height);
+          ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+        } finally { bitmap.close(); }
+        const image = canvas.toDataURL("image/jpeg", .9);
+        const existing = useWarkamStore.getState().attachments.filter(a => a.image);
+        if (existing.length >= 3 || existing.reduce((n,a) => n + (a.image?.length ?? 0), image.length) > 6 * 1024 * 1024) {
+          throw Error("Use up to three images. Try a smaller image or remove one.");
+        }
+        attachment = {...meta, kind:"image", image};
+      } else if (file.type.startsWith("text/") || /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log)$/i.test(file.name)) {
+        if (file.size > 64 * 1024) throw Error("Choose a text file under 64 KB.");
+        const textContent = await file.text();
+        if (!textContent.trim() || textContent.length > 6000) throw Error("Attach a text excerpt of 1–6,000 characters.");
+        attachment = {...meta, kind:"text", textContent};
+      } else throw Error("Choose a JPEG, PNG, WebP or text file.");
+      if (activeSessionId === useWarkamStore.getState().activeSessionId) addAttachment(attachment);
+    } catch (e) {
+      setFileError(e instanceof Error ? e.message : "Could not read file.");
+    } finally { setLoadingFiles(n => n - 1); }
   };
+
+  function attachFrame() {
+    const video = videoRef.current;
+    if (!video?.videoWidth) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d")?.drawImage(video,0,0);
+    const name = mediaDialog + "-frame.jpg";
+    canvas.toBlob(blob => {
+      if (blob) void handleFile(new File([blob], name, {type:"image/jpeg"}));
+    }, "image/jpeg", .95);
+    stopMedia();
+    setMediaDialog(null);
+  }
 
   const send = () => {
     const trimmed = text.trim();
+    if (loadingFiles || incompatible) return;
     if ((!trimmed && attachments.length === 0) || busy || offline) return;
     onSubmit(trimmed);
     setText("");
@@ -198,13 +242,20 @@ export function UniversalComposer({
 
   return (
     <div className="w-full space-y-2">
+      {fileError && <div role="alert" className="text-xs text-danger">{fileError}</div>}
+      {!!loadingFiles && <div role="status" className="text-xs text-muted">Preparing attachments…</div>}
+      {images.length > 0 && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        {vision.isFetching ? "Checking vision support…" : incompatible ?
+          <>Select a local Ollama vision model to send images.<Button size="sm" onClick={() => setActiveView("models")}>Models</Button></> :
+          <>Vision · {vision.data?.model} · Up to 1600 px · Sent locally on submit</>}
+      </div>}
       {/* Attachments & active tags */}
       {(attachments.length > 0 || webResearchRequested || deviceActionPreview) && (
         <div className="flex flex-wrap items-center gap-1.5 px-1">
           {attachments.map((att) => (
             <Badge key={att.id} variant="accent" className="gap-1.5 pr-1">
-              <Paperclip className="h-3 w-3" />
-              {att.name} ({Math.max(1, Math.round(att.size / 1024))} KB)
+              {att.image ? <img src={att.image} alt={att.name} className="h-14 w-14 rounded-lg object-contain"/> : <Paperclip className="h-3 w-3" />}
+              <span className="max-w-32 truncate">{att.name}</span> ({Math.max(1, Math.round(att.size / 1024))} KB)
               <button
                 type="button"
                 aria-label={`Remove ${att.name}`}
@@ -242,6 +293,12 @@ export function UniversalComposer({
       >
         <textarea
           ref={textareaRef}
+          onPaste={e => {
+            if (e.clipboardData.files.length) {
+              e.preventDefault();
+              Array.from(e.clipboardData.files).forEach(handleFile);
+            }
+          }}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -340,10 +397,11 @@ export function UniversalComposer({
             <input
               ref={fileRef}
               type="file"
+              aria-label="Attach images or text"
+              multiple
               hidden
               onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) handleFile(f);
+                Array.from(e.target.files ?? []).forEach(handleFile);
                 e.target.value = "";
               }}
             />
@@ -351,7 +409,7 @@ export function UniversalComposer({
               variant="ghost"
               size="icon"
               aria-label="Attach file"
-              title="Attach file (text read locally; binary metadata only)"
+              title="Attach images or text"
               onClick={() => fileRef.current?.click()}
             >
               <Paperclip className="h-4 w-4" />
@@ -442,7 +500,7 @@ export function UniversalComposer({
             </Button>
             <button
               type="button"
-              disabled={busy ? !onStop : offline || (!text.trim() && attachments.length === 0)}
+              disabled={busy ? !onStop : !!loadingFiles || incompatible || offline || (!text.trim() && attachments.length === 0)}
               onClick={busy ? onStop : send}
               aria-label={busy ? "Stop task" : "Send objective"}
               title={busy ? "Stop this task" : "Send (Enter)"}
@@ -474,7 +532,7 @@ export function UniversalComposer({
               {mediaDialog === "camera" ? "Camera Input Preview" : "Screen Share Preview"}
             </DialogTitle>
             <DialogDescription>
-              Local browser stream preview only. No video frames are transmitted externally; multimodal model inference requires a connected vision adapter (interface-only in v0.1).
+              Attach a still image from the preview. Only the selected frame is sent when you submit your message.
             </DialogDescription>
           </DialogHeader>
           {mediaError ? (
@@ -490,7 +548,8 @@ export function UniversalComposer({
               className="aspect-video w-full rounded-control border border-border bg-black object-contain"
             />
           )}
-          <div className="mt-3 flex justify-end">
+          <div className="mt-3 flex justify-end gap-2">
+            {!mediaError && <Button size="sm" onClick={attachFrame}>Attach frame</Button>}
             <Button
               variant="secondary"
               size="sm"

@@ -90,6 +90,28 @@ def check_chat(url):
                 wait("return !!document.querySelector('main')?.innerText.includes('fixture reply')")
                 new_chat()
                 wait("return !!document.querySelector('main')?.innerText.includes('What would you like to work on?')")
+                if width < 600:
+                    wait("""return ![...document.querySelectorAll('nav[aria-label="Primary navigation"]')].some(x => x.offsetWidth)""")
+                    wd("/execute/sync", {"args":[], "script":"""
+                      const c = document.createElement('canvas');
+                      c.width = 64; c.height = 32;
+                      c.getContext('2d').fillRect(0,0,64,32);
+                      c.toBlob(blob => {
+                        const input = document.querySelector('input[aria-label="Attach images or text"]');
+                        const dt = new DataTransfer();
+                        dt.items.add(new File([blob],"example.png",{type:"image/png"}));
+                        input.files = dt.files;
+                        input.dispatchEvent(new Event('change',{bubbles:true}));
+                      });
+                    """})
+                    wait("""const send = document.querySelector('button[aria-label="Send objective"]');
+                        if (!send || send.disabled || !document.querySelector('img[alt="example.png"]')) return false;
+                        send.click(); return true""")
+                    wait("""return document.querySelector('[data-live-answer]')?.textContent === 'Visible Δ'""")
+                    Path(f"ci-artifacts/vision-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                    wait("""return !document.querySelector('[data-live-answer]') && document.querySelector('main').innerText.includes('Visible Δ final')""")
+                    print("PASS mobile image input and live partial answer rendered before final response")
+                    new_chat()
                 if width > 1000:
                     open_view("History")
                     button("Explain typography")

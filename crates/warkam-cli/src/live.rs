@@ -27,6 +27,8 @@ use warkam_core::{EventKind, ExecutionEvent, ObserverDirective, TaskId, TaskStat
 use warkam_kernel::{EventStreamHub, RunControl, WarkamKernel};
 use warkam_state::{ArtifactBlackboard, EventStore, TaskStateStore};
 
+type ActiveRun = (TaskId, RunControl, Option<warkam_inference::Preview>);
+
 #[derive(Clone, Debug)]
 pub struct Live {
     pub state_store: TaskStateStore,
@@ -37,7 +39,7 @@ pub struct Live {
     pub directive_tx: mpsc::Sender<(TaskId, ObserverDirective)>,
     pub status: Arc<Mutex<Value>>,
     pub count: Arc<AtomicUsize>,
-    pub active: Arc<watch::Sender<Option<(TaskId, RunControl)>>>,
+    pub active: Arc<watch::Sender<Option<ActiveRun>>>,
     pub audit: warkam_security::AuditLedger,
 }
 
@@ -58,11 +60,16 @@ impl Live {
         }
     }
     pub fn current(&self) -> Option<TaskId> {
-        self.active.borrow().as_ref().map(|(id, _)| id.clone())
+        self.active.borrow().as_ref().map(|(id, _, _)| id.clone())
     }
-    pub fn begin(&self, id: TaskId, control: RunControl) {
+    pub fn begin(
+        &self,
+        id: TaskId,
+        control: RunControl,
+        preview: Option<warkam_inference::Preview>,
+    ) {
         self.count.fetch_add(1, Ordering::Relaxed);
-        self.active.send_replace(Some((id, control)));
+        self.active.send_replace(Some((id, control, preview)));
     }
 }
 
@@ -76,7 +83,7 @@ pub async fn cancel(Extension(live): Extension<Live>, Path(raw): Path<String>) -
             Json(json!({"error":"Task is already finished or finalizing."})),
         )
     };
-    let Some((active, control)) = changes.borrow_and_update().clone() else {
+    let Some((active, control, _)) = changes.borrow_and_update().clone() else {
         return Err(conflict());
     };
     if active != id || !control.cancel() {
@@ -209,6 +216,8 @@ pub fn step(sequence: u64, e: &ExecutionEvent) -> Value {
 pub struct StreamQuery {
     #[serde(default)]
     pub after_sequence: Option<u64>,
+    #[serde(default)]
+    pub preview: bool,
 }
 
 pub async fn stream(
@@ -238,6 +247,18 @@ pub async fn stream(
         return StatusCode::GONE.into_response();
     }
 
+    // Reconnects replay only the current task's in-memory preview. Offsets are
+    // independent of durable milestone IDs. EventSource history stays metadata-only.
+    let preview = if query.preview && headers.contains_key("x-warkam-project") {
+        live.active
+            .borrow()
+            .as_ref()
+            .filter(|(running, _, _)| running == &id)
+            .and_then(|(_, _, v)| v.clone())
+    } else {
+        None
+    };
+    let mut sent = 0;
     let mut bus_rx = live.event_bus.subscribe();
     let (tx, rx) = mpsc::channel::<std::result::Result<Event, Infallible>>(32);
     tokio::spawn(async move {
@@ -262,6 +283,19 @@ pub async fn stream(
             if full {
                 continue;
             }
+            if running {
+                if let Some(delta) = preview.as_ref().and_then(|v| v.after(sent)) {
+                    let data = json!({"task_id": id, "delta":delta});
+                    sent += delta.len();
+                    if tx
+                        .send(Ok(Event::default().event("preview").data(data.to_string())))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            }
             if !running {
                 if let Ok(task) = live.state_store.load_task(&id) {
                     let data = json!({"state":task.current_state,"task_id":id});
@@ -276,7 +310,7 @@ pub async fn stream(
                 // The bus only wakes the reader. Always deliver committed journal
                 // rows, even when broadcasts are skipped, duplicated or delayed.
                 _ = bus_rx.recv() => {}
-                _ = tokio::time::sleep(Duration::from_millis(150)) => {}
+                _ = tokio::time::sleep(Duration::from_millis(if preview.is_some() {50} else {150})) => {}
             }
         }
     });

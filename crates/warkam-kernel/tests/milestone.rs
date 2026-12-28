@@ -616,7 +616,17 @@ async fn divided_team_executes_squads_with_prefix_reuse_blackboard_and_meta_lear
     let _ = std::fs::remove_dir_all(&temp);
 }
 
-struct SlowPrunableAdapter;
+struct SlowPrunableAdapter {
+    started: tokio::sync::Notify,
+    dropped: tokio::sync::Notify,
+}
+
+struct PruneTimer<'a>(&'a tokio::sync::Notify);
+impl Drop for PruneTimer<'_> {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
 
 #[async_trait::async_trait]
 impl InferenceAdapter for SlowPrunableAdapter {
@@ -650,7 +660,10 @@ impl InferenceAdapter for SlowPrunableAdapter {
                 .iter()
                 .any(|role| role.contains("cybersecurity"))
         {
+            let _timer = PruneTimer(&self.dropped);
+            self.started.notify_one();
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            panic!("stalled worker completed instead of being cancelled");
         }
         Ok(InferenceResponse {
             provider_id: "slow-prunable-adapter".into(),
@@ -673,7 +686,11 @@ async fn mid_flight_prune_branch_cancels_stalled_worker_and_preserves_succeeded_
     std::fs::create_dir_all(&isolated_ws).expect("create ws");
 
     let mut registry = ProviderRegistry::new();
-    registry.register(Arc::new(SlowPrunableAdapter));
+    let stalled = Arc::new(SlowPrunableAdapter {
+        started: tokio::sync::Notify::new(),
+        dropped: tokio::sync::Notify::new(),
+    });
+    registry.register(stalled.clone());
 
     let cfg = WarkamConfig {
         data_dir,
@@ -693,18 +710,24 @@ async fn mid_flight_prune_branch_cancels_stalled_worker_and_preserves_succeeded_
                 && ev.message.to_lowercase().contains("cybersecurity")
             {
                 if let (Some(tid), Some(wku)) = (ev.task_id, ev.work_unit_id) {
-                    let _ = directive_tx.try_send((
-                        tid,
-                        warkam_core::ObserverDirective::PruneBranch {
-                            squad_id: ev.squad_id,
-                            work_unit_id: wku,
-                            reason: "stalled cybersecurity branch pruned mid-flight".into(),
-                        },
-                    ));
-                    break;
+                    stalled.started.notified().await;
+                    let start = std::time::Instant::now();
+                    directive_tx
+                        .try_send((
+                            tid,
+                            warkam_core::ObserverDirective::PruneBranch {
+                                squad_id: ev.squad_id,
+                                work_unit_id: wku,
+                                reason: "stalled cybersecurity branch pruned mid-flight".into(),
+                            },
+                        ))
+                        .expect("queue prune");
+                    stalled.dropped.notified().await;
+                    return start.elapsed();
                 }
             }
         }
+        panic!("missing worker assignment");
     });
 
     let mut req = TaskRequest::simple(
@@ -719,13 +742,15 @@ async fn mid_flight_prune_branch_cancels_stalled_worker_and_preserves_succeeded_
         ),
     );
 
-    let start = std::time::Instant::now();
     let out = kernel
         .execute_objective(req)
         .await
         .expect("execute with prune");
-    let elapsed = start.elapsed();
-    let _ = pruner.await;
+    // Measure the actual cancellation, independent of disk sync or sibling queueing.
+    let elapsed = tokio::time::timeout(std::time::Duration::from_secs(3), pruner)
+        .await
+        .expect("prune notification")
+        .expect("pruner");
 
     assert!(
         elapsed < std::time::Duration::from_secs(3),

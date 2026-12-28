@@ -104,7 +104,9 @@ pub async fn scope(State(projects): State<Projects>, mut req: Request, next: Nex
                     if query_name.replace(value).is_some() || header.is_some_and(|h| h != value) {
                         return StatusCode::BAD_REQUEST.into_response();
                     }
-                } else if stream && field.starts_with("after_sequence=") {
+                } else if stream
+                    && (field.starts_with("after_sequence=") || field == "preview=true")
+                {
                     // Handled by the SSE stream handler.
                 } else {
                     return StatusCode::BAD_REQUEST.into_response();
