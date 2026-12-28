@@ -77,6 +77,16 @@ export const warkamApi = {
   hardware: () => apiJson<HardwareResponse>("/api/hardware"),
   capabilities: () => apiJson<CapabilityManifest[]>("/api/capabilities"),
   audit: () => apiJson<AuditResponse>("/api/audit"),
+  trace: (id: string) => apiJson<{
+    schema_version: 1;
+    task_id: string;
+    state: string;
+    calls: number;
+    limit: number;
+    plan: { reviewers: number; reason: string } | null;
+    total: number;
+    steps: Array<{ sequence: number; source: string; kind: string; severity: string; timestamp: string }>;
+  }>(`/api/tasks/${encodeURIComponent(id)}/trace`),
   events: () => apiJson<EventsResponse>("/api/events"),
   subsystems: () => apiJson<SubsystemDescriptor[]>("/api/subsystems"),
   architecture: () => apiJson<Record<string, unknown>>("/api/architecture"),
@@ -90,6 +100,7 @@ export const warkamApi = {
     history?: string;
     session?: string;
     intelligence_depth?: IntelligenceDepth;
+    max_inference_calls?: number;
     output_format?: OutputFormat;
   }) =>
     apiJson<TaskOutcome>("/api/tasks", {

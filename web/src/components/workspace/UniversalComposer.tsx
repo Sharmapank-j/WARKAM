@@ -49,6 +49,8 @@ export function UniversalComposer({
     preferredProvider,
     setPreferredProvider,
     outputFormat,
+    callLimit,
+    setCallLimit,
     setOutputFormat,
     webResearchRequested,
     setWebResearchRequested,
@@ -318,6 +320,17 @@ export function UniversalComposer({
                 <option value="summary">Concise Summary</option>
               </NativeSelect>
             </div>
+            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 sm:col-span-3">
+              <label htmlFor="call-limit" className="text-xs font-medium">Model calls per task</label>
+              <NativeSelect id="call-limit" className="h-9 w-auto text-xs" value={callLimit}
+                onChange={e => setCallLimit(Number(e.target.value))}>
+                <option value={0}>Runtime default</option>
+                <option value={1}>1 · Answer only</option>
+                <option value={2}>2 · Up to one review</option>
+                <option value={3}>3 · Up to two reviews</option>
+              </NativeSelect>
+              <span className="text-[11px] text-muted">Reviews need an eligible local model in Deep or Maximum mode.</span>
+            </div>
           </div>
         )}
 
@@ -423,7 +436,7 @@ export function UniversalComposer({
               onClick={() => setShowControls(!showControls)}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span className="capitalize">{intelligenceDepth}</span>
+              <span className="capitalize">{intelligenceDepth}{callLimit ? ` · ≤${callLimit}` : ""}</span>
             </Button>
             <button
               type="button"

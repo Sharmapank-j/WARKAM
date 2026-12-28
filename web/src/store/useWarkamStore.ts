@@ -131,6 +131,9 @@ interface WarkamState {
   autoWorkspace: boolean;
   requireApprovalForWrite: boolean;
 
+  callLimit: number;
+  setCallLimit: (value: number) => void;
+
   // Composer state
   intelligenceDepth: IntelligenceDepth;
   preferredProvider: string;
@@ -288,6 +291,8 @@ export const useWarkamStore = create<WarkamState>()(
       autoWorkspace: true,
       requireApprovalForWrite: true,
 
+      callLimit: 0,
+      setCallLimit: (callLimit) => set({ callLimit }),
       intelligenceDepth: "adaptive",
       preferredProvider: "auto",
       outputFormat: "auto",

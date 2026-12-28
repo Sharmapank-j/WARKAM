@@ -1087,7 +1087,6 @@ impl WarkamKernel {
         ));
 
         // 9. Model Routing & Inference Execution (prefer deterministic when sufficient)
-        CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
         let pure_verified_math = task
             .required_capabilities
             .contains(&"compute.eval_math".to_string())
@@ -1195,17 +1194,28 @@ impl WarkamKernel {
             );
             let route = self.gateway.route(&routing_ctx)?;
             let mut notes = Vec::new();
-            if deep
-                && routing_ctx.require_local_only
-                && route.selected_provider_id != "deterministic-local"
-                && task.relevant_disciplines.len() > 1
-                && safety_gate_passed
-                && blocked_reason.is_none()
-                && infer_req.prompt.len() + 1500 < effective_context_budget
-            {
-                for (slot, domain) in task.relevant_disciplines.iter().take(2).enumerate() {
+            let local = routing_ctx.require_local_only
+                && route.selected_provider_id != "deterministic-local";
+            let plan = warkam_observer::ReviewPlan::allocate(
+                &task.budget,
+                task.relevant_disciplines.len(),
+                deep,
+                local,
+                safety_gate_passed && blocked_reason.is_none(),
+                effective_context_budget.saturating_sub(infer_req.prompt.len()),
+            );
+            self.events.append(&ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Info,
+                EventKind::ReasoningSelected,
+                "warkam-observer",
+                format!("Planned {} specialist reviews", plan.reviewers),
+                json!({"review_plan": plan}),
+            ))?;
+            if plan.reviewers > 0 {
+                let domains = task.relevant_disciplines.iter().take(plan.reviewers);
+                for (slot, domain) in domains.enumerate() {
                     self.emergency_stop.check("specialist")?;
-                    CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
                     let mut pass = infer_req.clone();
                     let mut ctx = PreModelHookContext {
                         task_id: task.id.clone(),
@@ -1219,9 +1229,13 @@ impl WarkamKernel {
                     if let HookDecision::Deny(reason) = self.hooks.run_pre_model(&mut ctx) {
                         return Err(WarkamError::PolicyViolation(reason));
                     }
+                    if ctx.prompt.len() > effective_context_budget {
+                        return Err(WarkamError::BudgetExhausted("Review too large".into()));
+                    }
                     pass.prompt = ctx.prompt;
                     pass.disciplines = vec![domain.clone()];
                     pass.max_tokens = 128;
+                    CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
                     let reply = match &self.specialists {
                         Some(pair) if route.selected_provider_id == "ollama-local" => {
                             pair[slot].infer(&pass).await?
@@ -1271,6 +1285,7 @@ impl WarkamKernel {
                 ));
             }
             self.emergency_stop.check("inference")?;
+            CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
             self.gateway.infer_routed(&routing_ctx, &infer_req).await
         };
         let result = tokio::select! {
@@ -1291,6 +1306,14 @@ impl WarkamKernel {
                 };
                 task.touch();
                 self.state_store.save_task(&task)?;
+                self.emit(ExecutionEvent::new(
+                    Some(task.id.clone()),
+                    EventSeverity::Warn,
+                    EventKind::TaskStateChanged,
+                    "warkam-kernel",
+                    format!("Inference ended with {:?}", task.current_state),
+                    json!({"state": task.current_state}),
+                ));
                 return Err(other
                     .err()
                     .unwrap_or_else(|| WarkamError::EmergencyStop("Stopped".into())));

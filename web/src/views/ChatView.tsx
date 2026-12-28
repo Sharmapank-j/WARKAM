@@ -118,6 +118,7 @@ export function ChatView({
     intelligenceDepth,
     preferredProvider,
     outputFormat,
+    callLimit,
     webResearchRequested,
     workspaceLayout,
     setWorkspaceLayout,
@@ -302,6 +303,7 @@ export function ChatView({
       {
         objective: promptText,
         intelligence_depth: intelligenceDepth,
+        max_inference_calls: callLimit || undefined,
         preferred_provider: preferredProvider,
         output_format: outputFormat,
         history: turns

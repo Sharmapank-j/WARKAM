@@ -93,6 +93,9 @@ def check_chat(url):
                     button("Explain typography")
                     wait("return !!document.querySelector('main')?.innerText.includes('fixture reply')")
                     print("PASS restored saved conversation after browser refresh")
+                    open_view("Observer")
+                    wait("""return !!document.querySelector('section[aria-label="Model call budget"]')""")
+                    print("PASS task trace in Observer")
                 print(f"PASS {width}px model setup, chat, new conversation")
         finally:
             driver.terminate()

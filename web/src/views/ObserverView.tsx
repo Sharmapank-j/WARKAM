@@ -22,6 +22,13 @@ export function ObserverView() {
 
   const activeId = selectedTaskId ?? tasksQuery.data?.tasks[0]?.id ?? null;
 
+  const trace = useQuery({
+    queryKey: ["trace", activeId],
+    queryFn: () => warkamApi.trace(activeId as string),
+    enabled: Boolean(activeId),
+    staleTime: 0,
+  });
+
   const taskDetail = useQuery({
     queryKey: ["task", activeId],
     queryFn: () => warkamApi.task(activeId as string),
@@ -46,7 +53,10 @@ export function ObserverView() {
             onClick={() => {
               void tasksQuery.refetch();
               void eventsQuery.refetch();
-              if (activeId) void taskDetail.refetch();
+              if (activeId) {
+                void taskDetail.refetch();
+                void trace.refetch();
+              }
             }}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${tasksQuery.isFetching ? "animate-spin" : ""}`} />
@@ -105,6 +115,35 @@ export function ObserverView() {
                 ) : (
                   <ObserverSummary contract={taskDetail.data} />
                 )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader><CardTitle>Execution trace</CardTitle></CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                {trace.isError ? <ErrorState message={trace.error.message} onRetry={() => trace.refetch()} /> :
+                  trace.data ? (
+                    <section aria-label="Model call budget" className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline">{trace.data.calls} / {trace.data.limit} model calls</Badge>
+                        <span className="text-muted">{trace.data.plan
+                          ? `Planned reviews · ${trace.data.plan.reviewers} · ${trace.data.plan.reason.replace(/_/g, " ")}`
+                          : "No review plan recorded"}</span>
+                      </div>
+                      <details>
+                        <summary className="cursor-pointer text-muted">Latest {trace.data.steps.length} of {trace.data.total} events</summary>
+                        <ol className="mt-2 max-h-60 divide-y divide-border overflow-auto">
+                          {trace.data.steps.map(step => (
+                            <li key={step.sequence} className="flex flex-wrap items-center gap-2 py-2">
+                              <span className="font-mono text-muted">#{step.sequence}</span>
+                              <span>{step.kind.replace(/_/g, " ")}</span>
+                              <span className="ml-auto text-muted">{step.source} · {new Date(step.timestamp).toLocaleTimeString()}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    </section>
+                  ) : <LoadingState />}
               </CardContent>
             </Card>
 

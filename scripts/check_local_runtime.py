@@ -75,6 +75,12 @@ def run_checks():
     assert result["proof"]["status"] != "verified_complete"
     assert len(prompts) - start == 3, prompts[start:]
     assert models[start:] == ["first", "second", "second"], models
+    trace_url = "tasks/" + result["task"]["id"] + "/trace"
+    trace = call(trace_url)
+    assert trace["plan"] == {"reviewers": 2, "reason": "eligible"}
+    assert trace["calls"] == 3 and trace["task_id"] == result["task"]["id"]
+    assert trace["steps"][0]["sequence"] == trace["total"]
+    assert "prior-message" not in json.dumps(trace) and "fixture reply" not in json.dumps(trace)
     call("models/specialists", {"models": []})
     assert "prior-message" in prompts[-1] and "fixture reply" in prompts[-1]
     assert "prior-message" not in result["task"]["objective"]
@@ -91,6 +97,19 @@ def run_checks():
     assert not call("status", project="studio")["memory_count"]
     call("tasks", dict(req, objective="studio-only"), project="studio")
     assert all(t["objective"] != "studio-only" for t in call("tasks")["tasks"])
+    call(trace_url, expected=404, project="studio")
+    for cap in (0, 100000):
+        call("tasks", dict(req, max_inference_calls=cap), 400)
+    for cap in (1, 2, 3):
+        start = len(prompts)
+        limited = call("tasks", dict(req, max_inference_calls=cap))
+        usage = call("tasks/" + limited["task"]["id"] + "/trace")
+        assert len(prompts) - start == usage["calls"] == usage["limit"] == cap
+        assert usage["plan"]["reviewers"] == cap - 1
+        assert limited["output_text"] == "fixture reply"
+        assert limited["proof"]["status"] != "verified_complete"
+    assert call(trace_url) == trace
+    print("PASS 1/2/3-call limits, final answer reservation, trace scope and payload exclusion")
     print("PASS project separation and session continuation")
     endpoint = "tasks/" + task["id"] + "/reviews"
     review = dict(reviewer="Fixture reviewer", basis="Checked synthetic evidence", decision="revise")

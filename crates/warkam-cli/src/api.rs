@@ -164,6 +164,7 @@ async fn serve_spa_or_fallback(uri: Uri) -> Response {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct RunTaskPayload {
+    max_inference_calls: Option<u32>,
     history: Option<String>,
     session: Option<String>,
     objective: String,
@@ -286,6 +287,7 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         .route("/api/env", get(api_env))
         .route("/api/tasks", get(api_list_tasks).post(api_run_task))
         .route("/api/tasks/{id}", get(api_get_task))
+        .route("/api/tasks/{id}/trace", get(api_task_trace))
         .route("/api/tasks/{id}/rollback", post(api_rollback_task))
         .route("/api/tasks/{id}/cancel", post(api_cancel_task))
         .route("/api/memory", get(api_list_memory).post(api_add_memory))
@@ -481,6 +483,7 @@ async fn api_architecture() -> Json<Value> {
                 "GET /api/env",
                 "GET/POST /api/tasks",
                 "GET /api/tasks/{id}",
+                "GET /api/tasks/{id}/trace",
                 "POST /api/tasks/{id}/rollback",
                 "POST /api/tasks/{id}/cancel",
                 "GET/POST /api/memory",
@@ -541,6 +544,42 @@ async fn api_list_tasks(Extension(k): Extension<SharedKernel>) -> ApiResult {
     Ok((
         StatusCode::OK,
         Json(json!({ "total": tasks.len(), "tasks": summaries })),
+    ))
+}
+
+async fn api_task_trace(Extension(k): Extension<SharedKernel>, Path(id): Path<String>) -> ApiResult {
+    let kernel = k.lock().await;
+    let id = TaskId::from_raw(id);
+    let task = kernel.state_store.load_task(&id).map_err(err_response)?;
+    let events = kernel.events.for_task(&id).map_err(err_response)?;
+    let plan = events.iter().rev().find_map(|e| e.payload.get("review_plan"));
+    let steps: Vec<_> = events
+        .iter()
+        .enumerate()
+        .rev()
+        .take(100)
+        .map(|(index, e)| {
+            json!({
+                "sequence": index + 1,
+                "kind": e.kind,
+                "source": e.source_subsystem,
+                "timestamp": e.timestamp,
+                "severity": e.severity,
+            })
+        })
+        .collect();
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "schema_version": 1,
+            "task_id": task.id,
+            "state": task.current_state,
+            "calls": task.budget.inference_calls_used,
+            "limit": task.budget.max_inference_calls,
+            "plan": plan,
+            "total": events.len(),
+            "steps": steps,
+        })),
     ))
 }
 
@@ -611,6 +650,14 @@ async fn api_run_task(
             .find(|t| t.session_id.as_str() == session)
             .ok_or_else(|| err_response(WarkamError::Validation("Unknown conversation".into())))?;
         req.session_id = previous.session_id.clone();
+    }
+    if let Some(limit) = payload.max_inference_calls {
+        if limit == 0 || limit > req.budget.max_inference_calls {
+            return Err(err_response(WarkamError::Validation(
+                "Call limit must be positive and within the runtime budget".into(),
+            )));
+        }
+        req.budget.max_inference_calls = limit;
     }
     req.history = payload.history.unwrap_or_default();
     req.mode = kernel.config.mode;
