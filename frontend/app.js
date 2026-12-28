@@ -111,12 +111,63 @@
   }
 
   async function apiFetch(path, options) {
-    const res = await fetch(path, options);
+    const headers = new Headers(options?.headers);
+    headers.set("X-Warkam-Project", new URLSearchParams(location.search).get("project") || "default");
+    const res = await fetch(path, {...options, headers});
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.error || `HTTP ${res.status} on ${path}`);
     }
     return data;
+  }
+
+  const chooser = document.getElementById("ggufFile");
+  const library = document.getElementById("ggufModel");
+  const engine = document.getElementById("ggufEngine");
+  const modelStatus = document.getElementById("ggufMsg");
+  let fileProvider;
+  const loadFiles = async (name) => {
+    const info = await apiFetch("/api/models/gguf");
+    library.replaceChildren(...info.models.map(m => new Option(m,m)));
+    if (name) library.value = name;
+    if (!info.engines.find(e => e.id === engine.value)?.ready) {
+      engine.value = info.engines.find(e => e.ready)?.id || "llama-cpp";
+    }
+  };
+  const modelError = e => {modelStatus.textContent = e.message;};
+  document.querySelector(".model-tools").ontoggle = e => {
+    if (e.target.open) loadFiles().catch(modelError);
+  };
+  chooser.onchange = async () => {
+    const file = chooser.files[0];
+    if (!file) return;
+    chooser.value = "";
+    modelStatus.textContent = "Copying to this project…";
+    try {
+      await apiFetch("/api/resources/models?name=" + encodeURIComponent(file.name), {
+        method:"POST",headers:{"Content-Type":"application/octet-stream"},body:file,
+      });
+      await loadFiles(file.name);
+      modelStatus.textContent = "Imported. Choose a configured engine and test the file.";
+    } catch(e) {modelError(e);}
+  };
+  for (const action of ["Test","Unload","Delete"]) {
+    document.getElementById("gguf" + action).onclick = async () => {
+      const name = library.value, id = engine.value;
+      const test = action === "Test", unload = action === "Unload";
+      if (action === "Delete" && !confirm("Delete this project copy of " + name + "?")) return;
+      modelStatus.textContent = "Working…";
+      try {
+        await apiFetch(test ? "/api/models/gguf" : "/api/resources/" + (unload ? "active" : "models"), {
+          method:test ? "POST" : "DELETE",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({name:unload ? id : name,engine:id}),
+        });
+        if (test) fileProvider = id;
+        if (unload && id === fileProvider) fileProvider = undefined;
+        modelStatus.textContent = test ? name + " ready" : unload ? "Unloaded" : "Copy removed";
+        await loadFiles(test ? name : undefined);
+      } catch(e) {modelError(e);}
+    };
   }
 
   function statusClass(status) {
@@ -300,7 +351,7 @@
       const data = await apiFetch("/api/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ objective: submitObjectiveText, mode }),
+        body: JSON.stringify({ objective: submitObjectiveText, mode, preferred_provider:fileProvider }),
       });
       const turnKey = data.task ? data.task.id : `turn_${Date.now()}`;
       cachedOutcomes.set(turnKey, data);

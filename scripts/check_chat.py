@@ -74,7 +74,13 @@ def check_chat(url):
                     return el && el.offsetWidth && el.getBoundingClientRect().bottom <= innerHeight
                       && document.documentElement.scrollWidth <= innerWidth""")
                 Path(f"ci-artifacts/chat-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                wait("""return [...document.querySelectorAll("button")].some(x => x.offsetWidth && x.innerText.includes("Load model file"))""")
                 open_view("Models")
+                wait("""return document.querySelector('input[accept=".gguf"]') &&
+                    document.querySelector('main').innerText.includes('PocketNPU') &&
+                    document.querySelector('main').innerText.includes('llama.cpp') &&
+                    document.documentElement.scrollWidth <= innerWidth""")
+                Path(f"ci-artifacts/models-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
                 button("Load and test")
                 button("Open chat")
                 wait("return !!document.querySelector('textarea')")
@@ -96,6 +102,18 @@ def check_chat(url):
                     open_view("Observer")
                     wait("""return !!document.querySelector('section[aria-label="Model call budget"]')""")
                     print("PASS task trace in Observer")
+                    new_chat()
+                    wait("""return !!document.querySelector('textarea[aria-label="Objective composer"]')""")
+                    el = wd("/element", {"using":"css selector","value":'textarea[aria-label="Objective composer"]'})
+                    wd("/element/" + next(iter(el.values())) + "/value", {"text": "slow-test-browser\ue007"})
+                    wait("return !!document.querySelector('main')?.innerText.includes('Synthesis')")
+                    wd("/refresh", {})
+                    wait("""const stop = document.querySelector('button[aria-label="Stop task"]')
+                        if (!stop || stop.disabled) return false
+                        stop.click()
+                        return true""")
+                    wait("return !!document.querySelector('main')?.innerText.includes('Task stopped.')")
+                    print("PASS reload while running, reattach and stop")
                 print(f"PASS {width}px model setup, chat, new conversation")
         finally:
             driver.terminate()

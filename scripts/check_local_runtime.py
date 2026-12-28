@@ -175,6 +175,13 @@ def run_checks():
         assert call("status")["active_task"] == active_id
         assert call("status", project="studio")["active_task"] is None
         assert call(path + "/trace")["calls"] == 1
+        # A second project shares the same model lane. Queued cancellation spends no calls.
+        queued = call("tasks", dict(req, objective="queued", async_run=True), 202, "studio")
+        queued_path = "tasks/" + queued["task_id"]
+        time.sleep(.12)
+        assert call(queued_path + "/trace", project="studio")["calls"] == 0
+        assert call(queued_path + "/cancel", {}, 200, "studio")["current_state"] == "cancelled"
+        assert call("status")["active_task"] == active_id
         call(path + "/stream", expected=404, project="studio")
         call(path + "/stream?project=studio", expected=400)
         call(path + "/cancel", {}, 404, "studio")
@@ -252,7 +259,15 @@ print(json.dumps(dict(text="fixture reply")))
                 run_checks()
                 if os.getenv("CHECK_CHAT") == "1":
                     from check_chat import check_chat
-                    check_chat(url)
+                    waiting.clear()
+                    release.clear()
+                    try:
+                        check_chat(url)
+                        assert waiting.is_set()
+                        assert not call("security/emergency-stop")["active"]
+                        assert sum("slow-test-browser" in p for p in prompts) == 1
+                    finally:
+                        release.set()
             finally:
                 release.set()
                 proc.terminate()
