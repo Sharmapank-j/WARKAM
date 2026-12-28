@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.2 multi-agent harness upgrade · Unreleased
+
+- Fixed a PocketNPU context limit that counted the prompt against a 512-token reply. Both GGUF runners now size their windows using current resources.
+
+- Added live draft text with reconnect support, vision capability checks, image attachments, paste and still-frame capture. Fixed the mobile drawer covering a new chat. Measured cancellation starting at the actual stall.
+
+- Fixed duplicate team and specialist calls, missing worker charges, stale controls, trace replay gaps and sensitive event text in live updates. Added project-scoped GGUF export and a broader Android file chooser.
+
+- **Model-agnostic divided-team orchestration (`warkam-core`, `warkam-cognition`, `warkam-kernel`):** Added `TeamTier` (`SmallGroup` / `BigGroup` / `HugeTeam`), `AgentRole`, `SquadSpec`, `DirectiveRecord`, `ProductivitySnapshot`, `ObserverDirective`, `<10` tool-per-unit scoping, byte-identical squad `system_prefix` KV-cache reuse, and non-destructive `AdaptiveHarnessCompiler::recompile_delta` (incrementing `revision` without resetting `NodeStatus::Succeeded` nodes).
+- **Concurrency-safe state, blackboard, & work-unit isolation (`warkam-state`, `warkam-environment`):** Guarded `EventStore::append` and `TaskStateStore` idempotency updates with mutexes, added `EventStore::for_task_since` monotonic sequence replay, skipped `sync_data()` on high-frequency `WorkerProgress`/`ProductivitySampled` telemetry while retaining durable sync on milestones, added pure-Rust atomic `ArtifactBlackboard` with cross-squad `touched_paths` conflict detection, and added `WorkUnitSandboxManager` (detached `git worktree` with `.warkam/sandboxes/` fallback) + `LocalScopedSandboxRunner`.
+- **Hardware-envelope & zero-reload effort scaling (`warkam-resources`, `warkam-inference`):** Decoupled parallel worker `JoinSet` concurrency from local LLM inference (`Semaphore(1)` whenever free RAM/VRAM < 6 GB), kept `ResourceSaver` and `Critical` locked to single-agent execution, and added `ReasoningEffort` (`Low` -> `High`/`XHigh`) + `prefix_cache_key` forwarding without loading a second local model.
+- **Closed-loop streaming Observer & evolution feedback (`warkam-observer`, `warkam-evolution`, `warkam-kernel`):** Added `DeterministicStreamMonitor`, cooldown-guarded `ClosedLoopObserver` (`DirectiveDeduplicator`), `EventStreamHub` (persist-before-broadcast), cancel-drain `JoinSet` safety on `PruneBranch`/`EmergencyStop`, verified-only blackboard fusion, and deduplicated `TeamRunFeedback` meta-learning + governance-checked evolution proposals.
+- **Lock-free SSE streaming & live operator controls (`warkam-cli`, `web/`, `frontend/`):** Upgraded `GET /api/tasks/{id}/stream` with `Last-Event-ID` / `?after_sequence=` replay, `?project=` scoping, and 10s keep-alive; added lock-free `POST /api/tasks/{id}/directives` and `GET /api/tasks/{id}/blackboard`; added live `Throttle Workers`, `Increase worker effort`, and `Cancel Run` controls in `ObserverView.tsx` and `frontend/app.js`.
+
+## v0.2 foundation · Unreleased
+
+Added an optional per-task inference limit, budget-aware specialist planning and a project-scoped Observer trace. A reduced call budget now leaves room for the primary answer. Existing release identifiers remain unchanged.
+
+
 ## Unreleased integration branch
 
 Added project selection and saved chat recovery, two configurable local reviewers, PocketNPU GGUF selection, reversible project format learning, advisory human review, and portable desktop packages. HTTP file tools now start inside each runtime data directory under workspace. Move only intended working files there.

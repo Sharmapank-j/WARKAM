@@ -6,11 +6,80 @@ use sha2::{Digest, Sha256};
 
 use crate::config::{OperatingMode, ResourceProfile, TaskBudget};
 use crate::ids::{
-    AgentId, CapabilityId, CheckpointId, EvidenceId, ExperienceId, KnowledgeNodeId, ObserverId,
-    ProposalId, SessionId, TaskId,
+    AgentId, CapabilityId, CheckpointId, DirectiveId, EvidenceId, ExperienceId, KnowledgeNodeId,
+    ObserverId, ProposalId, SessionId, SquadId, TaskId, WorkUnitId,
 };
 use crate::security_types::{DomainPolicyKind, EpistemicStatus, PermissionScope, RiskLevel};
 use crate::version::TASK_CONTRACT_SCHEMA_VERSION;
+
+/// Scalable divided-team execution tier selected by task complexity and hardware headroom.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamTier {
+    #[default]
+    SmallGroup,
+    BigGroup,
+    HugeTeam,
+}
+
+impl std::fmt::Display for TeamTier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SmallGroup => f.write_str("small_group"),
+            Self::BigGroup => f.write_str("big_group"),
+            Self::HugeTeam => f.write_str("huge_team"),
+        }
+    }
+}
+
+/// Role inside a divided multi-agent hierarchy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentRole {
+    Master,
+    SquadLead,
+    #[default]
+    Worker,
+    ChiefObserver,
+}
+
+/// Specification for a squad partitioning work units with a shared KV-cache system prefix.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SquadSpec {
+    pub id: SquadId,
+    pub name: String,
+    #[serde(default)]
+    pub lead_agent_id: Option<AgentId>,
+    #[serde(default)]
+    pub worker_agent_ids: Vec<AgentId>,
+    #[serde(default)]
+    pub work_unit_ids: Vec<WorkUnitId>,
+    #[serde(default)]
+    pub system_prefix: String,
+    #[serde(default)]
+    pub token_budget: u64,
+    #[serde(default)]
+    pub tokens_spent: u64,
+}
+
+/// Durable audit record of an Observer -> Master directive and its application outcome.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectiveRecord {
+    pub id: DirectiveId,
+    pub issued_at: DateTime<Utc>,
+    #[serde(default)]
+    pub applied: bool,
+    pub directive_kind: String,
+    #[serde(default)]
+    pub target_squad_id: Option<SquadId>,
+    #[serde(default)]
+    pub target_work_unit_id: Option<WorkUnitId>,
+    pub rationale: String,
+    #[serde(default)]
+    pub graph_revision: u32,
+}
 
 /// Current execution state of a task inside the Durable Execution Engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -138,6 +207,18 @@ pub enum ObserverDepth {
     DeepIndependent,
 }
 
+fn default_directive_cooldown_ms() -> u64 {
+    2_000
+}
+
+fn default_stall_timeout_ms() -> u64 {
+    15_000
+}
+
+fn default_loop_error_threshold() -> u32 {
+    3
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ObserverConfig {
     pub observer_id: ObserverId,
@@ -147,6 +228,12 @@ pub struct ObserverConfig {
     pub mandatory_verification_gate: bool,
     pub max_stagnation_steps: u32,
     pub enable_independent_meta_check: bool,
+    #[serde(default = "default_directive_cooldown_ms")]
+    pub directive_cooldown_ms: u64,
+    #[serde(default = "default_stall_timeout_ms")]
+    pub stall_timeout_ms: u64,
+    #[serde(default = "default_loop_error_threshold")]
+    pub loop_error_threshold: u32,
 }
 
 impl ObserverConfig {
@@ -201,6 +288,9 @@ impl ObserverConfig {
             mandatory_verification_gate: true,
             max_stagnation_steps: 3,
             enable_independent_meta_check: risk >= RiskLevel::Medium,
+            directive_cooldown_ms: default_directive_cooldown_ms(),
+            stall_timeout_ms: default_stall_timeout_ms(),
+            loop_error_threshold: default_loop_error_threshold(),
         }
     }
 }
@@ -255,6 +345,20 @@ pub struct AgentSpec {
     pub assigned_capabilities: Vec<CapabilityId>,
     pub state: AgentLifecycleState,
     pub fused_from: Vec<AgentId>,
+    #[serde(default)]
+    pub role: AgentRole,
+    #[serde(default)]
+    pub squad_id: Option<SquadId>,
+    #[serde(default)]
+    pub parent_agent_id: Option<AgentId>,
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
+    #[serde(default)]
+    pub scoped_paths: Vec<String>,
+    #[serde(default)]
+    pub token_budget: u64,
+    #[serde(default)]
+    pub tokens_spent: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -338,12 +442,30 @@ pub struct ExecutionNode {
     pub idempotency_key: String,
     pub output_summary: Option<String>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub squad_id: Option<SquadId>,
+    #[serde(default)]
+    pub work_unit_id: Option<WorkUnitId>,
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
+    #[serde(default)]
+    pub scoped_paths: Vec<String>,
+    #[serde(default)]
+    pub token_budget: u64,
+    #[serde(default)]
+    pub tokens_spent: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExecutionGraph {
     pub revision: u32,
     pub nodes: Vec<ExecutionNode>,
+    #[serde(default)]
+    pub team_tier: Option<TeamTier>,
+    #[serde(default)]
+    pub squads: Vec<SquadSpec>,
+    #[serde(default)]
+    pub directives: Vec<DirectiveRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -426,6 +548,14 @@ pub struct UniversalTaskContract {
     pub validated_experience: Vec<ExperienceId>,
     pub candidate_improvements: Vec<ProposalId>,
     pub compiler_revision: u32,
+    #[serde(default)]
+    pub team_tier: Option<TeamTier>,
+    #[serde(default)]
+    pub squads: Vec<SquadSpec>,
+    #[serde(default)]
+    pub directive_history: Vec<DirectiveRecord>,
+    #[serde(default)]
+    pub total_tokens_spent: u64,
 }
 
 impl UniversalTaskContract {
@@ -489,6 +619,10 @@ impl UniversalTaskContract {
             validated_experience: Vec::new(),
             candidate_improvements: Vec::new(),
             compiler_revision: 0,
+            team_tier: None,
+            squads: Vec::new(),
+            directive_history: Vec::new(),
+            total_tokens_spent: 0,
         }
     }
 

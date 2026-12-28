@@ -1,6 +1,7 @@
 """Exercise the real server against a loopback Ollama fixture. No weights or remote traffic."""
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import base64
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,9 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+preview_sent = threading.Event()
+finish_preview = threading.Event()
+seen_images = []
 waiting = threading.Event()
 release = threading.Event()
 prompts = []
@@ -19,6 +23,7 @@ models = []
 
 
 class Fixture(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def respond(self, body):
         data = json.dumps(body).encode()
         self.send_response(200)
@@ -35,11 +40,37 @@ class Fixture(BaseHTTPRequestHandler):
         self.respond({"models": [{"name": x} for x in ("first", "second", "wrong")]})
 
     def do_POST(self):
-        assert self.path == "/api/chat"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/show":
+            self.respond({"capabilities": ["completion", "vision"] if body["model"] == "first" else ["completion"]})
+            return
+        assert self.path == "/api/chat"
         prompt = next(m["content"] for m in body["messages"] if m["role"] == "user")
         prompts.append(prompt)
         models.append(body["model"])
+        images = next(m.get("images", []) for m in body["messages"] if m["role"] == "user")
+        if images:
+            seen_images.append(images)
+        if body.get("stream") and ("live-answers" in prompt or images):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            def emit(text, done):
+                row = (json.dumps({"model":body["model"], "done":done,
+                    "message":{"content":text, "thinking":"private reasoning"}}, ensure_ascii=False) + "\n").encode()
+                for part in (row[:6], row[6:]):
+                    self.wfile.write(("%x\r\n" % len(part)).encode() + part + b"\r\n")
+                self.wfile.flush()
+            emit("Visible Δ", False)
+            if images:
+                time.sleep(1.2)
+            else:
+                preview_sent.set()
+                finish_preview.wait(12)
+            emit(" final", True)
+            self.wfile.write(b"0\r\n\r\n")
+            return
         if "slow-test" in prompt:
             waiting.set()
             release.wait(12)
@@ -75,6 +106,12 @@ def run_checks():
     assert result["proof"]["status"] != "verified_complete"
     assert len(prompts) - start == 3, prompts[start:]
     assert models[start:] == ["first", "second", "second"], models
+    trace_url = "tasks/" + result["task"]["id"] + "/trace"
+    trace = call(trace_url)
+    assert trace["plan"] == {"reviewers": 2, "reason": "eligible"}
+    assert trace["calls"] == 3 and trace["task_id"] == result["task"]["id"]
+    assert trace["steps"][0]["sequence"] == trace["total"]
+    assert "prior-message" not in json.dumps(trace) and "fixture reply" not in json.dumps(trace)
     call("models/specialists", {"models": []})
     assert "prior-message" in prompts[-1] and "fixture reply" in prompts[-1]
     assert "prior-message" not in result["task"]["objective"]
@@ -91,6 +128,32 @@ def run_checks():
     assert not call("status", project="studio")["memory_count"]
     call("tasks", dict(req, objective="studio-only"), project="studio")
     assert all(t["objective"] != "studio-only" for t in call("tasks")["tasks"])
+    call(trace_url, expected=404, project="studio")
+    for cap in (0, 100000):
+        call("tasks", dict(req, max_inference_calls=cap), 400)
+    for cap in (1, 2, 3):
+        start = len(prompts)
+        limited = call("tasks", dict(req, max_inference_calls=cap))
+        usage = call("tasks/" + limited["task"]["id"] + "/trace")
+        assert len(prompts) - start == usage["calls"] == usage["limit"] == cap
+        assert usage["plan"]["reviewers"] == cap - 1
+        assert limited["output_text"] == "fixture reply"
+        assert limited["proof"]["status"] != "verified_complete"
+    for cap in (1, 2, 3):
+        start = len(prompts)
+        auto = call("tasks", dict(req, mode="auto_adaptive", max_inference_calls=cap))
+        usage = call("tasks/" + auto["task"]["id"] + "/trace")
+        assert len(prompts) - start == usage["calls"] <= cap
+        assert not usage["running"] and not usage["team_active"]
+        assert usage["calls"] == (3 if auto["task"]["squads"] else 1)
+        assert [s["sequence"] for s in usage["steps"]] == list(range(
+            usage["total"], max(usage["total"] - 100, 0), -1))
+        assert "fixture reply" not in json.dumps(usage)
+    call("tasks/" + task["id"] + "/directives", {
+        "kind": "throttle_concurrency", "max_workers": 1, "max_local_inference": 1,
+        "reason": "completed task"}, 409)
+    assert call(trace_url) == trace
+    print("PASS 1/2/3-call limits, final answer reservation, trace scope and payload exclusion")
     print("PASS project separation and session continuation")
     endpoint = "tasks/" + task["id"] + "/reviews"
     review = dict(reviewer="Fixture reviewer", basis="Checked synthetic evidence", decision="revise")
@@ -100,11 +163,140 @@ def run_checks():
     assert call(endpoint, project="studio")["entries"] == []
     assert call("tasks/" + task["id"])["verified_result"] == result["proof"]
     print("PASS review binding, audit isolation and unchanged verdict")
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    assert not call("models/vision")["vision"]
+    image_req = dict(req, images=[png], objective="Describe this picture")
+    call("tasks", image_req, 400)
+    call("models/local", {"name":"first"})
+    assert call("models/vision")["vision"]
+    call("tasks", dict(image_req, images=["not valid image data"]), 400)
+    call("tasks", dict(image_req, images=[png] * 4), 400)
+    call("tasks", dict(image_req, preferred_provider="pocketnpu"), 400)
+    image_result = call("tasks",image_req)
+    assert seen_images == [[png]] and png not in json.dumps(image_result)
+    assert png not in json.dumps(call("conversations"))
+    print("PASS image transport, capability checks, bad image rejection and history exclusion")
+    stream_id = call("tasks",dict(req, objective="live-answers", async_run=True, preview=True),202)["task_id"]
+    try:
+        assert preview_sent.wait(5)
+        for _ in range(2):
+            preview_req = Request(url + "/api/tasks/" + stream_id + "/stream?project=default&preview=true",
+                                  headers={"X-Warkam-Project":"default"})
+            with urlopen(preview_req,timeout=4) as response:
+                for line in response:
+                    if line.startswith(b"event: preview"):
+                        event = json.loads(next(response)[5:])
+                        assert event == {"delta":"Visible Δ","task_id":stream_id}
+                        break
+                else:
+                    raise AssertionError("Missing partial answer before completion")
+        trace = call("tasks/" + stream_id + "/trace")
+        assert trace["running"] and "Visible" not in json.dumps(trace)
+    finally:
+        finish_preview.set()
+    for _ in range(100):
+        if not call("tasks/" + stream_id + "/trace")["running"]:
+            break
+        time.sleep(.05)
+    generated = call("tasks/" + stream_id)
+    assert generated["output_summary"] == "Visible Δ final" and "private reasoning" not in json.dumps(generated)
+    call("models/local", {"name":"second"})
+    print("PASS live NDJSON text before completion, reconnect and final answer without reasoning")
     call("models/gguf", {"name": "../file.gguf"}, 404)
     call("models/gguf", {"name": "bad.gguf"}, 400)
     assert call("models/gguf", {"name": "fixture.gguf"})["model"] == "fixture.gguf"
     assert call("tasks", dict(req, preferred_provider="pocketnpu", mode="quick"))["inference_model"] == "fixture.gguf"
     print("PASS GGUF path, header rejection and simulated PocketNPU invocation")
+    def upload(kind, name, data, expected=201):
+        request = Request(url + "/api/resources/" + kind + "?name=" + name, data,
+                          {"Content-Type": "application/octet-stream", "X-Warkam-Project": "default"})
+        try:
+            with urlopen(request, timeout=40) as response:
+                assert response.status == expected
+        except HTTPError as exc:
+            assert exc.code == expected, (exc.code, exc.read())
+
+    def remove(kind, name, expected=200):
+        request = Request(url + "/api/resources/" + kind, json.dumps({"name": name}).encode(),
+                          {"Content-Type": "application/json", "X-Warkam-Project": "default"}, method="DELETE")
+        try:
+            with urlopen(request, timeout=10) as response:
+                assert response.status == expected
+        except HTTPError as exc:
+            assert exc.code == expected, (exc.code, exc.read())
+
+    data = b"GGUF" + bytes([3, 0, 0, 0]) + bytes(2**21)
+    upload("models", "test.gguf", b"not-a-model", 400)
+    upload("models", "..%2Fescape.gguf", data[:24], 400)
+    upload("models", "test.gguf", data)
+    upload("models", "test.gguf", data[:24], 400)
+    assert "test.gguf" not in call("models/gguf", project="studio")["models"]
+    assert call("models/gguf")["sizes"]["test.gguf"] == len(data)
+    download = "models/download/test.gguf"
+    with urlopen(url + "/api/" + download + "?project=default", timeout=5) as response:
+        assert response.headers["Content-Disposition"] == "attachment"
+        assert int(response.headers["Content-Length"]) == len(data)
+        assert response.read() == data
+    call(download, expected=404, project="studio")
+    call(download + "?project=studio", expected=400)
+    call("models/download/..%2Ftest.gguf", expected=404)
+    call("models/download/bad.gguf", expected=400)
+    print("PASS byte-exact GGUF download, project and path checks")
+    call("models/gguf", {"name":"test.gguf", "engine":"pocketnpu"})
+    remove("models", "test.gguf", 400)
+    remove("active","pocketnpu")
+    remove("models","test.gguf")
+    call(download, expected=404)
+    assert "test.gguf" not in call("models/gguf")["models"]
+    upload("runtimes","llama-cpp",data[:24],400)
+    print("PASS model import above 2 MiB, invalid data, traversal, duplicates, isolation, unload and delete")
+    if os.getenv("TEST_LLAMA_ARCHIVE") and os.getenv("TEST_GGUF"):
+        upload("runtimes", "llama-cpp", Path(os.environ["TEST_LLAMA_ARCHIVE"]).read_bytes())
+        upload("models", "synthetic.gguf", Path(os.environ["TEST_GGUF"]).read_bytes())
+        call("models/gguf", {"name":"synthetic.gguf","engine":"llama-cpp"})
+        outcome = call("tasks", dict(req, mode="quick", preferred_provider="llama-cpp"))
+        assert outcome["inference_provider"]=="llama-cpp" and outcome["output_text"].strip()
+        remove("runtimes","llama-cpp",400)
+        remove("active","llama-cpp")
+        remove("runtimes","llama-cpp")
+        remove("models","synthetic.gguf")
+        print("PASS native llama.cpp process, verified install, GGUF inference and cleanup")
+    accepted = call("tasks", dict(req, objective="slow-test isolated", async_run=True), 202)
+    active_id = accepted["task_id"]
+    path = "tasks/" + active_id
+    assert waiting.wait(5)
+    try:
+        assert call("status")["active_task"] == active_id
+        assert call("status", project="studio")["active_task"] is None
+        assert call(path + "/trace")["calls"] == 1
+        # A second project shares the same model lane. Queued cancellation spends no calls.
+        queued = call("tasks", dict(req, objective="queued", async_run=True), 202, "studio")
+        queued_path = "tasks/" + queued["task_id"]
+        time.sleep(.12)
+        assert call(queued_path + "/trace", project="studio")["calls"] == 0
+        assert call(queued_path + "/cancel", {}, 200, "studio")["current_state"] == "cancelled"
+        assert call("status")["active_task"] == active_id
+        call(path + "/stream", expected=404, project="studio")
+        call(path + "/stream?project=studio", expected=400)
+        call(path + "/cancel", {}, 404, "studio")
+        stream = Request(url + "/api/" + path + "/stream?project=default",
+                         headers={"Last-Event-ID": "2"})
+        with urlopen(stream, timeout=3) as response:
+            assert response.headers.get_content_type() == "text/event-stream"
+            data = next(line for line in response if line.startswith(b"data:"))
+            assert json.loads(data[5:])["sequence"] == 3
+            assert b"slow-test" not in data
+        assert call(path + "/cancel", {})["current_state"] == "cancelled"
+        assert not call("security/emergency-stop")["active"]
+        assert not release.is_set()
+    finally:
+        release.set()
+    assert call(path)["verified_result"] is None
+    assert call(path)["current_state"] == "cancelled"
+    call(path + "/cancel", {}, 409)
+    print("PASS live status, scoped replay and task-only stop while the provider is blocked")
+    waiting.clear()
+    release.clear()
     with ThreadPoolExecutor(1) as executor:
         pending = executor.submit(call, "tasks", dict(req, objective="slow-test"), 423)
         assert waiting.wait(5), "Slow provider was never reached"
@@ -141,7 +333,8 @@ if __name__ == "__main__":
         runner = Path(tmp) / "fixture"
         runner.write_text("""#!/usr/bin/env python3
 import sys,json
-assert sys.argv[sys.argv.index("--model")+1].endswith("/fixture.gguf")
+assert sys.argv[sys.argv.index("--model")+1].endswith(("/fixture.gguf", "/test.gguf"))
+assert int(sys.argv[sys.argv.index("--ctx")+1]) > int(sys.argv[sys.argv.index("--max-tokens")+1])
 print(json.dumps(dict(text="fixture reply")))
 """)
         runner.chmod(0o700)
@@ -161,7 +354,16 @@ print(json.dumps(dict(text="fixture reply")))
                 run_checks()
                 if os.getenv("CHECK_CHAT") == "1":
                     from check_chat import check_chat
-                    check_chat(url)
+                    waiting.clear()
+                    release.clear()
+                    try:
+                        check_chat(url)
+                        assert any(base64.b64decode(image[0]).startswith(bytes([255,216,255])) for image in seen_images)
+                        assert waiting.is_set()
+                        assert not call("security/emergency-stop")["active"]
+                        assert sum("slow-test-browser" in p for p in prompts) == 1
+                    finally:
+                        release.set()
             finally:
                 release.set()
                 proc.terminate()

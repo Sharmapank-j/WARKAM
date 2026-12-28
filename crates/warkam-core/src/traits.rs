@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::Result;
-use crate::ids::{DeviceId, TaskId};
+use crate::events::ExecutionEvent;
+use crate::ids::{DeviceId, SquadId, TaskId, WorkUnitId};
+use crate::orchestration::ObserverDirective;
 use crate::security_types::PermissionScope;
 use crate::version::ImplementationStatus;
 use std::path::Path;
@@ -50,6 +52,55 @@ pub struct MultimodalArtifact {
     pub preview_text: Option<String>,
 }
 
+/// Contract for live event streaming buses (SSE / in-process broadcast).
+pub trait EventStreamBus: Send + Sync {
+    fn publish(&self, event: ExecutionEvent);
+    fn next_sequence(&self) -> u64;
+}
+
+/// Trigger emitted by deterministic stream monitors when an anomaly or threshold is crossed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "trigger", rename_all = "snake_case")]
+pub enum ObservationTrigger {
+    LoopDetected {
+        work_unit_id: WorkUnitId,
+        signature: String,
+        count: u32,
+    },
+    StallDetected {
+        work_unit_id: WorkUnitId,
+        elapsed_ms: u64,
+    },
+    BudgetBurnHigh {
+        tokens_spent: u64,
+        token_budget: u64,
+    },
+    LowProductivity {
+        yield_per_1k_tokens: f64,
+    },
+    BranchConflict {
+        paths: Vec<String>,
+        squad_ids: Vec<SquadId>,
+    },
+    HardwarePressure {
+        free_ram_mb: u64,
+        free_vram_mb: Option<u64>,
+    },
+    OperatorOverride {
+        reason: String,
+    },
+}
+
+/// Contract for streaming observers that consume execution events and emit steering directives.
+pub trait StreamObserver: Send + Sync {
+    fn observe_event(&mut self, event: &ExecutionEvent) -> Vec<ObservationTrigger>;
+    fn evaluate_triggers(
+        &mut self,
+        task_id: &TaskId,
+        triggers: &[ObservationTrigger],
+    ) -> Vec<ObserverDirective>;
+}
+
 /// Contract for optional vector retrieval adapters (e.g., LanceDB, pgvector).
 #[async_trait]
 pub trait VectorStoreBackend: Send + Sync {
@@ -87,6 +138,19 @@ pub trait UltraLinkContract: Send + Sync {
     async fn discover_peers(&self) -> Result<Vec<DevicePeerDescriptor>>;
     async fn send_encrypted_envelope(&self, target: &DeviceId, payload: &[u8]) -> Result<String>;
     async fn query_remote_knowledge(&self, target: &DeviceId, query: &str) -> Result<Vec<Value>>;
+
+    async fn dispatch_work_envelope(
+        &self,
+        target: &DeviceId,
+        _work_unit_id: &WorkUnitId,
+        payload: &[u8],
+    ) -> Result<String> {
+        self.send_encrypted_envelope(target, payload).await
+    }
+
+    async fn drain_peer_events(&self, _task_id: &TaskId) -> Result<Vec<ExecutionEvent>> {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +214,12 @@ pub struct SandboxRequest {
     pub args: Value,
     pub timeout_ms: u64,
     pub network_allowed: bool,
+    #[serde(default)]
+    pub squad_id: Option<SquadId>,
+    #[serde(default)]
+    pub work_unit_id: Option<WorkUnitId>,
+    #[serde(default)]
+    pub working_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -208,6 +278,12 @@ pub struct PreToolHookContext {
     pub capability_id: String,
     pub args: Value,
     pub workspace_root: String,
+    #[serde(default)]
+    pub squad_id: Option<SquadId>,
+    #[serde(default)]
+    pub work_unit_id: Option<WorkUnitId>,
+    #[serde(default)]
+    pub working_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

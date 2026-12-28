@@ -6,4 +6,5 @@ pub mod engine;
 pub use engine::{
     EvolutionGovernanceEngine, EvolutionProposal, EvolutionStage, ExperienceRecord,
     ExperienceStore, MetaLearningTracker, SelfEvolutionEngine, SkillManifest, SkillRegistry,
+    TeamRunFeedback, TeamTierStats,
 };

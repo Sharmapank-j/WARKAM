@@ -81,6 +81,11 @@ impl AuditLedger {
         })
     }
 
+    /// Snapshot only. Use verify_chain for integrity checks.
+    pub fn entry_count(&self) -> u64 {
+        self.tail.lock().unwrap_or_else(|e| e.into_inner()).0
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

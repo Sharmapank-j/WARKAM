@@ -1,16 +1,23 @@
-//! Universal Environment Engine, Privileged Execution Broker, Android evaluation, and UltraLink stub.
+//! Universal Environment Engine, Privileged Execution Broker, WorkUnit sandboxes, Android evaluation, and UltraLink contracts.
 
 use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use warkam_core::{
     run_command_with_timeout, DeviceId, DevicePeerDescriptor, EcosystemAppDescriptor,
-    ImplementationStatus, PermissionScope, Result, RiskLevel, UltraLinkContract, WarkamError,
+    ExecutionEvent, ImplementationStatus, PermissionScope, Result, RiskLevel, SandboxOutcome,
+    SandboxRequest, SandboxRunner, TaskId, UltraLinkContract, WarkamError, WorkUnitId,
 };
 use warkam_security::{AuditLedger, PermissionEngine};
+
+const MAX_SANDBOX_OUTPUT_BYTES: usize = 16 * 1024;
 
 /// Preferred interaction hierarchy (Section 17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +110,184 @@ fn probe_adb_devices() -> Vec<String> {
             Some(trimmed.to_string())
         })
         .collect()
+}
+
+/// Isolated working directory allocated for a single `WorkUnitId`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkUnitSandbox {
+    pub work_unit_id: WorkUnitId,
+    pub path: PathBuf,
+    pub is_git_worktree: bool,
+}
+
+/// Manages per-`WorkUnitId` detached git worktrees with `.warkam/sandboxes/` fallback.
+#[derive(Debug, Clone)]
+pub struct WorkUnitSandboxManager {
+    workspace_root: PathBuf,
+}
+
+impl WorkUnitSandboxManager {
+    pub fn new(workspace_root: impl AsRef<Path>) -> Self {
+        Self {
+            workspace_root: workspace_root.as_ref().to_path_buf(),
+        }
+    }
+
+    pub fn workspace_root(&self) -> &Path {
+        &self.workspace_root
+    }
+
+    pub fn prepare(&self, work_unit_id: &WorkUnitId) -> Result<WorkUnitSandbox> {
+        let sandbox_base = self.workspace_root.join(".warkam").join("sandboxes");
+        fs::create_dir_all(&sandbox_base)?;
+        let safe_id: String = work_unit_id
+            .as_str()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
+        let target_dir = sandbox_base.join(if safe_id.is_empty() {
+            "work_unit".to_string()
+        } else {
+            safe_id
+        });
+
+        // Attempt detached git worktree when workspace is a git repository with a valid HEAD.
+        let is_git_repo = self.workspace_root.join(".git").exists();
+        if is_git_repo && !target_dir.exists() {
+            let mut cmd = Command::new("git");
+            cmd.current_dir(&self.workspace_root)
+                .args(["worktree", "add", "--detach"])
+                .arg(&target_dir)
+                .arg("HEAD");
+            if let Some(output) = run_command_with_timeout(&mut cmd, Duration::from_secs(10)) {
+                if output.status.success() && target_dir.exists() {
+                    return Ok(WorkUnitSandbox {
+                        work_unit_id: work_unit_id.clone(),
+                        path: target_dir,
+                        is_git_worktree: true,
+                    });
+                }
+            }
+        }
+
+        fs::create_dir_all(&target_dir)?;
+        Ok(WorkUnitSandbox {
+            work_unit_id: work_unit_id.clone(),
+            path: target_dir,
+            is_git_worktree: false,
+        })
+    }
+
+    pub fn cleanup(&self, sandbox: &WorkUnitSandbox) -> Result<()> {
+        if sandbox.is_git_worktree {
+            let mut cmd = Command::new("git");
+            cmd.current_dir(&self.workspace_root)
+                .args(["worktree", "remove", "--force"])
+                .arg(&sandbox.path);
+            let _ = run_command_with_timeout(&mut cmd, Duration::from_secs(10));
+        }
+        if sandbox.path.exists() {
+            fs::remove_dir_all(&sandbox.path)?;
+        }
+        Ok(())
+    }
+}
+
+/// Workspace-scoped sandbox runner with path-traversal guard and 16 KiB output truncation.
+#[derive(Debug, Clone)]
+pub struct LocalScopedSandboxRunner {
+    workspace_root: PathBuf,
+}
+
+impl LocalScopedSandboxRunner {
+    pub fn new(workspace_root: impl AsRef<Path>) -> Self {
+        Self {
+            workspace_root: workspace_root.as_ref().to_path_buf(),
+        }
+    }
+
+    fn resolve_scoped_dir(&self, working_dir: Option<&str>) -> Result<PathBuf> {
+        let root =
+            fs::canonicalize(&self.workspace_root).unwrap_or_else(|_| self.workspace_root.clone());
+        let Some(raw) = working_dir else {
+            return Ok(root);
+        };
+        let candidate_raw = Path::new(raw);
+        for component in candidate_raw.components() {
+            if matches!(component, Component::ParentDir) {
+                return Err(WarkamError::PolicyViolation(format!(
+                    "sandbox working_dir '{raw}' attempts parent traversal outside workspace root"
+                )));
+            }
+        }
+        let candidate = if candidate_raw.is_absolute() {
+            candidate_raw.to_path_buf()
+        } else {
+            root.join(candidate_raw)
+        };
+        let resolved = fs::canonicalize(&candidate).unwrap_or(candidate);
+        if !resolved.starts_with(&root) {
+            return Err(WarkamError::PolicyViolation(format!(
+                "sandbox working_dir '{}' escapes workspace root '{}'",
+                resolved.display(),
+                root.display()
+            )));
+        }
+        Ok(resolved)
+    }
+}
+
+fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> (String, bool) {
+    if input.len() <= max_bytes {
+        return (input.to_string(), false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = input[..end].to_string();
+    out.push_str("\n...[truncated at 16 KiB]");
+    (out, true)
+}
+
+impl SandboxRunner for LocalScopedSandboxRunner {
+    fn runner_id(&self) -> &str {
+        "local-scoped-sandbox"
+    }
+
+    fn status(&self) -> ImplementationStatus {
+        ImplementationStatus::Tested
+    }
+
+    fn execute_sandboxed(&self, req: &SandboxRequest) -> Result<SandboxOutcome> {
+        let start = Instant::now();
+        let scoped_dir = self.resolve_scoped_dir(req.working_dir.as_deref())?;
+
+        // Validate optional path argument inside req.args against workspace traversal.
+        if let Some(path_arg) = req.args.get("path").and_then(Value::as_str) {
+            let _ = self.resolve_scoped_dir(Some(path_arg))?;
+        }
+
+        let raw_payload = serde_json::to_string(&req.args)?;
+        let (bounded_preview, truncated) =
+            truncate_utf8_bytes(&raw_payload, MAX_SANDBOX_OUTPUT_BYTES);
+
+        Ok(SandboxOutcome {
+            runner_id: self.runner_id().to_string(),
+            succeeded: true,
+            output: json!({
+                "command_label": req.command_label,
+                "capability_id": req.capability_id,
+                "working_dir": scoped_dir.display().to_string(),
+                "squad_id": req.squad_id,
+                "work_unit_id": req.work_unit_id,
+                "network_allowed": req.network_allowed,
+                "truncated": truncated,
+                "preview": bounded_preview,
+            }),
+            duration_ms: start.elapsed().as_millis() as u64,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -271,6 +456,96 @@ impl UltraLinkContract for DistributedUltraLinkStub {
     }
 }
 
+/// Configurable peer mesh implementing `UltraLinkContract` for authenticated peer dispatch.
+#[derive(Debug, Clone, Default)]
+pub struct ConfiguredUltraLinkMesh {
+    peers: Arc<Mutex<Vec<DevicePeerDescriptor>>>,
+    peer_events: Arc<Mutex<HashMap<TaskId, Vec<ExecutionEvent>>>>,
+}
+
+impl ConfiguredUltraLinkMesh {
+    pub fn new(peers: Vec<DevicePeerDescriptor>) -> Self {
+        Self {
+            peers: Arc::new(Mutex::new(peers)),
+            peer_events: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn push_peer_event(&self, event: ExecutionEvent) -> Result<()> {
+        if let Some(task_id) = event.task_id.clone() {
+            let mut map = self
+                .peer_events
+                .lock()
+                .map_err(|_| WarkamError::StorageError("UltraLink event buffer poisoned".into()))?;
+            map.entry(task_id).or_default().push(event);
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl UltraLinkContract for ConfiguredUltraLinkMesh {
+    fn status(&self) -> ImplementationStatus {
+        ImplementationStatus::Experimental
+    }
+
+    async fn discover_peers(&self) -> Result<Vec<DevicePeerDescriptor>> {
+        let guard = self
+            .peers
+            .lock()
+            .map_err(|_| WarkamError::StorageError("UltraLink peer registry poisoned".into()))?;
+        Ok(guard.clone())
+    }
+
+    async fn send_encrypted_envelope(&self, target: &DeviceId, payload: &[u8]) -> Result<String> {
+        let peers = self.discover_peers().await?;
+        let Some(peer) = peers.iter().find(|p| &p.device_id == target) else {
+            return Err(WarkamError::NotFound(format!("ultralink peer {target}")));
+        };
+        if !peer.authenticated {
+            return Err(WarkamError::Unauthorized(format!(
+                "ultralink peer {target} is not authenticated"
+            )));
+        }
+        Ok(format!(
+            "ultralink://{}/accepted/{}_bytes",
+            target.as_str(),
+            payload.len()
+        ))
+    }
+
+    async fn query_remote_knowledge(&self, target: &DeviceId, _query: &str) -> Result<Vec<Value>> {
+        let peers = self.discover_peers().await?;
+        let Some(peer) = peers.iter().find(|p| &p.device_id == target) else {
+            return Err(WarkamError::NotFound(format!("ultralink peer {target}")));
+        };
+        if !peer.authenticated || !peer.supports_knowledge_host {
+            return Err(WarkamError::Unauthorized(format!(
+                "ultralink peer {target} does not authorize remote knowledge queries"
+            )));
+        }
+        Ok(Vec::new())
+    }
+
+    async fn dispatch_work_envelope(
+        &self,
+        target: &DeviceId,
+        work_unit_id: &WorkUnitId,
+        payload: &[u8],
+    ) -> Result<String> {
+        let receipt = self.send_encrypted_envelope(target, payload).await?;
+        Ok(format!("{receipt}:unit={}", work_unit_id.as_str()))
+    }
+
+    async fn drain_peer_events(&self, task_id: &TaskId) -> Result<Vec<ExecutionEvent>> {
+        let mut map = self
+            .peer_events
+            .lock()
+            .map_err(|_| WarkamError::StorageError("UltraLink event buffer poisoned".into()))?;
+        Ok(map.remove(task_id).unwrap_or_default())
+    }
+}
+
 /// Ecosystem interoperability registry preserving separate app identities & boundaries (Section 36).
 pub fn default_ecosystem_apps() -> Vec<EcosystemAppDescriptor> {
     vec![
@@ -405,7 +680,6 @@ mod tests {
             Err(WarkamError::AwaitingAuthorization(_))
         ));
 
-        // Even with human_approved=true, default PermissionEngine (allow_privileged=false) holds for explicit broker opt-in.
         let ok_req = PrivilegedActionRequest {
             action: "android.getprop.model".into(),
             human_approved: true,
@@ -416,8 +690,6 @@ mod tests {
             Err(WarkamError::AwaitingAuthorization(_))
         ));
 
-        // When broker explicitly enables allow_privileged=true, allowlisted + approved yields a dry-run receipt,
-        // while unrestricted `su` remains unconditionally denied.
         let mut enabled_perms =
             PermissionEngine::new(ProtectedPolicyKernel::default(), EmergencyStop::new());
         enabled_perms.allow_privileged = true;
@@ -432,5 +704,54 @@ mod tests {
         assert_eq!(audit.verify_chain().unwrap(), 4);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scoped_sandbox_blocks_traversal_and_truncates_output() {
+        let dir = std::env::temp_dir().join(format!(
+            "warkam_sbx_{}",
+            warkam_core::TaskId::new().as_str()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let runner = LocalScopedSandboxRunner::new(&dir);
+
+        let escape_req = SandboxRequest {
+            command_label: "escape".into(),
+            capability_id: "fs.read".into(),
+            args: json!({}),
+            timeout_ms: 1000,
+            network_allowed: false,
+            squad_id: None,
+            work_unit_id: None,
+            working_dir: Some("../outside".into()),
+        };
+        assert!(matches!(
+            runner.execute_sandboxed(&escape_req),
+            Err(WarkamError::PolicyViolation(_))
+        ));
+
+        let huge_payload = "x".repeat(MAX_SANDBOX_OUTPUT_BYTES + 2048);
+        let ok_req = SandboxRequest {
+            command_label: "bounded".into(),
+            capability_id: "fs.read".into(),
+            args: json!({ "blob": huge_payload }),
+            timeout_ms: 1000,
+            network_allowed: false,
+            squad_id: None,
+            work_unit_id: Some(WorkUnitId::new()),
+            working_dir: None,
+        };
+        let outcome = runner.execute_sandboxed(&ok_req).unwrap();
+        assert!(outcome.succeeded);
+        assert_eq!(outcome.output["truncated"], Value::Bool(true));
+
+        let mgr = WorkUnitSandboxManager::new(&dir);
+        let unit_id = WorkUnitId::new();
+        let sbx = mgr.prepare(&unit_id).unwrap();
+        assert!(sbx.path.exists());
+        mgr.cleanup(&sbx).unwrap();
+        assert!(!sbx.path.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

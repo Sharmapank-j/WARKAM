@@ -1,5 +1,18 @@
 # Implementation Status (v0.1.0)
 
+## v0.2 foundation · Unreleased
+
+Native llama.cpp and PocketNPU CLI requests size the context window using the composed prompt, requested generation length and current device profile.
+
+Chat can stream public draft text from local Ollama, llama.cpp and the PocketNPU command-line runner. Image input is experimental through a local Ollama model advertising vision. Each image task uses a single visual synthesis pass. Text-only workers and reviewers cannot inspect the images.
+
+Deep and Maximum Quality allocate sequential reviews. Adaptive teams run only when every worker and the final answer fit the call budget. The controller records worker dispatches after admission. Worker checks cover provider identity, size and stored content integrity. Their findings carry no independent factual verification.
+
+Divided-team multi-agent execution (`SmallGroup`/`BigGroup`/`HugeTeam`), lock-free `EventStreamHub` SSE streaming with `Last-Event-ID` replay, atomic `ArtifactBlackboard` cross-squad conflict detection, `ClosedLoopObserver` mid-flight directive steering, and non-destructive `AdaptiveHarnessCompiler::recompile_delta` are implemented and covered by unit/integration tests while preserving all 7 v0.1 milestone scenarios.
+
+The Observer allocates up to two sequential specialist reviews for eligible requests. A task with a one-call limit skips optional reviews. The project-scoped trace shows the latest 100 recorded events and task counters. Status is experimental pending independent review. See [the Antigravity handoff](docs/development/ANTIGRAVITY_V0_2.md).
+
+
 ## Unreleased integration branch
 
 Named projects use separate task, memory, knowledge, audit and workspace directories under the data directory. The default HTTP workspace is now data-dir/workspace. The CLI retains its own workspace settings. Saved conversations are reconstructed from task sessions. Human reviews are advisory and tied to an existing proof. Local GGUF uses an installed PocketNPU CLI.

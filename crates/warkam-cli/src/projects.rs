@@ -1,4 +1,5 @@
 use crate::api::{err_response, ApiResult, SharedKernel};
+use crate::live::Live;
 use axum::{
     extract::{Request, State},
     http::StatusCode,
@@ -14,12 +15,12 @@ use warkam_core::{Result, WarkamConfig, WarkamError};
 use warkam_kernel::WarkamKernel;
 use warkam_security::EmergencyStop;
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Projects {
-    base: SharedKernel,
+    base: (SharedKernel, Live),
     config: WarkamConfig,
     stop: EmergencyStop,
-    open: Arc<Mutex<HashMap<String, SharedKernel>>>,
+    open: Arc<Mutex<HashMap<String, (SharedKernel, Live)>>>,
 }
 
 fn valid(name: &str) -> bool {
@@ -32,7 +33,7 @@ fn valid(name: &str) -> bool {
 }
 
 impl Projects {
-    pub fn new(base: SharedKernel, config: WarkamConfig, stop: EmergencyStop) -> Self {
+    pub fn new(base: (SharedKernel, Live), config: WarkamConfig, stop: EmergencyStop) -> Self {
         Self {
             base,
             config,
@@ -50,7 +51,7 @@ impl Projects {
         Ok(path)
     }
 
-    async fn select(&self, name: &str) -> Result<SharedKernel> {
+    pub async fn select(&self, name: &str) -> Result<(SharedKernel, Live)> {
         if name == "default" {
             return Ok(self.base.clone());
         }
@@ -73,7 +74,8 @@ impl Projects {
         fs::create_dir_all(&cfg.workspace_root)?;
         cfg.allow_privileged_actions = false;
         let kernel = WarkamKernel::with_stop(cfg, Default::default(), self.stop.clone()).await?;
-        let shared = Arc::new(Mutex::new(kernel));
+        let live = Live::new(&kernel);
+        let shared = (Arc::new(Mutex::new(kernel)), live);
         open.insert(name.into(), shared.clone());
         Ok(shared)
     }
@@ -86,12 +88,36 @@ pub async fn scope(State(projects): State<Projects>, mut req: Request, next: Nex
             return StatusCode::BAD_REQUEST.into_response();
         }
     }
-    let name = match req.headers().get("x-warkam-project") {
-        Some(header) => header.to_str().unwrap_or(""),
-        None => "default",
-    };
+    let header = req
+        .headers()
+        .get("x-warkam-project")
+        .map(|v| v.to_str().unwrap_or(""));
+    let mut query_name = None;
+    let stream = req.uri().path().ends_with("/stream");
+    if stream || req.uri().path().starts_with("/api/models/download/") {
+        if let Some(q) = req.uri().query() {
+            for field in q.split('&') {
+                if field.is_empty() {
+                    continue;
+                }
+                if let Some(value) = field.strip_prefix("project=") {
+                    if query_name.replace(value).is_some() || header.is_some_and(|h| h != value) {
+                        return StatusCode::BAD_REQUEST.into_response();
+                    }
+                } else if stream
+                    && (field.starts_with("after_sequence=") || field == "preview=true")
+                {
+                    // Handled by the SSE stream handler.
+                } else {
+                    return StatusCode::BAD_REQUEST.into_response();
+                }
+            }
+        }
+    }
+    let name = header.or(query_name).unwrap_or("default");
     match projects.select(name).await {
-        Ok(kernel) => {
+        Ok((kernel, live)) => {
+            req.extensions_mut().insert(live);
             req.extensions_mut().insert(kernel);
             next.run(req).await
         }
@@ -119,7 +145,7 @@ pub async fn list(Extension(projects): Extension<Projects>) -> ApiResult {
     Ok((StatusCode::OK, Json(json!({"names": names}))))
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct Name {
     name: String,
 }

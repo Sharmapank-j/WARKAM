@@ -30,6 +30,12 @@ WARKAM is an independent, Rust-first, observer-governed, resource-adaptive, mult
 
 ---
 
+## Live answers and images · v0.2 preview
+
+In **Models**, choose an installed local Ollama model and select **Load and test**. Check for **Text + images**. In Chat, attach or paste up to three images, or use **Attach frame** on a supported camera or screen preview. Review the thumbnails before sending. The app resizes images and sends them to the local model for this turn. Reattach an image to ask about it again. Text and answers can remain in project history.
+
+Chat shows draft text as local Ollama, llama.cpp or the PocketNPU CLI produces it. High-risk requests wait for the final result. **Load model file** imports a text GGUF. **Download copy** saves a project file before deletion.
+
 ## Releases & App Packages
 
 Automated builds run on every `v*.*.*` tag via [`.github/workflows/release.yml`](.github/workflows/release.yml) and publish checksum-verified packages to [GitHub Releases](https://github.com/Sharmapank-j/WARKAM/releases):
@@ -198,5 +204,5 @@ warkam/
 
 ## Status & License
 
-- **Honest status (`v0.1.0`):** Working foundational runtime and UI — **not** production-ready yet. WebSocket/SSE streaming, server-side auth/RBAC, native Playwright connector, background cron daemon, Tauri sidecar lifecycle, native Android/iOS apps, and automated Playwright E2E regression tests are planned across `v0.5`–`v1.0`.
+- **Honest status (`v0.1.0`):** Working foundational runtime and UI — **not** production-ready yet. WebSocket support, server-side auth/RBAC, native Playwright connector, background cron daemon, Tauri sidecar lifecycle, native Android/iOS apps, and automated Playwright E2E regression tests are planned across `v0.5`–`v1.0`.
 - **License:** Apache-2.0 (see `[workspace.package]` in [Cargo.toml](Cargo.toml)).

@@ -1,6 +1,8 @@
+import { warkamApi } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowUp,
+  ArrowUp, Square,
   Camera,
   Clock,
   Globe,
@@ -34,12 +36,12 @@ const DEPTH_LEVELS: IntelligenceDepth[] = ["instant", "quick", "adaptive", "deep
 
 export function UniversalComposer({
   providers,
-  busy,
+  busy, onStop,
   offline,
   onSubmit,
 }: {
   providers: ProviderDescriptor[];
-  busy: boolean;
+  busy: boolean; onStop?: () => void;
   offline: boolean;
   onSubmit: (text: string) => void;
 }) {
@@ -49,6 +51,8 @@ export function UniversalComposer({
     preferredProvider,
     setPreferredProvider,
     outputFormat,
+    callLimit,
+    setCallLimit,
     setOutputFormat,
     webResearchRequested,
     setWebResearchRequested,
@@ -160,35 +164,77 @@ export function UniversalComposer({
     try { rec.start(); } catch { finish(); }
   };
 
-  const handleFile = (file: File) => {
-    const isText =
-      file.type.startsWith("text/") ||
-      /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log)$/i.test(file.name);
-    if (isText && file.size <= 64 * 1024) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (activeSessionId !== useWarkamStore.getState().activeSessionId) return;
-        addAttachment({
-          id: `att_${Date.now()}_${file.name}`,
-          name: file.name,
-          size: file.size,
-          kind: "text",
-          textContent: String(reader.result ?? "").slice(0, 6000),
-        });
-      };
-      reader.readAsText(file);
-    } else {
-      addAttachment({
-        id: `att_${Date.now()}_${file.name}`,
-        name: file.name,
-        size: file.size,
-        kind: file.type || "binary",
-      });
-    }
+  const [fileError, setFileError] = useState("");
+  const [loadingFiles, setLoadingFiles] = useState(0);
+  const images = attachments.filter(a => !!a.image);
+  const localModel = providers.find(p => p.id === "ollama-local" && p.available)?.model_name;
+  const vision = useQuery({
+    queryKey: ["vision", localModel],
+    queryFn: warkamApi.vision,
+    enabled: images.length > 0 && !busy,
+    retry: false,
+    staleTime: 0,
+  });
+  const incompatible = images.length > 0 && (!vision.data?.vision || vision.isFetching ||
+    !["auto", "ollama-local"].includes(preferredProvider));
+  const handleFile = async (file: File) => {
+    if (busy) return;
+    setFileError("");
+    setLoadingFiles(n => n + 1);
+    try {
+      const id = crypto.randomUUID();
+      const meta = {id, name:file.name, size:file.size};
+      let attachment;
+      if (/^image\/(png|jpeg|webp)$/i.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)) {
+        if (file.size > 16 * 1024 * 1024) throw Error("Choose an image under 16 MB.");
+        const bitmap = await createImageBitmap(file);
+        const canvas = document.createElement("canvas");
+        try {
+          const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) throw Error("Image processing unavailable.");
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(0,0,canvas.width,canvas.height);
+          ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+        } finally { bitmap.close(); }
+        const image = canvas.toDataURL("image/jpeg", .9);
+        const existing = useWarkamStore.getState().attachments.filter(a => a.image);
+        if (existing.length >= 3 || existing.reduce((n,a) => n + (a.image?.length ?? 0), image.length) > 6 * 1024 * 1024) {
+          throw Error("Use up to three images. Try a smaller image or remove one.");
+        }
+        attachment = {...meta, kind:"image", image};
+      } else if (file.type.startsWith("text/") || /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log)$/i.test(file.name)) {
+        if (file.size > 64 * 1024) throw Error("Choose a text file under 64 KB.");
+        const textContent = await file.text();
+        if (!textContent.trim() || textContent.length > 6000) throw Error("Attach a text excerpt of 1–6,000 characters.");
+        attachment = {...meta, kind:"text", textContent};
+      } else throw Error("Choose a JPEG, PNG, WebP or text file.");
+      if (activeSessionId === useWarkamStore.getState().activeSessionId) addAttachment(attachment);
+    } catch (e) {
+      setFileError(e instanceof Error ? e.message : "Could not read file.");
+    } finally { setLoadingFiles(n => n - 1); }
   };
+
+  function attachFrame() {
+    const video = videoRef.current;
+    if (!video?.videoWidth) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d")?.drawImage(video,0,0);
+    const name = mediaDialog + "-frame.jpg";
+    canvas.toBlob(blob => {
+      if (blob) void handleFile(new File([blob], name, {type:"image/jpeg"}));
+    }, "image/jpeg", .95);
+    stopMedia();
+    setMediaDialog(null);
+  }
 
   const send = () => {
     const trimmed = text.trim();
+    if (loadingFiles || incompatible) return;
     if ((!trimmed && attachments.length === 0) || busy || offline) return;
     onSubmit(trimmed);
     setText("");
@@ -196,13 +242,20 @@ export function UniversalComposer({
 
   return (
     <div className="w-full space-y-2">
+      {fileError && <div role="alert" className="text-xs text-danger">{fileError}</div>}
+      {!!loadingFiles && <div role="status" className="text-xs text-muted">Preparing attachments…</div>}
+      {images.length > 0 && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        {vision.isFetching ? "Checking vision support…" : incompatible ?
+          <>Select a local Ollama vision model to send images.<Button size="sm" onClick={() => setActiveView("models")}>Models</Button></> :
+          <>Vision · {vision.data?.model} · Up to 1600 px · Sent locally on submit</>}
+      </div>}
       {/* Attachments & active tags */}
       {(attachments.length > 0 || webResearchRequested || deviceActionPreview) && (
         <div className="flex flex-wrap items-center gap-1.5 px-1">
           {attachments.map((att) => (
             <Badge key={att.id} variant="accent" className="gap-1.5 pr-1">
-              <Paperclip className="h-3 w-3" />
-              {att.name} ({Math.max(1, Math.round(att.size / 1024))} KB)
+              {att.image ? <img src={att.image} alt={att.name} className="h-14 w-14 rounded-lg object-contain"/> : <Paperclip className="h-3 w-3" />}
+              <span className="max-w-32 truncate">{att.name}</span> ({Math.max(1, Math.round(att.size / 1024))} KB)
               <button
                 type="button"
                 aria-label={`Remove ${att.name}`}
@@ -234,12 +287,18 @@ export function UniversalComposer({
           setDraggingFile(false);
           Array.from(e.dataTransfer.files).forEach(handleFile);
         }}
-        className={`rounded-2xl border bg-surface px-3.5 pb-2.5 pt-3 shadow-[var(--wk-shadow-composer)] transition-all duration-150 focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15 ${
+        className={`wk-composer rounded-[24px] border bg-surface px-3.5 pb-3 pt-4 shadow-[var(--wk-shadow-composer)] transition-all duration-150 focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15 ${
           draggingFile ? "border-accent ring-2 ring-accent/30" : "border-border/90"
         }`}
       >
         <textarea
           ref={textareaRef}
+          onPaste={e => {
+            if (e.clipboardData.files.length) {
+              e.preventDefault();
+              Array.from(e.clipboardData.files).forEach(handleFile);
+            }
+          }}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -253,7 +312,7 @@ export function UniversalComposer({
           rows={1}
           placeholder="Ask anything…"
           aria-label="Objective composer"
-          className="max-h-[180px] min-h-[44px] w-full resize-none bg-transparent px-1 py-0.5 text-[14.5px] leading-relaxed text-text placeholder:text-muted/60 focus:outline-none"
+          className="max-h-[180px] min-h-[54px] w-full resize-none bg-transparent px-1 py-0.5 text-[16px] leading-relaxed text-text placeholder:text-muted focus:outline-none"
         />
 
         {/* Progressive Advanced Routing & Intelligence Controls */}
@@ -318,6 +377,17 @@ export function UniversalComposer({
                 <option value="summary">Concise Summary</option>
               </NativeSelect>
             </div>
+            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 sm:col-span-3">
+              <label htmlFor="call-limit" className="text-xs font-medium">Model calls per task</label>
+              <NativeSelect id="call-limit" className="h-9 w-auto text-xs" value={callLimit}
+                onChange={e => setCallLimit(Number(e.target.value))}>
+                <option value={0}>Runtime default</option>
+                <option value={1}>1 · Answer only</option>
+                <option value={2}>2 · Up to one review</option>
+                <option value={3}>3 · Up to two reviews</option>
+              </NativeSelect>
+              <span className="text-[11px] text-muted">Reviews need an eligible local model in Deep or Maximum mode.</span>
+            </div>
           </div>
         )}
 
@@ -327,10 +397,11 @@ export function UniversalComposer({
             <input
               ref={fileRef}
               type="file"
+              aria-label="Attach images or text"
+              multiple
               hidden
               onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) handleFile(f);
+                Array.from(e.target.files ?? []).forEach(handleFile);
                 e.target.value = "";
               }}
             />
@@ -338,7 +409,7 @@ export function UniversalComposer({
               variant="ghost"
               size="icon"
               aria-label="Attach file"
-              title="Attach file (text read locally; binary metadata only)"
+              title="Attach images or text"
               onClick={() => fileRef.current?.click()}
             >
               <Paperclip className="h-4 w-4" />
@@ -353,6 +424,7 @@ export function UniversalComposer({
             >
               <Mic className="h-4 w-4" />
             </Button>
+            {showControls && <>
             <Button
               variant="ghost"
               size="icon"
@@ -398,6 +470,7 @@ export function UniversalComposer({
             >
               <Clock className="h-4 w-4" />
             </Button>
+            </>}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -419,21 +492,21 @@ export function UniversalComposer({
               size="sm"
               aria-expanded={showControls}
               aria-label="More tools and response settings"
-              className="h-8 rounded-full px-2.5 text-xs"
+              className="h-10 rounded-full bg-elevated/60 px-3 text-xs"
               onClick={() => setShowControls(!showControls)}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span className="capitalize">{intelligenceDepth}</span>
+              <span className="capitalize">{intelligenceDepth}{callLimit ? ` · ≤${callLimit}` : ""}</span>
             </Button>
             <button
               type="button"
-              disabled={busy || offline || (!text.trim() && attachments.length === 0)}
-              onClick={send}
-              aria-label="Send objective"
-              title="Send (Enter)"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-ink shadow-sm transition-all duration-150 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-muted disabled:opacity-60 disabled:shadow-none"
+              disabled={busy ? !onStop : !!loadingFiles || incompatible || offline || (!text.trim() && attachments.length === 0)}
+              onClick={busy ? onStop : send}
+              aria-label={busy ? "Stop task" : "Send objective"}
+              title={busy ? "Stop this task" : "Send (Enter)"}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-ink shadow-sm transition-all duration-150 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-muted disabled:opacity-60 disabled:shadow-none"
             >
-              {busy ? (
+              {busy && onStop ? <Square className="h-4 w-4 fill-current" /> : busy ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <ArrowUp className="h-4 w-4 stroke-[2.25]" />
@@ -459,7 +532,7 @@ export function UniversalComposer({
               {mediaDialog === "camera" ? "Camera Input Preview" : "Screen Share Preview"}
             </DialogTitle>
             <DialogDescription>
-              Local browser stream preview only. No video frames are transmitted externally; multimodal model inference requires a connected vision adapter (interface-only in v0.1).
+              Attach a still image from the preview. Only the selected frame is sent when you submit your message.
             </DialogDescription>
           </DialogHeader>
           {mediaError ? (
@@ -475,7 +548,8 @@ export function UniversalComposer({
               className="aspect-video w-full rounded-control border border-border bg-black object-contain"
             />
           )}
-          <div className="mt-3 flex justify-end">
+          <div className="mt-3 flex justify-end gap-2">
+            {!mediaError && <Button size="sm" onClick={attachFrame}>Attach frame</Button>}
             <Button
               variant="secondary"
               size="sm"

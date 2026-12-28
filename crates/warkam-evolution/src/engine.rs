@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use warkam_core::{ExperienceId, ProposalId, Result, SkillId, TaskId, WarkamError};
+use warkam_core::{ExperienceId, ProposalId, Result, SkillId, TaskId, TeamTier, WarkamError};
 use warkam_security::ProtectedPolicyKernel;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,6 +155,11 @@ impl SkillRegistry {
                     .to_string(),
             ));
         }
+        if exp.tool_sequence.len() >= 10 {
+            return Err(WarkamError::Validation(
+                "skills must stay focused with fewer than 10 tools".to_string(),
+            ));
+        }
         if let Some(existing) = self
             .skills
             .iter()
@@ -176,6 +181,46 @@ impl SkillRegistry {
         self.persist()?;
         Ok(skill)
     }
+
+    /// Returns verified promoted skills matching any of the requested disciplines.
+    pub fn find_for_disciplines(&self, disciplines: &[String]) -> Vec<&SkillManifest> {
+        let wanted: HashSet<String> = disciplines.iter().map(|d| d.to_lowercase()).collect();
+        self.skills
+            .iter()
+            .filter(|s| {
+                s.verified
+                    && s.tool_sequence.len() < 10
+                    && s.disciplines
+                        .iter()
+                        .any(|d| wanted.contains(&d.to_lowercase()))
+            })
+            .collect()
+    }
+}
+
+/// Aggregate telemetry for a specific multi-agent team tier.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TeamTierStats {
+    pub runs: u64,
+    pub verified_runs: u64,
+    pub avg_observer_score: f64,
+    pub avg_tokens_spent: f64,
+    pub total_directives: u64,
+}
+
+/// Post-run feedback from a divided team execution used by meta-learning and controlled evolution.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamRunFeedback {
+    pub task_id: TaskId,
+    pub team_tier: TeamTier,
+    pub disciplines: Vec<String>,
+    pub verified: bool,
+    pub observer_score: f64,
+    pub tokens_spent: u64,
+    pub wall_time_ms: u64,
+    pub directives_issued: Vec<String>,
+    pub branches_pruned: usize,
+    pub conflicts_detected: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -183,6 +228,10 @@ pub struct MetaLearningTracker {
     #[serde(skip)]
     path: Option<PathBuf>,
     pub strategy_stats: HashMap<String, (u64, u64)>,
+    #[serde(default)]
+    pub tier_yield_stats: HashMap<String, TeamTierStats>,
+    #[serde(default)]
+    pub directive_outcomes: HashMap<String, (u64, u64)>,
 }
 
 impl MetaLearningTracker {
@@ -222,6 +271,59 @@ impl MetaLearningTracker {
             entry.0 += 1;
         }
         let _ = self.persist();
+    }
+
+    /// Records divided-team yield and mid-flight Observer directive outcomes.
+    pub fn record_team_run(&mut self, feedback: &TeamRunFeedback) {
+        let key = format!("{:?}", feedback.team_tier).to_lowercase();
+        let stats = self.tier_yield_stats.entry(key).or_default();
+        let prev_runs = stats.runs as f64;
+        stats.runs += 1;
+        if feedback.verified {
+            stats.verified_runs += 1;
+        }
+        stats.avg_observer_score =
+            (stats.avg_observer_score * prev_runs + feedback.observer_score) / stats.runs as f64;
+        stats.avg_tokens_spent =
+            (stats.avg_tokens_spent * prev_runs + feedback.tokens_spent as f64) / stats.runs as f64;
+        stats.total_directives += feedback.directives_issued.len() as u64;
+
+        for directive in &feedback.directives_issued {
+            let entry = self
+                .directive_outcomes
+                .entry(directive.clone())
+                .or_insert((0, 0));
+            entry.1 += 1;
+            if feedback.verified {
+                entry.0 += 1;
+            }
+        }
+        let _ = self.persist();
+    }
+
+    /// Recommends a team tier based on historical verified yield without exceeding `ceiling`.
+    pub fn recommend_team_tier(&self, ceiling: TeamTier) -> TeamTier {
+        let candidates: &[TeamTier] = match ceiling {
+            TeamTier::SmallGroup => &[TeamTier::SmallGroup],
+            TeamTier::BigGroup => &[TeamTier::SmallGroup, TeamTier::BigGroup],
+            TeamTier::HugeTeam => &[TeamTier::SmallGroup, TeamTier::BigGroup, TeamTier::HugeTeam],
+        };
+        let mut best_tier = ceiling;
+        let mut best_yield = -1.0_f64;
+        for &tier in candidates {
+            let key = format!("{tier:?}").to_lowercase();
+            if let Some(stats) = self.tier_yield_stats.get(&key) {
+                if stats.runs >= 3 {
+                    let rate = stats.verified_runs as f64 / stats.runs as f64;
+                    let score = rate * 0.6 + stats.avg_observer_score * 0.4;
+                    if score > best_yield {
+                        best_yield = score;
+                        best_tier = tier;
+                    }
+                }
+            }
+        }
+        best_tier
     }
 }
 
@@ -320,6 +422,57 @@ impl SelfEvolutionEngine {
         Ok(proposal)
     }
 
+    /// Generates deduplicated, governance-checked evolution proposals from divided-team run telemetry.
+    pub fn ingest_team_run_feedback(
+        &mut self,
+        feedback: &TeamRunFeedback,
+    ) -> Result<Vec<EvolutionProposal>> {
+        let mut created = Vec::new();
+        let mut maybe_propose = |target: &str, desc: &str, rationale: String| -> Result<()> {
+            let duplicate = self.proposals.iter().any(|p| {
+                p.target_component == target
+                    && p.description == desc
+                    && p.stage != EvolutionStage::RolledBack
+            });
+            if !duplicate {
+                let prop = self.propose(target, desc, rationale)?;
+                created.push(prop);
+            }
+            Ok(())
+        };
+
+        if feedback.conflicts_detected > 0 || feedback.branches_pruned > 1 {
+            maybe_propose(
+                "cognition/work_division/conflict_partitioning",
+                "Tighten per-squad path partitioning to prevent overlapping edits",
+                format!(
+                    "Task {} ({:?}) recorded {} conflict(s) and {} pruned branch(es)",
+                    feedback.task_id,
+                    feedback.team_tier,
+                    feedback.conflicts_detected,
+                    feedback.branches_pruned
+                ),
+            )?;
+        }
+
+        if feedback
+            .directives_issued
+            .iter()
+            .any(|d| d.contains("throttle_concurrency"))
+        {
+            maybe_propose(
+                "resources/concurrency_policy/adaptive_throttle",
+                "Lower initial parallel worker cap when local inference pressure is detected",
+                format!(
+                    "Task {} ({:?}) required mid-flight concurrency throttling",
+                    feedback.task_id, feedback.team_tier
+                ),
+            )?;
+        }
+
+        Ok(created)
+    }
+
     pub fn advance_stage(
         &mut self,
         id: &ProposalId,
@@ -408,6 +561,11 @@ mod tests {
             observer_score: 0.50,
             ..good.clone()
         };
+        let too_many_tools = ExperienceRecord {
+            id: ExperienceId::new(),
+            tool_sequence: (0..10).map(|i| format!("tool.{i}")).collect(),
+            ..good.clone()
+        };
         exp_store.record(good.clone()).unwrap();
         let reused = exp_store
             .find_reusable("check battery thermal curve", &["engineering".into()])
@@ -416,8 +574,13 @@ mod tests {
 
         let mut skills = SkillRegistry::open(dir.join("skills.json")).unwrap();
         assert!(skills.promote_from_experience(&low).is_err());
+        assert!(skills.promote_from_experience(&too_many_tools).is_err());
         let promoted = skills.promote_from_experience(&good).unwrap();
         assert!(promoted.verified);
+        assert_eq!(
+            skills.find_for_disciplines(&["Engineering".into()]).len(),
+            1
+        );
         // Re-promoting same experience deduplicates cleanly
         let promoted_again = skills.promote_from_experience(&good).unwrap();
         assert_eq!(promoted_again.id, promoted.id);
@@ -427,11 +590,31 @@ mod tests {
 
         let mut meta = MetaLearningTracker::open(dir.join("meta.json")).unwrap();
         meta.record("deterministic-local", true);
+        let fb = TeamRunFeedback {
+            task_id: TaskId::new(),
+            team_tier: TeamTier::SmallGroup,
+            disciplines: vec!["engineering".into()],
+            verified: true,
+            observer_score: 0.9,
+            tokens_spent: 500,
+            wall_time_ms: 1200,
+            directives_issued: vec!["throttle_concurrency".into()],
+            branches_pruned: 0,
+            conflicts_detected: 1,
+        };
+        for _ in 0..3 {
+            meta.record_team_run(&fb);
+        }
+        assert_eq!(
+            meta.recommend_team_tier(TeamTier::BigGroup),
+            TeamTier::SmallGroup
+        );
         let reloaded_meta = MetaLearningTracker::open(dir.join("meta.json")).unwrap();
         assert_eq!(
             reloaded_meta.strategy_stats.get("deterministic-local"),
             Some(&(1, 1))
         );
+        assert!(reloaded_meta.tier_yield_stats.contains_key("smallgroup"));
 
         let mut evo =
             SelfEvolutionEngine::open(dir.join("evo.json"), ProtectedPolicyKernel::default())
@@ -442,6 +625,11 @@ mod tests {
         assert!(evo
             .propose("ui/theme_spacing", "tighten grid", "readability")
             .is_ok());
+        let first_fb = evo.ingest_team_run_feedback(&fb).unwrap();
+        assert_eq!(first_fb.len(), 2);
+        // Deduplication prevents duplicate proposals on identical feedback
+        let second_fb = evo.ingest_team_run_feedback(&fb).unwrap();
+        assert!(second_fb.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

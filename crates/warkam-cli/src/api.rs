@@ -1,6 +1,7 @@
 //! Backend HTTP API layer (Axum) clearly separated from the CLI entrypoint,
 //! serving the React/TS/Vite SPA from `web/dist/` when built (with embedded `frontend/` fallback).
 
+use crate::live::Live;
 use axum::{
     extract::{Path, Query, Request},
     http::{header, HeaderValue, StatusCode, Uri},
@@ -164,6 +165,13 @@ async fn serve_spa_or_fallback(uri: Uri) -> Response {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct RunTaskPayload {
+    #[serde(default)]
+    async_run: bool,
+    #[serde(default)]
+    preview: bool,
+    #[serde(default)]
+    images: Vec<String>,
+    max_inference_calls: Option<u32>,
     history: Option<String>,
     session: Option<String>,
     objective: String,
@@ -269,6 +277,12 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
             "/api/models/gguf",
             get(crate::models::gguf).post(crate::models::load),
         )
+        .route(
+            "/api/resources/{kind}",
+            post(crate::resources::upload).delete(crate::resources::remove),
+        )
+        .route("/api/models/download/{name}", get(crate::models::download))
+        .route("/api/models/vision", get(vision_status))
         .route("/api/models/specialists", post(crate::models::specialists))
         .route(
             "/api/models/local",
@@ -284,10 +298,22 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         )
         .route("/api/architecture", get(api_architecture))
         .route("/api/env", get(api_env))
-        .route("/api/tasks", get(api_list_tasks).post(api_run_task))
+        .route(
+            "/api/tasks",
+            get(api_list_tasks)
+                .post(api_run_task)
+                .layer(axum::extract::DefaultBodyLimit::max(7 * 1024 * 1024)),
+        )
         .route("/api/tasks/{id}", get(api_get_task))
+        .route("/api/tasks/{id}/trace", get(api_task_trace))
         .route("/api/tasks/{id}/rollback", post(api_rollback_task))
-        .route("/api/tasks/{id}/cancel", post(api_cancel_task))
+        .route("/api/tasks/{id}/cancel", post(crate::live::cancel))
+        .route("/api/tasks/{id}/stream", get(crate::live::stream))
+        .route(
+            "/api/tasks/{id}/directives",
+            post(crate::live::inject_directive),
+        )
+        .route("/api/tasks/{id}/blackboard", get(crate::live::blackboard))
         .route("/api/memory", get(api_list_memory).post(api_add_memory))
         .route("/api/memory/{id}", delete(api_delete_memory))
         .route("/api/knowledge", get(api_knowledge).post(api_add_knowledge))
@@ -353,7 +379,8 @@ pub async fn serve_http(kernel: WarkamKernel, bind: &str, web_dir: Option<PathBu
     kernel.config.workspace_root = kernel.config.data_dir.join("workspace");
     std::fs::create_dir_all(&kernel.config.workspace_root)?;
     let config = kernel.config.clone();
-    let shared = Arc::new(Mutex::new(kernel));
+    let live = Live::new(&kernel);
+    let shared = (Arc::new(Mutex::new(kernel)), live);
     let projects = crate::projects::Projects::new(shared, config, stop.clone());
     let app = build_router(projects).layer(axum::Extension(stop));
     let listener = tokio::net::TcpListener::bind(bind)
@@ -380,20 +407,30 @@ async fn api_health() -> Json<Value> {
     }))
 }
 
-async fn api_status(Extension(k): Extension<SharedKernel>) -> Json<Value> {
-    let kernel = k.lock().await;
-    let audit_len = kernel.audit.verify_chain().unwrap_or(0);
-    let tasks_count = kernel
-        .state_store
-        .list_tasks()
-        .map(|t| t.len())
-        .unwrap_or(0);
+async fn api_status(
+    Extension(k): Extension<SharedKernel>,
+    Extension(live): Extension<Live>,
+    Extension(stop): Extension<warkam_security::EmergencyStop>,
+) -> Json<Value> {
+    let mut saved = live.status.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(kernel) = k.try_lock() {
+        *saved = snapshot(&kernel);
+    }
+    let mut v = saved.clone();
+    v["active_task"] = json!(live.current());
+    v["emergency_stop_active"] = json!(stop.is_active());
+    v["tasks_count"] = json!(live.count.load(std::sync::atomic::Ordering::Relaxed));
+    v["audit_chain_entries"] = json!(live.audit.entry_count());
+    Json(v)
+}
+
+pub fn snapshot(kernel: &WarkamKernel) -> Value {
     let ui_name = if find_web_dist_dir().is_some() {
         "react-ts-vite-tailwind (web/dist/)"
     } else {
         "static-html-css-js (frontend/)"
     };
-    Json(json!({
+    json!({
         "product": PRODUCT_NAME,
         "generation": GENERATION,
         "version": CURRENT_VERSION,
@@ -409,7 +446,7 @@ async fn api_status(Extension(k): Extension<SharedKernel>) -> Json<Value> {
         "offline_only": kernel.config.offline_only,
         "privacy_strict": kernel.config.privacy_strict,
         "emergency_stop_active": kernel.emergency_stop.is_active(),
-        "audit_chain_entries": audit_len,
+
         "capabilities_count": kernel.capabilities.list().len(),
         "memory_count": kernel.memory.list(None).len(),
         "knowledge_nodes": kernel.knowledge.nodes.len(),
@@ -418,10 +455,10 @@ async fn api_status(Extension(k): Extension<SharedKernel>) -> Json<Value> {
         "proposals_count": kernel.evolution.proposals.len(),
         "objectives_count": kernel.personal.list_objectives().len(),
         "schedules_count": kernel.personal.list_schedules().len(),
-        "tasks_count": tasks_count,
+
         "providers": kernel.gateway.list_providers(),
         "pocketnpu_audit": pocketnpu_audit_report(),
-    }))
+    })
 }
 
 async fn api_hardware() -> Json<Value> {
@@ -437,16 +474,14 @@ async fn api_capabilities(Extension(k): Extension<SharedKernel>) -> Json<Value> 
     Json(json!(kernel.capabilities.list()))
 }
 
-async fn api_audit(Extension(k): Extension<SharedKernel>) -> Json<Value> {
-    let kernel = k.lock().await;
+async fn api_audit(Extension(kernel): Extension<Live>) -> Json<Value> {
     let verified = kernel.audit.verify_chain().is_ok();
     let entries = kernel.audit.read_all().unwrap_or_default();
     let tail: Vec<_> = entries.iter().rev().take(60).cloned().collect();
     Json(json!({"chain_verified": verified, "total_entries": entries.len(), "recent": tail}))
 }
 
-async fn api_events(Extension(k): Extension<SharedKernel>) -> Json<Value> {
-    let kernel = k.lock().await;
+async fn api_events(Extension(kernel): Extension<Live>) -> Json<Value> {
     let events = kernel.events.read_all().unwrap_or_default();
     let tail: Vec<_> = events.iter().rev().take(80).cloned().collect();
     Json(json!({"total": events.len(), "recent": tail}))
@@ -481,6 +516,7 @@ async fn api_architecture() -> Json<Value> {
                 "GET /api/env",
                 "GET/POST /api/tasks",
                 "GET /api/tasks/{id}",
+                "GET /api/tasks/{id}/trace",
                 "POST /api/tasks/{id}/rollback",
                 "POST /api/tasks/{id}/cancel",
                 "GET/POST /api/memory",
@@ -507,8 +543,7 @@ async fn api_architecture() -> Json<Value> {
     }))
 }
 
-async fn api_list_tasks(Extension(k): Extension<SharedKernel>) -> ApiResult {
-    let kernel = k.lock().await;
+async fn api_list_tasks(Extension(kernel): Extension<Live>) -> ApiResult {
     let tasks = kernel.state_store.list_tasks().map_err(err_response)?;
     let summaries: Vec<Value> = tasks
         .iter()
@@ -544,8 +579,44 @@ async fn api_list_tasks(Extension(k): Extension<SharedKernel>) -> ApiResult {
     ))
 }
 
-async fn api_get_task(Extension(k): Extension<SharedKernel>, Path(id): Path<String>) -> ApiResult {
-    let kernel = k.lock().await;
+async fn api_task_trace(Extension(kernel): Extension<Live>, Path(id): Path<String>) -> ApiResult {
+    let id = TaskId::from_raw(id);
+    let task = kernel.state_store.load_task(&id).map_err(err_response)?;
+    let total = kernel.events.count(&id).map_err(err_response)?;
+    let offset = total.saturating_sub(100);
+    let events = kernel
+        .events
+        .for_task_since(&id, offset as u64, total - offset)
+        .map_err(err_response)?;
+    let plan = events
+        .iter()
+        .rev()
+        .find_map(|e| e.payload.get("review_plan"));
+    let steps: Vec<_> = events
+        .iter()
+        .enumerate()
+        .rev()
+        .take(100)
+        .map(|(index, e)| crate::live::step((offset + index + 1) as u64, e))
+        .collect();
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "schema_version": 1,
+            "running": kernel.current().as_ref() == Some(&id),
+            "team_active": kernel.active_team.borrow().as_ref() == Some(&id),
+            "task_id": task.id,
+            "state": task.current_state,
+            "calls": task.budget.inference_calls_used,
+            "limit": task.budget.max_inference_calls,
+            "plan": plan,
+            "total": total,
+            "steps": steps,
+        })),
+    ))
+}
+
+async fn api_get_task(Extension(kernel): Extension<Live>, Path(id): Path<String>) -> ApiResult {
     let task = kernel
         .state_store
         .load_task(&TaskId::from_raw(id))
@@ -570,21 +641,8 @@ async fn api_rollback_task(
     ))
 }
 
-async fn api_cancel_task(
-    Extension(k): Extension<SharedKernel>,
-    Path(id): Path<String>,
-) -> ApiResult {
-    let kernel = k.lock().await;
-    let cancelled = kernel
-        .cancel_task(&TaskId::from_raw(id))
-        .map_err(err_response)?;
-    Ok((
-        StatusCode::OK,
-        Json(serde_json::to_value(cancelled).unwrap_or_else(|_| json!({}))),
-    ))
-}
-
 async fn api_run_task(
+    Extension(live): Extension<Live>,
     Extension(k): Extension<SharedKernel>,
     Json(payload): Json<RunTaskPayload>,
 ) -> ApiResult {
@@ -593,7 +651,11 @@ async fn api_run_task(
             "objective must not be empty".to_string(),
         )));
     }
-    let mut kernel = k.lock().await;
+    let mut kernel = if payload.async_run {
+        k.try_lock_owned().map_err(|_| (StatusCode::CONFLICT,Json(json!({"error":"This project is busy. Finish the active task or stop it first."}))))?
+    } else {
+        k.lock_owned().await
+    };
     let objective = match payload.output_format.as_deref().map(str::trim) {
         Some(fmt) if !fmt.is_empty() && fmt != "auto" => {
             format!(
@@ -611,6 +673,14 @@ async fn api_run_task(
             .find(|t| t.session_id.as_str() == session)
             .ok_or_else(|| err_response(WarkamError::Validation("Unknown conversation".into())))?;
         req.session_id = previous.session_id.clone();
+    }
+    if let Some(limit) = payload.max_inference_calls {
+        if limit == 0 || limit > req.budget.max_inference_calls {
+            return Err(err_response(WarkamError::Validation(
+                "Call limit must be positive and within the runtime budget".into(),
+            )));
+        }
+        req.budget.max_inference_calls = limit;
     }
     req.history = payload.history.unwrap_or_default();
     req.mode = kernel.config.mode;
@@ -634,7 +704,60 @@ async fn api_run_task(
             req.preferred_provider = Some(provider.to_string());
         }
     }
-    let outcome = kernel.execute_objective(req).await.map_err(err_response)?;
+    let preview = (payload.async_run && payload.preview).then(warkam_inference::Preview::default);
+    req.generation =
+        warkam_inference::Generation::new(payload.images, preview.clone()).map_err(err_response)?;
+    if !req.generation.images().is_empty() {
+        let unsupported = || {
+            err_response(WarkamError::Validation(
+                "Images require a local Ollama vision model. Select one in Models and try again."
+                    .into(),
+            ))
+        };
+        if req
+            .preferred_provider
+            .as_deref()
+            .is_some_and(|id| id != "ollama-local")
+        {
+            return Err(unsupported());
+        }
+        let selected = kernel
+            .gateway
+            .list_providers()
+            .into_iter()
+            .find(|p| p.id == "ollama-local" && p.available && p.local)
+            .ok_or_else(unsupported)?;
+        let mut adapter = local_adapter(&kernel).map_err(err_response)?;
+        adapter.model_name = selected.model_name;
+        if !adapter.supports_vision().await {
+            return Err(unsupported());
+        }
+        req.preferred_provider = Some("ollama-local".into());
+    }
+    let task = kernel.prepare_task(&req).map_err(err_response)?;
+    let id = task.id.clone();
+    let accepted = json!({"task_id":id,"session":task.session_id,"state":task.current_state});
+    let control = warkam_kernel::RunControl::default();
+    *live.status.lock().unwrap_or_else(|e| e.into_inner()) = snapshot(&kernel);
+    live.begin(id.clone(), control.clone(), preview);
+    let worker = tokio::spawn(async move {
+        let result = kernel.execute_prepared(req, task, control.clone()).await;
+        let persist = if let Err(err) = &result {
+            crate::live::interrupted(&kernel, &id, &control, err)
+        } else {
+            Ok(())
+        };
+        live.active.send_replace(None);
+        persist?;
+        result
+    });
+    if payload.async_run {
+        return Ok((StatusCode::ACCEPTED, Json(accepted)));
+    }
+    let outcome = worker
+        .await
+        .map_err(|_| err_response(WarkamError::StorageError("Worker interrupted".into())))?
+        .map_err(err_response)?;
     Ok((
         StatusCode::OK,
         Json(serde_json::to_value(outcome).unwrap_or_else(|_| json!({}))),
@@ -1053,6 +1176,26 @@ pub(crate) fn local_adapter(kernel: &WarkamKernel) -> Result<warkam_inference::O
     ))
 }
 
+async fn vision_status(Extension(k): Extension<SharedKernel>) -> ApiResult {
+    let kernel = k.lock().await;
+    let mut adapter = local_adapter(&kernel).map_err(err_response)?;
+    let selected = kernel
+        .gateway
+        .list_providers()
+        .into_iter()
+        .find(|p| p.id == "ollama-local" && p.available && p.local);
+    drop(kernel);
+    if let Some(provider) = selected {
+        adapter.model_name = provider.model_name;
+        let vision = adapter.supports_vision().await;
+        return Ok((
+            StatusCode::OK,
+            Json(json!({"model":adapter.model_name, "vision":vision})),
+        ));
+    }
+    Ok((StatusCode::OK, Json(json!({"model":"","vision":false}))))
+}
+
 async fn local_models(Extension(k): Extension<SharedKernel>) -> ApiResult {
     let kernel = k.lock().await;
     let mut adapter = local_adapter(&kernel).map_err(err_response)?;
@@ -1084,9 +1227,10 @@ async fn load_local_model(
         required_capability: ModelCapabilityKind::Language,
         max_tokens: 8,
         temperature: 0.0,
+        ..InferenceRequest::default()
     };
     let reply = tokio::select! {
-        result = adapter.infer(&probe) => result.map_err(err_response)?,
+        result = async {let _permit=warkam_kernel::inference_permit().await?; adapter.infer(&probe).await} => result.map_err(err_response)?,
         _ = async {
             while !stop.is_active() {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;

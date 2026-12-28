@@ -1,4 +1,5 @@
 import { ReviewPanel } from "./ReviewPanel";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { warkamApi } from "@/lib/api";
@@ -20,11 +21,36 @@ export function ObserverView() {
   const tasksQuery = useQuery({ queryKey: ["tasks"], queryFn: warkamApi.tasks });
   const eventsQuery = useQuery({ queryKey: ["events"], queryFn: warkamApi.events });
 
+  const [directiveMsg, setDirectiveMsg] = useState<string | null>(null);
   const activeId = selectedTaskId ?? tasksQuery.data?.tasks[0]?.id ?? null;
+
+  useEffect(() => setDirectiveMsg(null), [activeId]);
+
+  const issueDirective = async (payload: Record<string, unknown>, label: string) => {
+    if (!activeId) return;
+    setDirectiveMsg(`Sending ${label}…`);
+    try {
+      await warkamApi.sendDirective(activeId, payload);
+      setDirectiveMsg(`${label} queued. Check the trace for the result.`);
+      void trace.refetch();
+      void taskDetail.refetch();
+    } catch (e) {
+      setDirectiveMsg((e as Error).message);
+    }
+  };
+
+  const trace = useQuery({
+    queryKey: ["trace", activeId],
+    queryFn: () => warkamApi.trace(activeId as string),
+    enabled: Boolean(activeId),
+    refetchInterval: q => q.state.data?.running ? 1200 : false,
+    staleTime: 0,
+  });
 
   const taskDetail = useQuery({
     queryKey: ["task", activeId],
     queryFn: () => warkamApi.task(activeId as string),
+    refetchInterval: q => ["initializing","compiling","executing","verifying","observing"].includes(q.state.data?.current_state ?? "") ? 1200 : false,
     enabled: Boolean(activeId),
   });
 
@@ -36,7 +62,7 @@ export function ObserverView() {
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
       <PageHeading
         title="Observer"
-        description="Real task progress, requirements, grading dimensions, interventions, evidence, verification gates, and proof-of-completion. Zero fabricated scores or traces."
+        description="Follow each step, check the evidence and review the final verdict."
         badge={<CapabilityTag kind="live" text="Real Backend Telemetry" />}
         actions={
           <Button
@@ -46,7 +72,10 @@ export function ObserverView() {
             onClick={() => {
               void tasksQuery.refetch();
               void eventsQuery.refetch();
-              if (activeId) void taskDetail.refetch();
+              if (activeId) {
+                void taskDetail.refetch();
+                void trace.refetch();
+              }
             }}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${tasksQuery.isFetching ? "animate-spin" : ""}`} />
@@ -105,6 +134,98 @@ export function ObserverView() {
                 ) : (
                   <ObserverSummary contract={taskDetail.data} />
                 )}
+              </CardContent>
+            </Card>
+
+            {trace.data?.running && <Card>
+              <CardHeader><CardTitle>Run controls</CardTitle></CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  {trace.data.team_active && <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void issueDirective(
+                        {
+                          kind: "throttle_concurrency",
+                          max_workers: 1,
+                          max_local_inference: 1,
+                          reason: "Operator requested concurrency throttle",
+                        },
+                        "Throttle Workers"
+                      )
+                    }
+                  >
+                    Throttle Workers
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void issueDirective(
+                        {
+                          kind: "swap_model_tier",
+                          target_tier: "large_or_remote",
+                          escalate_effort: true,
+                          reason: "Operator escalated reasoning effort",
+                        },
+                        "Increase worker effort"
+                      )
+                    }
+                  >
+                    Increase worker effort
+                  </Button>
+                  </>}
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={async () => {
+                      if (!activeId) return;
+                      setDirectiveMsg("Cancelling run…");
+                      try {
+                        await warkamApi.cancelTask(activeId);
+                        setDirectiveMsg("Run cancelled.");
+                        void taskDetail.refetch();
+                        void trace.refetch();
+                      } catch (e) {
+                        setDirectiveMsg((e as Error).message);
+                      }
+                    }}
+                  >
+                    Cancel Run
+                  </Button>
+                  {directiveMsg && <span className="text-muted">{directiveMsg}</span>}
+                </div>
+              </CardContent>
+            </Card>}
+
+            <Card>
+              <CardHeader><CardTitle>Execution trace</CardTitle></CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                {trace.isError ? <ErrorState message={trace.error.message} onRetry={() => trace.refetch()} /> :
+                  trace.data ? (
+                    <section aria-label="Model call budget" className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline">{trace.data.calls} / {trace.data.limit} model calls</Badge>
+                        <span className="text-muted">{trace.data.plan
+                          ? `Planned reviews · ${trace.data.plan.reviewers} · ${trace.data.plan.reason.replace(/_/g, " ")}`
+                          : "No review plan recorded"}</span>
+                      </div>
+                      <details>
+                        <summary className="cursor-pointer text-muted">Latest {trace.data.steps.length} of {trace.data.total} events</summary>
+                        <ol className="mt-2 max-h-60 divide-y divide-border overflow-auto">
+                          {trace.data.steps.map(step => (
+                            <li key={step.sequence} className="flex flex-wrap items-center gap-2 py-2">
+                              <span className="font-mono text-muted">#{step.sequence}</span>
+                              <span>{step.kind.replace(/_/g, " ")}</span>
+                              <span className="ml-auto text-muted">{step.source} · {new Date(step.timestamp).toLocaleTimeString()}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    </section>
+                  ) : <LoadingState />}
               </CardContent>
             </Card>
 

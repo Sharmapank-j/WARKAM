@@ -92,6 +92,17 @@
         <!-- Bottom Floating Interactive Composer Dock -->
         <div class="composer-dock">
           <div id="attachmentPreview" class="attachment-bar" hidden></div>
+          <details class="model-tools">
+            <summary>Load model file</summary>
+            <input type="file" id="ggufFile" accept=".gguf" aria-label="Choose GGUF file" />
+            <select id="ggufEngine" aria-label="GGUF engine"><option value="llama-cpp">llama.cpp</option><option value="pocketnpu">PocketNPU</option></select>
+            <select id="ggufModel" aria-label="Project GGUF"></select>
+            <button class="btn sm" id="ggufTest">Test and use</button>
+            <button class="btn sm" id="ggufUnload">Unload</button>
+            <button class="btn sm" id="ggufSave">Download copy</button>
+            <button class="btn sm" id="ggufDelete">Delete copy</button>
+            <p id="ggufMsg" role="status">Select a trusted model. The project stores a local copy.</p>
+          </details>
           <div class="composer-box">
             <textarea
               id="objective"

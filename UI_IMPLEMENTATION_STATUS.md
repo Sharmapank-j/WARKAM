@@ -2,6 +2,10 @@
 
 ## Unreleased integration branch
 
+Live drafts render as plain text until the saved answer is ready. Image previews are transient. The React composer accepts JPEG, PNG and WebP and resizes to at most 1600 pixels on the longest side. It sends JPEG data with the current message. Text files over 6,000 characters prompt for an excerpt. The embedded fallback supports a single PNG or JPEG.
+
+The model library supports Download copy. Android uses the system save dialog. Operator controls appear during a live task, and team controls only appear while workers run.
+
 Open Models to refresh the local Ollama list, then load and test an installed model. Chat sends up to eight recent non-attachment turns as optional context in offline mode. New chat clears the conversation display. Persisted task records remain separate. Stop is runtime-wide and requires reset in Security.
 
 
@@ -45,3 +49,8 @@ Legacy zero-bundler fallback remains in `frontend/` and is served automatically 
 ## 3. Not Production-Ready Yet
 
 This UI is **`v0.1.0`**. Do not claim production readiness before: WebSocket/SSE live streaming, real server-side auth/RBAC, native Playwright connector, background scheduler daemon, Tauri sidecar lifecycle, Android/iOS native builds, and automated Playwright E2E regression tests are validated.
+
+## Multi-Agent & Observer Controls (v0.2 upgrade)
+- `web/src/lib/stream.ts`: `?project=` + `after_sequence` + `Last-Event-ID` monotonic SSE streaming.
+- `web/src/lib/api.ts` & `web/src/views/ObserverView.tsx`: live `POST /api/tasks/{id}/directives` (`Throttle Workers`, `Increase worker effort`), `GET /api/tasks/{id}/blackboard`, and `Cancel Run` controls (verified with `tsc -b && vite build` under Node v22.14.0, Vite v8.4.5).
+- `frontend/app.js`: `?project=`-aware `EventSource` registry with clean teardown and inline Observer drawer team/directive controls.

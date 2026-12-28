@@ -51,3 +51,7 @@ define_id!(ProposalId, "prp");
 define_id!(DeviceId, "dev");
 define_id!(EvidenceId, "evd");
 define_id!(ExperienceId, "exp");
+define_id!(SquadId, "sqd");
+define_id!(WorkUnitId, "wku");
+define_id!(ArtifactId, "art");
+define_id!(DirectiveId, "dir");

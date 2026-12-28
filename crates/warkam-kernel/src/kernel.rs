@@ -2,23 +2,32 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 use warkam_capabilities::{CapabilityAcquisitionEngine, CapabilityGraph, ToolExecutor};
 use warkam_cognition::{FusionBrief, MultidisciplinaryFusionEngine, PersonalIntelligenceStore};
 use warkam_core::{
-    CompletionStatus, DataTrustLevel, EpistemicStatus, EventKind, EventSeverity, EvidenceRecord,
-    ExecutionEvent, FullTextStoreBackend, HookDecision, NodeStatus, OperatingMode, PermissionScope,
+    AgentRole, CompletionStatus, DataTrustLevel, DirectiveRecord, EpistemicStatus, EventKind,
+    EventSeverity, EventStreamBus, EvidenceRecord, ExecutionEvent, FullTextStoreBackend,
+    HookDecision, NodeStatus, ObserverDirective, OperatingMode, PermissionScope,
     PostToolHookContext, PostVerifyHookContext, PreModelHookContext, PreToolHookContext,
-    ProofOfCompletion, ResourceProfile, ResourceSnapshot, Result, SessionId, TaskBudget, TaskId,
-    TaskStatus, UniversalTaskContract, VectorStoreBackend, WarkamConfig, WarkamError,
+    ProductivitySnapshot, ProofOfCompletion, ResourceProfile, ResourceSnapshot, Result, SessionId,
+    StreamObserver, TaskBudget, TaskId, TaskStatus, UniversalTaskContract, VectorStoreBackend,
+    WarkamConfig, WarkamError, WorkUnitId,
 };
-use warkam_environment::{PrivilegedActionRequest, PrivilegedExecutionBroker};
+use warkam_environment::{
+    PrivilegedActionRequest, PrivilegedExecutionBroker, WorkUnitSandboxManager,
+};
 use warkam_evolution::{
     ExperienceRecord, ExperienceStore, MetaLearningTracker, SelfEvolutionEngine, SkillRegistry,
+    TeamRunFeedback,
 };
 use warkam_inference::{
-    InferenceAdapter, InferenceRequest, ModelCapabilityKind, ProviderRegistry, RoutingContext,
-    UniversalModelGateway,
+    InferenceAdapter, InferenceRequest, ModelCapabilityKind, ProviderRegistry, ReasoningEffort,
+    RoutingContext, UniversalModelGateway,
 };
 use warkam_knowledge::{
     hash_embed_text, reciprocal_rank_fusion, ContextLayer, ContextSegment,
@@ -27,16 +36,18 @@ use warkam_knowledge::{
     ResourceAdaptiveKnowledgeEngine, UserKnowledgeProfile,
 };
 use warkam_observer::{
-    MetaObserverAssessment, ObserverIntervention, TaskObserver, UniversalVerificationEngine,
+    ClosedLoopObserver, MetaObserverAssessment, ObserverIntervention, TaskObserver,
+    UniversalVerificationEngine,
 };
 use warkam_resources::{CognitiveBudgetOptimizer, HardwareTelemetryCollector, KnowledgeTierTarget};
 use warkam_security::{
     AuditLedger, EmergencyStop, PermissionEngine, PromptBoundaryGuard, ProtectedPolicyKernel,
 };
-use warkam_state::{EventStore, TaskStateStore};
+use warkam_state::{ArtifactBlackboard, BlackboardArtifact, EventStore, TaskStateStore};
 
-use crate::compiler::{AdaptiveHarnessCompiler, ObjectiveIntelligence};
+use crate::compiler::{AdaptiveHarnessCompiler, CompiledHarness, ObjectiveIntelligence};
 use crate::hooks::HookRegistry;
+use crate::stream::EventStreamHub;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlannedToolCall {
@@ -47,6 +58,7 @@ pub struct PlannedToolCall {
 
 #[derive(Debug, Clone)]
 pub struct TaskRequest {
+    pub generation: warkam_inference::Generation,
     pub history: String,
     pub objective: String,
     pub session_id: SessionId,
@@ -62,6 +74,7 @@ pub struct TaskRequest {
 impl TaskRequest {
     pub fn simple(objective: impl Into<String>, workspace_root: PathBuf) -> Self {
         Self {
+            generation: Default::default(),
             objective: objective.into(),
             history: String::new(),
             session_id: SessionId::new(),
@@ -121,6 +134,11 @@ pub struct WarkamKernel {
     pub permission_engine: PermissionEngine,
     pub audit: AuditLedger,
     pub events: EventStore,
+    pub event_bus: EventStreamHub,
+    pub blackboard: ArtifactBlackboard,
+    pub active_team: tokio::sync::watch::Sender<Option<TaskId>>,
+    pub directive_tx: tokio::sync::mpsc::Sender<(TaskId, ObserverDirective)>,
+    directive_rx: tokio::sync::Mutex<tokio::sync::mpsc::Receiver<(TaskId, ObserverDirective)>>,
     pub state_store: TaskStateStore,
     pub telemetry: HardwareTelemetryCollector,
     pub memory: MemoryStore,
@@ -181,6 +199,23 @@ impl WarkamKernel {
 
         let audit = AuditLedger::open(data.join("audit.jsonl"))?;
         let events = EventStore::open(data.join("events.jsonl"))?;
+        let initial_seq = events
+            .read_all()
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .map(|(idx, e)| {
+                if e.sequence > 0 {
+                    e.sequence
+                } else {
+                    (idx + 1) as u64
+                }
+            })
+            .max()
+            .unwrap_or(0);
+        let event_bus = EventStreamHub::new(initial_seq);
+        let blackboard = ArtifactBlackboard::open(data)?;
+        let (directive_tx, directive_rx) = tokio::sync::mpsc::channel(32);
         let state_store = TaskStateStore::open(data.join("state"))?;
         let telemetry = HardwareTelemetryCollector::new();
         let mut memory = MemoryStore::open(data.join("memory.json"))?;
@@ -214,6 +249,11 @@ impl WarkamKernel {
             permission_engine,
             audit,
             events,
+            event_bus,
+            blackboard,
+            active_team: tokio::sync::watch::channel(None).0,
+            directive_tx,
+            directive_rx: tokio::sync::Mutex::new(directive_rx),
             state_store,
             telemetry,
             memory,
@@ -331,7 +371,7 @@ impl WarkamKernel {
             "warkam-state",
             format!("Rolled back task {task_id} to checkpoint {}", last_chk.id),
             json!({"checkpoint_id": last_chk.id}),
-        ));
+        ))?;
         self.audit.record(
             Some(task_id.clone()),
             "warkam-state",
@@ -346,6 +386,7 @@ impl WarkamKernel {
     pub fn cancel_task(&self, task_id: &TaskId) -> Result<UniversalTaskContract> {
         let mut task = self.state_store.load_task(task_id)?;
         task.current_state = TaskStatus::Cancelled;
+        task.verified_result = None;
         task.touch();
         self.state_store.save_task(&task)?;
         self.audit.record(
@@ -358,22 +399,665 @@ impl WarkamKernel {
         Ok(task)
     }
 
-    fn emit(&self, event: ExecutionEvent) {
-        let _ = self.events.append(&event);
+    /// Persists an execution event durably before broadcasting it to live SSE/Observer subscribers.
+    pub fn emit(&self, mut event: ExecutionEvent) -> Result<()> {
+        if event.sequence == 0 {
+            event.sequence = self.event_bus.next_sequence();
+        }
+        self.events.append(&event)?;
+        self.event_bus.publish(event);
+        Ok(())
+    }
+
+    /// Applies Observer or operator directives mid-flight via non-destructive delta recompilation.
+    pub fn apply_observer_directives(
+        &mut self,
+        task: &mut UniversalTaskContract,
+        compiled: &mut CompiledHarness,
+        directives: &[ObserverDirective],
+    ) -> Result<Vec<DirectiveRecord>> {
+        if directives.is_empty() {
+            return Ok(Vec::new());
+        }
+        for directive in directives {
+            let mut ev = ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Warn,
+                EventKind::ObserverDirectiveIssued,
+                "warkam-observer",
+                format!(
+                    "Directive '{}' issued: {}",
+                    directive.kind_label(),
+                    directive.reason()
+                ),
+                serde_json::to_value(directive).unwrap_or_else(|_| json!({})),
+            );
+            ev.squad_id = directive.target_squad_id().cloned();
+            ev.work_unit_id = directive.target_work_unit_id().cloned();
+            self.emit(ev)?;
+        }
+
+        let records = AdaptiveHarnessCompiler::recompile_delta(compiled, directives);
+        task.compiler_revision = compiled.revision;
+        task.execution_graph = compiled.execution_graph.clone();
+        task.team_tier = Some(compiled.team_tier);
+        task.directive_history.extend(records.clone());
+        task.touch();
+        self.state_store.save_task(task)?;
+
+        for rec in &records {
+            let mut ev = ExecutionEvent::new(
+                Some(task.id.clone()),
+                if rec.applied {
+                    EventSeverity::Info
+                } else {
+                    EventSeverity::Warn
+                },
+                if rec.applied {
+                    EventKind::MasterDirectiveApplied
+                } else {
+                    EventKind::MasterDirectiveRejected
+                },
+                "warkam-kernel",
+                format!(
+                    "Directive '{}' {} at graph rev {}",
+                    rec.directive_kind,
+                    if rec.applied { "applied" } else { "rejected" },
+                    rec.graph_revision
+                ),
+                serde_json::to_value(rec).unwrap_or_else(|_| json!({})),
+            );
+            ev.squad_id = rec.target_squad_id.clone();
+            ev.work_unit_id = rec.target_work_unit_id.clone();
+            self.emit(ev)?;
+        }
+
+        Ok(records)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_divided_team(
+        &mut self,
+        request: &TaskRequest,
+        task: &mut UniversalTaskContract,
+        compiled: &mut CompiledHarness,
+        control: &RunControl,
+        snapshot: &ResourceSnapshot,
+        base_segments: &mut Vec<ContextSegment>,
+    ) -> Result<()> {
+        let start = std::time::Instant::now();
+        let squads = compiled.squads.clone();
+        let work_nodes: Vec<_> = compiled
+            .execution_graph
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "work_unit" && n.work_unit_id.is_some())
+            .cloned()
+            .collect();
+        if squads.is_empty() || work_nodes.is_empty() {
+            return Ok(());
+        }
+
+        self.emit(ExecutionEvent::new(
+            Some(task.id.clone()),
+            EventSeverity::Info,
+            EventKind::WorkDivided,
+            "warkam-kernel",
+            format!(
+                "Divided objective into {} squad(s) and {} work unit(s) (tier={})",
+                squads.len(),
+                work_nodes.len(),
+                compiled.team_tier
+            ),
+            json!({
+                "team_tier": compiled.team_tier,
+                "squads": squads.len(),
+                "work_units": work_nodes.len(),
+                "max_parallel_workers": compiled.elastic_plan.max_parallel_workers,
+                "max_concurrent_local_inference": compiled.elastic_plan.max_concurrent_local_inference,
+            }),
+        ))?;
+
+        for squad in &squads {
+            let mut ev = ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Info,
+                EventKind::SquadCreated,
+                "warkam-kernel",
+                format!(
+                    "Squad '{}' created with {} worker(s)",
+                    squad.name,
+                    squad.worker_agent_ids.len()
+                ),
+                json!({
+                    "squad_name": squad.name,
+                    "work_units": squad.work_unit_ids.len(),
+                    "token_budget": squad.token_budget,
+                }),
+            );
+            ev.squad_id = Some(squad.id.clone());
+            self.emit(ev)?;
+        }
+
+        let total_token_budget: u64 = squads
+            .iter()
+            .map(|s| s.token_budget)
+            .sum::<u64>()
+            .max(4_096);
+        let mut live_observer =
+            ClosedLoopObserver::new(task.observer_config.clone(), total_token_budget);
+        let mut event_rx = self.event_bus.subscribe();
+
+        let root_token = CancellationToken::new();
+        let mut unit_tokens: HashMap<WorkUnitId, CancellationToken> = HashMap::new();
+        let sandbox_mgr = WorkUnitSandboxManager::new(&request.workspace_root);
+        let mut allocated_sandboxes: Vec<warkam_environment::WorkUnitSandbox> = Vec::new();
+        type WorkerUnitOutput = std::result::Result<(String, u64, String, String), String>;
+        type WorkerJoinItem = (
+            String,
+            WorkUnitId,
+            Option<warkam_core::SquadId>,
+            Vec<String>,
+            WorkerUnitOutput,
+        );
+        let mut join_set: JoinSet<WorkerJoinItem> = JoinSet::new();
+
+        // Admission happens on the controller after a worker acquires its
+        // permit. Persist each attempt before dispatch, including failed calls.
+        type Admission = (String, tokio::sync::oneshot::Sender<ReasoningEffort>);
+        let (admit_tx, mut admit_rx) = tokio::sync::mpsc::channel::<Admission>(work_nodes.len());
+        let worker_limit = compiled.elastic_plan.max_parallel_workers.max(1);
+        let worker_sem = Arc::new(tokio::sync::Semaphore::new(worker_limit));
+        let mut current_effort = ReasoningEffort::Low;
+        let resolved_provider = request
+            .preferred_provider
+            .clone()
+            .or_else(|| self.config.preferred_provider.clone());
+        let gateway_snapshot = self.gateway.clone_shared();
+
+        let mut worker = PreModelHookContext {
+            task_id: task.id.clone(),
+            provider_hint: resolved_provider.clone(),
+            prompt: task.objective.clone(),
+            offline_only: true,
+        };
+        if let HookDecision::Deny(reason) = self.hooks.run_pre_model(&mut worker) {
+            return Err(WarkamError::PolicyViolation(reason));
+        }
+        for node in &work_nodes {
+            let Some(wku) = node.work_unit_id.clone() else {
+                continue;
+            };
+            let child_token = root_token.child_token();
+            unit_tokens.insert(wku.clone(), child_token.clone());
+
+            if let Ok(sb) = sandbox_mgr.prepare(&wku) {
+                allocated_sandboxes.push(sb);
+            }
+
+            let squad_prefix = node
+                .squad_id
+                .as_ref()
+                .and_then(|sid| squads.iter().find(|s| &s.id == sid))
+                .map(|s| s.system_prefix.clone());
+            let prefix_key = node.squad_id.as_ref().map(|s| s.as_str().to_string());
+
+            let mut ev = ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Info,
+                EventKind::WorkUnitAssigned,
+                "warkam-kernel",
+                format!("Assigned work unit '{}'", node.label),
+                json!({"node_id": node.id, "scoped_paths": node.scoped_paths}),
+            );
+            ev.squad_id = node.squad_id.clone();
+            ev.work_unit_id = Some(wku.clone());
+            self.emit(ev)?;
+
+            let gw = gateway_snapshot.clone_shared();
+            let sem = worker_sem.clone();
+            let node_id = node.id.clone();
+            let label = node.label.clone();
+            let squad_id = node.squad_id.clone();
+            let scoped_paths = node.scoped_paths.clone();
+            let routing_ctx = RoutingContext {
+                preferred_tier: compiled.elastic_plan.preferred_model_tier,
+                require_local_only: true,
+                require_privacy: self.config.privacy_strict,
+                cost_limit_usd: task.budget.max_cost_usd,
+                available_vram_mb: snapshot.free_vram_mb,
+                preferred_provider: resolved_provider.clone(),
+                required_capability: ModelCapabilityKind::Reasoning,
+                agent_role: Some(AgentRole::Worker),
+                capability_tier_override: None,
+            };
+            let admit = admit_tx.clone();
+            let max_context = compiled
+                .elastic_plan
+                .per_worker_context_bytes
+                .min(self.config.default_context_budget_bytes);
+            let mut req = InferenceRequest {
+                generation: Default::default(),
+                resource_profile: Some(snapshot.profile),
+                objective: worker.prompt.clone(),
+                prompt: format!(
+                    "Work unit: {label}. Provide concise domain constraints and risks.\n{}",
+                    worker.prompt
+                ),
+                disciplines: vec![label.clone()],
+                required_capability: ModelCapabilityKind::Reasoning,
+                max_tokens: 192,
+                temperature: 0.2,
+                reasoning_effort: current_effort,
+                system_prefix: squad_prefix,
+                prefix_cache_key: prefix_key,
+                squad_id: squad_id.clone(),
+                work_unit_id: Some(wku.clone()),
+            };
+
+            join_set.spawn(async move {
+                let Ok(_worker_permit) = sem.acquire_owned().await else {
+                    return (
+                        node_id,
+                        wku,
+                        squad_id,
+                        scoped_paths,
+                        Err("worker semaphore closed".to_string()),
+                    );
+                };
+                if child_token.is_cancelled() {
+                    return (
+                        node_id,
+                        wku,
+                        squad_id,
+                        scoped_paths,
+                        Err("cancelled before execution".to_string()),
+                    );
+                }
+                let run_fut = async {
+                    if req
+                        .system_prefix
+                        .as_deref()
+                        .unwrap_or_default()
+                        .len()
+                        .saturating_add(req.prompt.len())
+                        > max_context
+                    {
+                        return Err("Worker context limit exceeded".into());
+                    }
+                    let route = gw.route(&routing_ctx).map_err(|e| e.to_string())?;
+                    let _inf_permit = if route.selected_provider_id != "deterministic-local" {
+                        Some(inference_permit().await.map_err(|e| e.to_string())?)
+                    } else {
+                        None
+                    };
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    admit
+                        .send((route.selected_model, tx))
+                        .await
+                        .map_err(|_| "Controller stopped")?;
+                    req.reasoning_effort = rx.await.map_err(|_| "Worker admission denied")?;
+                    let (decision, resp) = gw
+                        .infer_routed_shared(&routing_ctx, &req)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if resp.provider_id != decision.selected_provider_id
+                        || resp.model_name != decision.selected_model
+                        || resp.output_text.trim().is_empty()
+                        || resp.output_text.len() > max_context
+                    {
+                        return Err("Invalid worker response".into());
+                    }
+                    Ok((
+                        resp.output_text,
+                        resp.tokens_used,
+                        resp.provider_id,
+                        resp.model_name,
+                    ))
+                };
+                let outcome = tokio::select! {
+                    biased;
+                    _ = child_token.cancelled() => Err("pruned or cancelled".to_string()),
+                    res = run_fut => res,
+                };
+                (node_id, wku, squad_id, scoped_paths, outcome)
+            });
+        }
+
+        let mut completed_units = 0usize;
+        let mut failed_units = 0usize;
+        let mut verified_artifacts = 0usize;
+        let mut branches_pruned = 0usize;
+        let mut directives_issued_labels: Vec<String> = Vec::new();
+        let mut aborted = false;
+        let mut timed_out = false;
+
+        while !join_set.is_empty() {
+            if start.elapsed().as_millis() >= u128::from(task.budget.max_wall_time_ms) {
+                timed_out = true;
+                break;
+            }
+            if self.emergency_stop.is_active() || control.cancelled() {
+                root_token.cancel();
+                aborted = true;
+                break;
+            }
+
+            let external_dir = {
+                let mut rx = self.directive_rx.lock().await;
+                rx.try_recv().ok()
+            };
+            if let Some((target_tid, dir)) = external_dir {
+                if target_tid == task.id {
+                    if let ObserverDirective::PruneBranch { work_unit_id, .. } = &dir {
+                        if let Some(tok) = unit_tokens.get(work_unit_id) {
+                            tok.cancel();
+                            branches_pruned += 1;
+                        }
+                    } else if let ObserverDirective::SwapModelTier {
+                        escalate_effort: true,
+                        ..
+                    } = &dir
+                    {
+                        current_effort = current_effort.escalate();
+                    }
+                    directives_issued_labels.push(dir.kind_label().to_string());
+                    let _ = self.apply_observer_directives(task, compiled, &[dir]);
+                }
+            }
+
+            tokio::select! {
+                biased;
+                Some((model, grant)) = admit_rx.recv() => {
+                    if !grant.is_closed() && task.budget.max_inference_calls.saturating_sub(task.budget.inference_calls_used) > 1 {
+                        CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
+                        self.record_call(task, "Worker", &model)?;
+                        let _ = grant.send(current_effort);
+                    }
+                }
+                joined = join_set.join_next() => {
+                    let Some(join_res) = joined else { break; };
+                    match join_res {
+                        Ok((node_id, wku, squad_id, scoped_paths, Ok((text, tokens, provider, model)))) => {
+                            completed_units += 1;
+                            task.total_tokens_spent = task.total_tokens_spent.saturating_add(tokens);
+                            let is_verified = !text.trim().is_empty();
+                            if is_verified {
+                                verified_artifacts += 1;
+                            }
+                            // Commit-Before-End: persist blackboard artifact & event before publishing SSE.
+                            let artifact = BlackboardArtifact::new(
+                                task.id.clone(),
+                                squad_id.clone(),
+                                Some(wku.clone()),
+                                None,
+                                "work_unit_output",
+                                format!("Unit {node_id} output via {provider}/{model}"),
+                                text,
+                                scoped_paths,
+                                is_verified,
+                            );
+                            let art_id = artifact.id.clone();
+                            self.blackboard.publish(&artifact)?;
+
+                            if let Some(n) = compiled.execution_graph.nodes.iter_mut().find(|n| n.id == node_id) {
+                                n.status = NodeStatus::Succeeded;
+                                n.attempts = n.attempts.max(1);
+                                n.tokens_spent = tokens;
+                                n.output_summary = Some(artifact.summary.clone());
+                            }
+
+                            let mut art_ev = ExecutionEvent::new(
+                                Some(task.id.clone()),
+                                EventSeverity::Info,
+                                EventKind::ArtifactProduced,
+                                "warkam-state",
+                                format!("Published blackboard artifact {}", art_id),
+                                json!({
+                                    "artifact_id": art_id,
+                                    "verified": is_verified,
+                                    "tokens_spent": tokens,
+                                }),
+                            );
+                            art_ev.squad_id = squad_id.clone();
+                            art_ev.work_unit_id = Some(wku.clone());
+                            self.emit(art_ev)?;
+
+                            let mut done_ev = ExecutionEvent::new(
+                                Some(task.id.clone()),
+                                EventSeverity::Info,
+                                EventKind::WorkUnitCompleted,
+                                "warkam-kernel",
+                                format!("Completed work unit {node_id}"),
+                                json!({"provider": provider, "model": model, "tokens_spent": tokens}),
+                            );
+                            done_ev.squad_id = squad_id;
+                            done_ev.work_unit_id = Some(wku);
+                            self.emit(done_ev)?;
+                        }
+                        Ok((node_id, wku, squad_id, scoped_paths, Err(err_msg))) => {
+                            failed_units += 1;
+                            // Keep failed attempt in EventStore/blackboard (verified: false) for telemetry only.
+                            let failed_art = BlackboardArtifact::new(
+                                task.id.clone(),
+                                squad_id.clone(),
+                                Some(wku.clone()),
+                                None,
+                                "work_unit_failed",
+                                format!("Unit {node_id} failed: {err_msg}"),
+                                err_msg.clone(),
+                                scoped_paths,
+                                false,
+                            );
+                            let _ = self.blackboard.publish(&failed_art);
+                            if let Some(n) = compiled.execution_graph.nodes.iter_mut().find(|n| n.id == node_id) {
+                                if n.status != NodeStatus::Skipped {
+                                    n.status = NodeStatus::Failed;
+                                }
+                                n.error = Some(err_msg.clone());
+                            }
+                            let mut fail_ev = ExecutionEvent::new(
+                                Some(task.id.clone()),
+                                EventSeverity::Warn,
+                                EventKind::WorkUnitFailed,
+                                "warkam-kernel",
+                                format!("Work unit {node_id} failed: {err_msg}"),
+                                json!({"error": err_msg}),
+                            );
+                            fail_ev.squad_id = squad_id;
+                            fail_ev.work_unit_id = Some(wku);
+                            self.emit(fail_ev)?;
+                        }
+                        Err(join_err) => {
+                            failed_units += 1;
+                            self.emit(ExecutionEvent::new(
+                                Some(task.id.clone()),
+                                EventSeverity::Warn,
+                                EventKind::WorkUnitFailed,
+                                "warkam-kernel",
+                                format!("Worker task join error: {join_err}"),
+                                json!({}),
+                            ))?;
+                        }
+                    }
+
+                    // Sample productivity and feed into ClosedLoopObserver
+                    let prod = ProductivitySnapshot {
+                        task_id: task.id.clone(),
+                        sampled_at: chrono::Utc::now(),
+                        active_workers: join_set.len(),
+                        completed_units,
+                        failed_units,
+                        total_units: work_nodes.len(),
+                        tokens_spent: task.total_tokens_spent,
+                        verified_artifacts,
+                        yield_per_1k_tokens: ProductivitySnapshot::compute_yield(
+                            verified_artifacts,
+                            task.total_tokens_spent,
+                        ),
+                        squad_yields: Default::default(),
+                        free_ram_mb: Some(snapshot.free_ram_mb),
+                        free_vram_mb: snapshot.free_vram_mb,
+                    };
+                    let _ = self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Info,
+                        EventKind::ProductivitySampled,
+                        "warkam-resources",
+                        format!(
+                            "Productivity: {completed_units}/{} units, yield={:.2}/1k tok",
+                            work_nodes.len(),
+                            prod.yield_per_1k_tokens
+                        ),
+                        serde_json::to_value(&prod).unwrap_or_else(|_| json!({})),
+                    ));
+                }
+                Ok(ev) = event_rx.recv() => {
+                    if ev.task_id.as_ref() == Some(&task.id) {
+                        let triggers = live_observer.observe_event(&ev);
+                        if !triggers.is_empty() {
+                            let dirs = live_observer.evaluate_triggers(&task.id, &triggers);
+                            if !dirs.is_empty() {
+                                for d in &dirs {
+                                    if let ObserverDirective::PruneBranch { work_unit_id, .. } = d {
+                                        if let Some(tok) = unit_tokens.get(work_unit_id) {
+                                            tok.cancel();
+                                            branches_pruned += 1;
+                                        }
+                                    } else if let ObserverDirective::SwapModelTier {
+                                        escalate_effort: true,
+                                        ..
+                                    } = d
+                                    {
+                                        current_effort = current_effort.escalate();
+                                    }
+                                    directives_issued_labels.push(d.kind_label().to_string());
+                                }
+                                let _ = self.apply_observer_directives(task, compiled, &dirs);
+                            }
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        // Cancel-Drain Safety: always cancel and drain JoinSet before cleaning up worktrees!
+        root_token.cancel();
+        while join_set.join_next().await.is_some() {}
+        for sb in &allocated_sandboxes {
+            let _ = sandbox_mgr.cleanup(sb);
+        }
+
+        if timed_out {
+            return Err(WarkamError::BudgetExhausted(
+                "Worker time limit exceeded".into(),
+            ));
+        }
+        if aborted {
+            return Err(WarkamError::EmergencyStop(
+                "Divided team execution cancelled".into(),
+            ));
+        }
+
+        // Cross-squad conflict detection over blackboard touched_paths
+        let conflicts = self.blackboard.detect_cross_squad_conflicts(&task.id)?;
+        if !conflicts.is_empty() {
+            let paths: Vec<String> = conflicts.iter().map(|c| c.path.clone()).collect();
+            let squad_ids: Vec<_> = conflicts.iter().flat_map(|c| c.squad_ids.clone()).collect();
+            self.emit(ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Warn,
+                EventKind::BranchConflictDetected,
+                "warkam-state",
+                format!("Detected {} cross-squad path conflict(s)", conflicts.len()),
+                json!({"paths": paths, "squad_ids": squad_ids}),
+            ))?;
+            let resolve = ObserverDirective::ResolveConflict {
+                conflicting_paths: paths,
+                squad_ids,
+                reason: "cross-squad overlapping touched_paths detected".into(),
+            };
+            directives_issued_labels.push(resolve.kind_label().to_string());
+            let _ = self.apply_observer_directives(task, compiled, &[resolve]);
+        }
+
+        // Attempt Isolation: feed ONLY verified: true blackboard artifacts into SquadLead/Master fusion context.
+        let verified_list: Vec<_> = self
+            .blackboard
+            .list_for_task(&task.id)?
+            .into_iter()
+            .filter(|a| {
+                a.verified
+                    && a.kind == "work_unit_output"
+                    && !conflicts.iter().any(|c| c.artifact_ids.contains(&a.id))
+            })
+            .collect();
+        for art in &verified_list {
+            base_segments.push(ContextSegment {
+                layer: ContextLayer::ExternalEvidence,
+                label: format!("worker_perspective_{}", art.id.as_str()),
+                content: PromptBoundaryGuard::wrap_untrusted(
+                    "worker",
+                    &art.content,
+                    DataTrustLevel::ExternalUntrusted,
+                )
+                .bounded_content,
+                pinned: false,
+            });
+        }
+
+        task.execution_graph = compiled.execution_graph.clone();
+        let feedback = TeamRunFeedback {
+            task_id: task.id.clone(),
+            team_tier: compiled.team_tier,
+            disciplines: task.relevant_disciplines.clone(),
+            verified: failed_units == 0
+                && conflicts.is_empty()
+                && verified_list.len() == work_nodes.len(),
+            observer_score: if work_nodes.is_empty() {
+                0.0
+            } else {
+                verified_list.len() as f64 / work_nodes.len() as f64
+            },
+            tokens_spent: task.total_tokens_spent,
+            wall_time_ms: start.elapsed().as_millis() as u64,
+            directives_issued: directives_issued_labels,
+            branches_pruned,
+            conflicts_detected: conflicts.len(),
+        };
+        self.meta_learning.record_team_run(&feedback);
+        let _ = self.evolution.ingest_team_run_feedback(&feedback);
+
+        Ok(())
+    }
+
+    fn record_call(&self, task: &mut UniversalTaskContract, role: &str, model: &str) -> Result<()> {
+        task.touch();
+        self.state_store.save_task(task)?;
+        self.emit(ExecutionEvent::new(Some(task.id.clone()), EventSeverity::Info,
+            EventKind::InferenceRouted, "warkam-inference", "Starting model call",
+            json!({"role":role, "model":model, "calls":task.budget.inference_calls_used, "limit":task.budget.max_inference_calls})))
     }
 
     /// Executes the full unified end-to-end vertical slice (Section 41).
     pub async fn execute_objective(&mut self, request: TaskRequest) -> Result<TaskOutcome> {
+        let task = self.prepare_task(&request)?;
+        self.execute_prepared(request, task, Default::default())
+            .await
+    }
+
+    pub fn prepare_task(&self, request: &TaskRequest) -> Result<UniversalTaskContract> {
         self.emergency_stop.check("execute_objective")?;
 
         // 1. Task initialization
         let mut task = UniversalTaskContract::new(
             &request.objective,
-            request.session_id,
+            request.session_id.clone(),
             request.mode,
             request.workspace_root.to_string_lossy().to_string(),
             request.granted_permissions.clone(),
-            request.budget,
+            request.budget.clone(),
         );
         task.inference_config.preferred_provider = request
             .preferred_provider
@@ -388,7 +1072,7 @@ impl WarkamKernel {
             "warkam-kernel",
             "Task contract initialized",
             json!({"objective_bytes": task.objective.len()}),
-        ));
+        ))?;
         self.audit.record(
             Some(task.id.clone()),
             "warkam-kernel",
@@ -397,6 +1081,17 @@ impl WarkamKernel {
             json!({"mode": format!("{}", request.mode)}),
         )?;
 
+        Ok(task)
+    }
+
+    pub async fn execute_prepared(
+        &mut self,
+        request: TaskRequest,
+        mut task: UniversalTaskContract,
+        control: RunControl,
+    ) -> Result<TaskOutcome> {
+        control.check()?;
+        self.emergency_stop.check("start")?;
         // 2. Resource inspection (live telemetry or injected constrained snapshot)
         let snapshot = request
             .snapshot_override
@@ -415,7 +1110,7 @@ impl WarkamKernel {
                 "thermal_throttling": snapshot.thermal_throttling,
                 "source": snapshot.telemetry_source,
             }),
-        ));
+        ))?;
 
         // 3. Objective intelligence, auto-inferred safe tools & gap check
         let mut effective_tools = request.planned_tools.clone();
@@ -448,7 +1143,7 @@ impl WarkamKernel {
                 "warkam-capabilities",
                 format!("Capability gap detected: {gap}"),
                 json!({"capability": gap}),
-            ));
+            ))?;
         }
 
         // 4. Adaptive Harness Compilation
@@ -457,7 +1152,8 @@ impl WarkamKernel {
             .iter()
             .map(|p| (p.capability_id.clone(), p.label.clone()))
             .collect();
-        let compiled = AdaptiveHarnessCompiler::compile(
+        let visual = !request.generation.images().is_empty();
+        let mut compiled = AdaptiveHarnessCompiler::compile_with_budget(
             task.id.as_str(),
             1,
             profile,
@@ -466,6 +1162,14 @@ impl WarkamKernel {
             &request.granted_permissions,
             &tool_pairs,
             missing,
+            if visual {
+                0
+            } else {
+                task.budget
+                    .max_inference_calls
+                    .saturating_sub(task.budget.inference_calls_used)
+                    .saturating_sub(1) as usize
+            },
         );
         self.policy_kernel.guard_gates(
             compiled.observer_config.mandatory_safety_gate,
@@ -473,18 +1177,20 @@ impl WarkamKernel {
         )?;
 
         task.compiler_revision = compiled.revision;
-        task.requirements = compiled.profile.requirements;
-        task.acceptance_criteria = compiled.profile.acceptance_criteria;
-        task.observer_config = compiled.observer_config;
-        task.agents = compiled.agents;
-        task.relevant_disciplines = compiled.profile.disciplines;
-        task.reasoning_strategies = compiled.reasoning_strategies;
-        task.required_capabilities = compiled.profile.inferred_capabilities;
-        task.missing_capabilities = compiled.missing_capabilities;
-        task.execution_graph = compiled.execution_graph;
+        task.requirements = compiled.profile.requirements.clone();
+        task.acceptance_criteria = compiled.profile.acceptance_criteria.clone();
+        task.observer_config = compiled.observer_config.clone();
+        task.agents = compiled.agents.clone();
+        task.relevant_disciplines = compiled.profile.disciplines.clone();
+        task.reasoning_strategies = compiled.reasoning_strategies.clone();
+        task.required_capabilities = compiled.profile.inferred_capabilities.clone();
+        task.missing_capabilities = compiled.missing_capabilities.clone();
+        task.execution_graph = compiled.execution_graph.clone();
         task.risk_classification = compiled.risk.level;
-        task.domain_policy = compiled.profile.domain_policy;
-        task.verification_requirements = compiled.verification_requirements;
+        task.domain_policy = compiled.profile.domain_policy.clone();
+        task.verification_requirements = compiled.verification_requirements.clone();
+        task.team_tier = Some(compiled.team_tier);
+        task.squads = compiled.squads.clone();
 
         self.emit(ExecutionEvent::new(
             Some(task.id.clone()),
@@ -499,7 +1205,7 @@ impl WarkamKernel {
                 task.observer_config.depth
             ),
             json!({"degradation": compiled.elastic_plan.degradation_notice}),
-        ));
+        ))?;
 
         // 5. Task-specific Observer initialization (+ hierarchical sub-observer when needed)
         let mut observer = TaskObserver::for_task(task.observer_config.clone());
@@ -510,7 +1216,7 @@ impl WarkamKernel {
             "warkam-observer",
             format!("Task observer {} initialized", observer.config.observer_id),
             json!({"depth": observer.config.depth}),
-        ));
+        ))?;
         if task.relevant_disciplines.len() > 1
             || task.risk_classification >= warkam_core::RiskLevel::High
         {
@@ -522,7 +1228,7 @@ impl WarkamKernel {
                 "warkam-observer",
                 format!("Spawned hierarchical sub-observer {sub}"),
                 json!({"parent": observer.config.observer_id}),
-            ));
+            ))?;
         }
 
         // 6. Resource-adaptive knowledge tiering + hybrid retrieval + injection-guarded context virtualization + experience reuse
@@ -546,7 +1252,7 @@ impl WarkamKernel {
                     effective_profile
                 ),
                 json!({"target_tier": compiled.elastic_plan.knowledge_tier}),
-            ));
+            ))?;
         }
         let integrity = ResourceAdaptiveKnowledgeEngine::validate_integrity(&self.knowledge);
         self.emit(ExecutionEvent::new(
@@ -560,7 +1266,7 @@ impl WarkamKernel {
             "warkam-knowledge",
             format!("Knowledge integrity healthy={}", integrity.healthy),
             json!({"archives_checked": integrity.checked_archives}),
-        ));
+        ))?;
 
         let active_tier_limit = match compiled.elastic_plan.knowledge_tier {
             KnowledgeTierTarget::Hot => KnowledgeTier::Hot,
@@ -610,7 +1316,7 @@ impl WarkamKernel {
                     exp.id, exp.reuse_count
                 ),
                 json!({"strategy": exp.strategy_summary}),
-            ));
+            ))?;
         }
 
         let mut base_segments = vec![
@@ -677,7 +1383,7 @@ impl WarkamKernel {
                         n.id
                     ),
                     json!({"patterns": guarded.matched_patterns}),
-                ));
+                ))?;
             }
             base_segments.push(ContextSegment {
                 layer: ContextLayer::PersistentProjectKnowledge,
@@ -701,7 +1407,7 @@ impl WarkamKernel {
                     "warkam-security",
                     format!("Prompt-injection marker isolated inside memory {}", m.id),
                     json!({"patterns": guarded.matched_patterns}),
-                ));
+                ))?;
             }
             base_segments.push(ContextSegment {
                 layer: ContextLayer::UserKnowledge,
@@ -757,6 +1463,9 @@ impl WarkamKernel {
                 capability_id: call.capability_id.clone(),
                 args: effective_args.clone(),
                 workspace_root: request.workspace_root.to_string_lossy().to_string(),
+                squad_id: None,
+                work_unit_id: None,
+                working_dir: None,
             }) {
                 HookDecision::Allow => {}
                 HookDecision::ModifyArgs(modified) => {
@@ -769,7 +1478,7 @@ impl WarkamKernel {
                             "warkam-kernel",
                             format!("PreTool hook modified args for '{}'", call.capability_id),
                             json!({"capability": call.capability_id}),
-                        ));
+                        ))?;
                     }
                 }
                 HookDecision::Deny(reason) => {
@@ -794,7 +1503,7 @@ impl WarkamKernel {
                         "warkam-kernel",
                         format!("PreTool hook rejected '{}': {reason}", call.capability_id),
                         json!({"capability": call.capability_id}),
-                    ));
+                    ))?;
                     self.audit.record(
                         Some(task.id.clone()),
                         "hook-registry",
@@ -806,10 +1515,27 @@ impl WarkamKernel {
                 }
             }
             let mut attempt = 0u32;
-            let max_attempts = task.budget.max_retries + 1;
+            control.check()?;
+            self.emergency_stop.check("tool")?;
+            let idem_key = format!("{}:{node_id}", task.id.as_str());
+            if !self.state_store.claim_idempotency(&idem_key)? {
+                return Err(WarkamError::StorageError(
+                    "Operation already attempted. Reconcile its result before continuing.".into(),
+                ));
+            }
+            let max_attempts = if matches!(
+                call.capability_id.as_str(),
+                "sim.flaky_probe" | "compute.eval_math" | "fs.read" | "fs.list"
+            ) {
+                1 + task.budget.max_retries.min(1)
+            } else {
+                1
+            };
             let mut succeeded = false;
 
             while attempt < max_attempts {
+                control.check()?;
+                self.emergency_stop.check("attempt")?;
                 attempt += 1;
                 if let Some(n) = task
                     .execution_graph
@@ -830,7 +1556,7 @@ impl WarkamKernel {
                         call.capability_id
                     ),
                     json!({"attempt": attempt}),
-                ));
+                ))?;
 
                 match self.tools.execute(
                     &call.capability_id,
@@ -855,7 +1581,7 @@ impl WarkamKernel {
                                 "warkam-kernel",
                                 format!("PostTool hooks executed for '{}'", call.capability_id),
                                 json!({"hooks": self.hooks.hook_ids()}),
-                            ));
+                            ))?;
                         }
                         let raw = serde_json::to_vec(&post_ctx.output)?;
                         let ev = EvidenceRecord::from_content(
@@ -884,7 +1610,7 @@ impl WarkamKernel {
                             ac.evidence_id = Some(ev_id);
                         }
                         tool_outputs.push(post_ctx.output);
-                        let idem_key = format!("{}:{node_id}", task.id.as_str());
+
                         self.state_store
                             .record_idempotency(idem_key, &res.summary)?;
                         self.emit(ExecutionEvent::new(
@@ -894,7 +1620,7 @@ impl WarkamKernel {
                             "warkam-capabilities",
                             res.summary,
                             json!({"attempt": attempt}),
-                        ));
+                        ))?;
                         self.audit.record(
                             Some(task.id.clone()),
                             "tool-executor",
@@ -930,7 +1656,7 @@ impl WarkamKernel {
                                 call.capability_id
                             ),
                             json!({"capability": call.capability_id}),
-                        ));
+                        ))?;
                         self.audit.record(
                             Some(task.id.clone()),
                             "security-engine",
@@ -953,7 +1679,7 @@ impl WarkamKernel {
                                 call.capability_id
                             ),
                             json!({"will_retry": attempt < max_attempts}),
-                        ));
+                        ))?;
                         if attempt < max_attempts {
                             task.budget.retries_used += 1;
                         } else if let Some(n) = task
@@ -995,6 +1721,33 @@ impl WarkamKernel {
             .find(|a| a.id == "ac_tools")
         {
             ac.verified = all_tools_ok && safety_gate_passed;
+        }
+
+        let mut team_duration = std::time::Duration::ZERO;
+        // 7b. Divided Multi-Agent Team Execution (only when hardware & mode permit parallel squads)
+        if safety_gate_passed
+            && blocked_reason.is_none()
+            && !compiled.squads.is_empty()
+            && compiled.elastic_plan.max_parallel_workers > 1
+            && request.mode != OperatingMode::ResourceSaver
+            && snapshot.profile != ResourceProfile::Critical
+            && effective_tools.is_empty()
+        {
+            self.active_team.send_replace(Some(task.id.clone()));
+            let started = std::time::Instant::now();
+            let result = self
+                .execute_divided_team(
+                    &request,
+                    &mut task,
+                    &mut compiled,
+                    &control,
+                    &snapshot,
+                    &mut base_segments,
+                )
+                .await;
+            self.active_team.send_replace(None);
+            result?;
+            team_duration = started.elapsed();
         }
 
         // 8. Multidisciplinary Fusion
@@ -1084,10 +1837,9 @@ impl WarkamKernel {
                 virt.compacted_count
             ),
             json!({"cache_prefix_sha256": virt.cache_prefix_sha256}),
-        ));
+        ))?;
 
         // 9. Model Routing & Inference Execution (prefer deterministic when sufficient)
-        CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
         let pure_verified_math = task
             .required_capabilities
             .contains(&"compute.eval_math".to_string())
@@ -1119,6 +1871,8 @@ impl WarkamKernel {
             } else {
                 ModelCapabilityKind::Language
             },
+            agent_role: Some(AgentRole::Master),
+            capability_tier_override: None,
         };
         let has_grounded_context = virt
             .included
@@ -1151,7 +1905,7 @@ impl WarkamKernel {
                 "warkam-kernel",
                 format!("PreModel hook rejected inference: {reason}"),
                 json!({}),
-            ));
+            ))?;
             self.audit.record(
                 Some(task.id.clone()),
                 "hook-registry",
@@ -1169,43 +1923,71 @@ impl WarkamKernel {
                 "warkam-kernel",
                 "PreModel hooks executed",
                 json!({"hooks": self.hooks.hook_ids()}),
-            ));
+            ))?;
         }
         let mut infer_req = InferenceRequest {
+            resource_profile: Some(snapshot.profile),
             objective: task.objective.clone(),
             prompt: pre_model_ctx.prompt,
             disciplines: task.relevant_disciplines.clone(),
             required_capability: routing_ctx.required_capability,
             max_tokens: 512,
             temperature: 0.2,
+            ..InferenceRequest::default()
         };
         let stop = self.emergency_stop.clone();
         let interrupted = async {
-            while !stop.is_active() {
+            while !stop.is_active() && !control.cancelled() {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
             Err(WarkamError::EmergencyStop("Inference interrupted".into()))
         };
-        let timeout = std::time::Duration::from_millis(task.budget.max_wall_time_ms);
+        let timeout = std::time::Duration::from_millis(task.budget.max_wall_time_ms)
+            .saturating_sub(team_duration);
         let work = async {
             // Reserve the final synthesis call before allocating any optional specialist passes.
-            let deep = matches!(
-                request.mode,
-                OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality
-            );
+            let deep = !visual
+                && matches!(
+                    request.mode,
+                    OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality
+                );
             let route = self.gateway.route(&routing_ctx)?;
+            if visual && route.selected_provider_id != "ollama-local" {
+                return Err(WarkamError::Validation(
+                    "The selected vision model is unavailable".into(),
+                ));
+            }
+            // One host-wide lane covers the whole review/synthesis sequence.
+            // A queued run spends no calls and can be cancelled by the outer select.
+            let _permit = if route.selected_provider_id != "deterministic-local" {
+                Some(inference_permit().await?)
+            } else {
+                None
+            };
             let mut notes = Vec::new();
-            if deep
-                && routing_ctx.require_local_only
-                && route.selected_provider_id != "deterministic-local"
-                && task.relevant_disciplines.len() > 1
-                && safety_gate_passed
-                && blocked_reason.is_none()
-                && infer_req.prompt.len() + 1500 < effective_context_budget
-            {
-                for (slot, domain) in task.relevant_disciplines.iter().take(2).enumerate() {
+            let local = routing_ctx.require_local_only
+                && route.selected_provider_id != "deterministic-local";
+            let plan = warkam_observer::ReviewPlan::allocate(
+                &task.budget,
+                task.relevant_disciplines.len(),
+                deep,
+                local,
+                safety_gate_passed && blocked_reason.is_none(),
+                effective_context_budget.saturating_sub(infer_req.prompt.len()),
+            );
+            self.emit(ExecutionEvent::new(
+                Some(task.id.clone()),
+                EventSeverity::Info,
+                EventKind::ReasoningSelected,
+                "warkam-observer",
+                format!("Planned {} specialist reviews", plan.reviewers),
+                json!({"review_plan": plan}),
+            ))?;
+            if plan.reviewers > 0 {
+                let reviewers = task.relevant_disciplines.clone();
+                let domains = reviewers.iter().take(plan.reviewers);
+                for (slot, domain) in domains.enumerate() {
                     self.emergency_stop.check("specialist")?;
-                    CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
                     let mut pass = infer_req.clone();
                     let mut ctx = PreModelHookContext {
                         task_id: task.id.clone(),
@@ -1219,9 +2001,20 @@ impl WarkamKernel {
                     if let HookDecision::Deny(reason) = self.hooks.run_pre_model(&mut ctx) {
                         return Err(WarkamError::PolicyViolation(reason));
                     }
+                    if ctx.prompt.len() > effective_context_budget {
+                        return Err(WarkamError::BudgetExhausted("Review too large".into()));
+                    }
                     pass.prompt = ctx.prompt;
                     pass.disciplines = vec![domain.clone()];
                     pass.max_tokens = 128;
+                    CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
+                    let model = match &self.specialists {
+                        Some(pair) if route.selected_provider_id == "ollama-local" => {
+                            pair[slot].descriptor().model_name
+                        }
+                        _ => route.selected_model.clone(),
+                    };
+                    self.record_call(&mut task, domain, &model)?;
                     let reply = match &self.specialists {
                         Some(pair) if route.selected_provider_id == "ollama-local" => {
                             pair[slot].infer(&pass).await?
@@ -1246,7 +2039,7 @@ impl WarkamKernel {
                         "warkam-kernel",
                         format!("Provisional review from {domain}"),
                         json!({"provider": reply.provider_id, "model": reply.model_name}),
-                    ));
+                    ))?;
                 }
             }
             if !notes.is_empty() {
@@ -1271,6 +2064,16 @@ impl WarkamKernel {
                 ));
             }
             self.emergency_stop.check("inference")?;
+            CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
+            // Specialist and worker notes are never published as assistant text.
+            infer_req.generation = request.generation.clone();
+            if !safety_gate_passed
+                || blocked_reason.is_some()
+                || compiled.risk.level >= warkam_core::RiskLevel::High
+            {
+                infer_req.generation.preview = None;
+            }
+            self.record_call(&mut task, "Synthesis", &route.selected_model)?;
             self.gateway.infer_routed(&routing_ctx, &infer_req).await
         };
         let result = tokio::select! {
@@ -1282,15 +2085,23 @@ impl WarkamKernel {
             output = work => output,
         };
         let (decision, response) = match result {
-            Ok(output) if !stop.is_active() => output,
+            Ok(output) if !stop.is_active() && control.seal() => output,
             other => {
-                task.current_state = if stop.is_active() {
+                task.current_state = if stop.is_active() || control.cancelled() {
                     TaskStatus::Cancelled
                 } else {
                     TaskStatus::Failed
                 };
                 task.touch();
                 self.state_store.save_task(&task)?;
+                self.emit(ExecutionEvent::new(
+                    Some(task.id.clone()),
+                    EventSeverity::Warn,
+                    EventKind::TaskStateChanged,
+                    "warkam-kernel",
+                    format!("Inference ended with {:?}", task.current_state),
+                    json!({"state": task.current_state}),
+                ))?;
                 return Err(other
                     .err()
                     .unwrap_or_else(|| WarkamError::EmergencyStop("Stopped".into())));
@@ -1372,7 +2183,7 @@ impl WarkamKernel {
                 decision.selected_provider_id, decision.selected_model
             ),
             json!({"deterministic": response.is_deterministic, "rationale": decision.rationale}),
-        ));
+        ))?;
 
         // 10. Independent Verification, Observer Grading, Meta-Observer, and Proof-of-Completion
         task.current_state = TaskStatus::Verifying;
@@ -1427,7 +2238,6 @@ impl WarkamKernel {
         };
         task.verified_result = Some(proof.clone());
         task.touch();
-        self.state_store.save_task(&task)?;
         self.hooks.run_post_verify(&PostVerifyHookContext {
             task_id: task.id.clone(),
             objective: task.objective.clone(),
@@ -1442,7 +2252,7 @@ impl WarkamKernel {
                 "warkam-kernel",
                 "PostVerify hooks executed",
                 json!({"verified": proof.status == CompletionStatus::VerifiedComplete}),
-            ));
+            ))?;
         }
 
         self.emit(ExecutionEvent::new(
@@ -1457,7 +2267,7 @@ impl WarkamKernel {
                 "meta_justified": meta_assessment.grade_justified,
                 "attestation": proof.attestation_sha256,
             }),
-        ));
+        ))?;
         self.audit.record(
             Some(task.id.clone()),
             "warkam-observer",
@@ -1508,6 +2318,7 @@ impl WarkamKernel {
             false,
         );
 
+        self.state_store.save_task(&task)?;
         Ok(TaskOutcome {
             task,
             proof,
@@ -1776,5 +2587,38 @@ impl WarkamKernel {
             scenarios,
             audit_chain_entries,
         })
+    }
+}
+
+/// Serial admission is conservative on unknown or low-headroom hosts.
+pub async fn inference_permit() -> Result<tokio::sync::SemaphorePermit<'static>> {
+    static LOCAL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    LOCAL
+        .acquire()
+        .await
+        .map_err(|_| WarkamError::StorageError("Inference unavailable".into()))
+}
+
+/// Arbitration between cancellation and the non-interruptible verification commit.
+#[derive(Debug, Clone, Default)]
+pub struct RunControl(std::sync::Arc<std::sync::atomic::AtomicU8>);
+impl RunControl {
+    pub fn cancel(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.0.compare_exchange(0, 1, SeqCst, SeqCst).is_ok() || self.cancelled()
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) == 1
+    }
+    fn seal(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.0.compare_exchange(0, 2, SeqCst, SeqCst).is_ok()
+    }
+    fn check(&self) -> Result<()> {
+        if self.cancelled() {
+            Err(WarkamError::EmergencyStop("Task cancelled".into()))
+        } else {
+            Ok(())
+        }
     }
 }

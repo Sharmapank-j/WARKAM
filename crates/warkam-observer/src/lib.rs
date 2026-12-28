@@ -1,7 +1,14 @@
-//! Universal Observer Engine (2), Verification Engine (37), and Proof-of-Completion Engine (38).
+//! Universal Observer Engine (2), Verification Engine (37), Proof-of-Completion Engine (38),
+//! and live closed-loop stream monitoring.
 
+pub mod directive_engine;
+pub mod plan;
+pub mod stream_monitor;
 pub mod verifier;
 
+pub use directive_engine::{ClosedLoopObserver, DirectiveDeduplicator};
+pub use plan::ReviewPlan;
+pub use stream_monitor::DeterministicStreamMonitor;
 pub use verifier::{
     MetaObserverAssessment, ObserverIntervention, TaskObserver, UniversalVerificationEngine,
 };

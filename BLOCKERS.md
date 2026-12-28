@@ -1,5 +1,13 @@
 # Blockers & Open Inputs (`BLOCKERS.md`)
 
+## v0.2 foundation · Unreleased
+
+A model’s own context limit and device memory can still restrict output. Window sizing uses a byte-based estimate. Synthetic GGUF checks establish execution and streaming only.
+
+Vision requires a compatible local Ollama model. Standalone GGUF runners provide text only. Direct audio and video understanding, image generation, and cross-turn image retention are outside this implementation. Live text depends on provider flushing. High-risk tasks withhold draft text. The browser tests check data flow with fixtures and cannot establish visual accuracy.
+
+Trace and SSE replay use task-specific indexed offsets. Storage failures, recovery after process termination, physical Android import and export tests, and independent verification of worker conclusions remain open. The host serializes local model generation even when hardware permits multiple workers. Queued control requests can miss the last worker. Inspect the task history for application.
+
 ## Unreleased integration branch
 
 Open work includes runtime authentication, per-user access control, retention and erasure, reviewed skill activation, professional identity verification, signed native installers, real GGUF measurements and physical device tests. Named projects separate local storage within a trusted runtime. Any local client can select a project.

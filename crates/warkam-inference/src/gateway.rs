@@ -4,13 +4,56 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
-use warkam_core::{ImplementationStatus, Result, WarkamConfig, WarkamError};
+use warkam_core::{
+    AgentRole, ImplementationStatus, Result, SquadId, WarkamConfig, WarkamError, WorkUnitId,
+};
 use warkam_resources::ModelTier;
 
 use crate::adapters::{
     DeterministicEngine, DistributedNodeAdapter, LlamaCppNativeAdapter, MlcLlmAdapter,
     OllamaAdapter, OpenAiCompatAdapter, PocketNpuAdapter,
 };
+
+/// Effort level for zero-reload mid-flight reasoning escalation on constrained hardware.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningEffort {
+    Low,
+    #[default]
+    Medium,
+    High,
+    XHigh,
+}
+
+impl ReasoningEffort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::XHigh => "xhigh",
+        }
+    }
+
+    pub fn escalate(self) -> Self {
+        match self {
+            Self::Low => Self::Medium,
+            Self::Medium => Self::High,
+            Self::High | Self::XHigh => Self::XHigh,
+        }
+    }
+
+    pub fn timeout_ms(self, base_ms: u64) -> u64 {
+        match self {
+            Self::Low => base_ms,
+            Self::Medium => base_ms,
+            Self::High => base_ms.saturating_mul(3) / 2,
+            Self::XHigh => base_ms.saturating_mul(2),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,12 +93,67 @@ pub struct ProviderDescriptor {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InferenceRequest {
+    #[serde(skip)]
+    pub generation: crate::Generation,
+    #[serde(skip)]
+    pub resource_profile: Option<warkam_core::ResourceProfile>,
     pub objective: String,
     pub prompt: String,
     pub disciplines: Vec<String>,
     pub required_capability: ModelCapabilityKind,
     pub max_tokens: u32,
     pub temperature: f32,
+    #[serde(default)]
+    pub reasoning_effort: ReasoningEffort,
+    #[serde(default)]
+    pub system_prefix: Option<String>,
+    #[serde(default)]
+    pub prefix_cache_key: Option<String>,
+    #[serde(default)]
+    pub squad_id: Option<SquadId>,
+    #[serde(default)]
+    pub work_unit_id: Option<WorkUnitId>,
+}
+
+impl InferenceRequest {
+    /// Native runners share the context window between prompt and completion.
+    /// Use a conservative byte bound plus template overhead, subject to the
+    /// host profile. The model may enforce a smaller trained context.
+    pub(crate) fn native_context(&self, prompt: &str) -> usize {
+        use warkam_core::ResourceProfile;
+        let ceiling = match self.resource_profile {
+            Some(ResourceProfile::Critical) | None => 1024,
+            Some(ResourceProfile::Constrained) => 2048,
+            Some(ResourceProfile::Balanced) => 4096,
+            Some(ResourceProfile::HighCapacity) => 8192,
+        };
+        prompt
+            .len()
+            .saturating_add(self.max_tokens as usize)
+            .saturating_add(128)
+            .clamp(512, ceiling)
+            .next_power_of_two()
+    }
+}
+
+impl Default for InferenceRequest {
+    fn default() -> Self {
+        Self {
+            generation: Default::default(),
+            resource_profile: None,
+            objective: String::new(),
+            prompt: String::new(),
+            disciplines: Vec::new(),
+            required_capability: ModelCapabilityKind::Language,
+            max_tokens: 512,
+            temperature: 0.2,
+            reasoning_effort: ReasoningEffort::Medium,
+            system_prefix: None,
+            prefix_cache_key: None,
+            squad_id: None,
+            work_unit_id: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,7 +164,30 @@ pub struct InferenceResponse {
     pub is_deterministic: bool,
     pub latency_ms: u64,
     pub estimated_cost_usd: f64,
+    #[serde(default)]
+    pub tokens_used: u64,
     pub notes: Vec<String>,
+}
+
+#[test]
+fn native_window_reserves_generation_space_within_the_device_profile() {
+    let mut req = InferenceRequest::default();
+    assert_eq!(req.native_context("Say hello"), 1024);
+    assert_eq!(req.native_context(&"a".repeat(9000)), 1024);
+    req.resource_profile = Some(warkam_core::ResourceProfile::Balanced);
+    assert_eq!(req.native_context(&"a".repeat(2000)), 4096);
+    assert_eq!(req.native_context(&"a".repeat(9000)), 4096);
+}
+
+impl InferenceResponse {
+    /// Pure-Rust fallback token estimator (~4 chars/token) when a backend omits usage counts.
+    pub fn estimate_tokens(text: &str) -> u64 {
+        if text.is_empty() {
+            0
+        } else {
+            (text.len() as u64).div_ceil(4).max(1)
+        }
+    }
 }
 
 #[async_trait]
@@ -84,6 +205,24 @@ pub struct RoutingContext {
     pub available_vram_mb: Option<u64>,
     pub preferred_provider: Option<String>,
     pub required_capability: ModelCapabilityKind,
+    pub agent_role: Option<AgentRole>,
+    pub capability_tier_override: Option<ModelTier>,
+}
+
+impl Default for RoutingContext {
+    fn default() -> Self {
+        Self {
+            preferred_tier: ModelTier::SmallLocal,
+            require_local_only: true,
+            require_privacy: true,
+            cost_limit_usd: 0.0,
+            available_vram_mb: None,
+            preferred_provider: None,
+            required_capability: ModelCapabilityKind::Language,
+            agent_role: None,
+            capability_tier_override: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,15 +236,16 @@ pub struct RoutingDecision {
 /// Multi-factor router optimizing capability, accuracy, latency, memory, energy, privacy, cost, and history.
 #[derive(Debug, Default)]
 pub struct IntelligentInferenceRouter {
-    historical_success_rates: HashMap<String, (u32, u32)>,
+    historical_success_rates: std::sync::Mutex<HashMap<String, (u32, u32)>>,
 }
 
 impl IntelligentInferenceRouter {
-    pub fn record_outcome(&mut self, provider_id: &str, succeeded: bool) {
-        let entry = self
+    pub fn record_outcome(&self, provider_id: &str, succeeded: bool) {
+        let mut stats = self
             .historical_success_rates
-            .entry(provider_id.to_string())
-            .or_insert((0, 0));
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let entry = stats.entry(provider_id.to_string()).or_insert((0, 0));
         entry.1 += 1;
         if succeeded {
             entry.0 += 1;
@@ -117,10 +257,21 @@ impl IntelligentInferenceRouter {
         providers: &[ProviderDescriptor],
         ctx: &RoutingContext,
     ) -> Result<RoutingDecision> {
+        let rates = self
+            .historical_success_rates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let effective_tier = ctx.capability_tier_override.unwrap_or(ctx.preferred_tier);
         let mut best: Option<(f64, &ProviderDescriptor, String)> = None;
         let mut preferred: Option<(f64, &ProviderDescriptor, String)> = None;
 
         for p in providers {
+            if let Some(id @ ("llama-cpp" | "pocketnpu")) = ctx.preferred_provider.as_deref() {
+                if p.id != id {
+                    continue;
+                }
+            }
             if !p.available {
                 continue;
             }
@@ -142,15 +293,23 @@ impl IntelligentInferenceRouter {
                 continue;
             }
 
-            let mut score = p.relative_accuracy * 40.0;
-            score += p.energy_score * 15.0;
-            score += (1000.0 / (p.estimated_latency_ms.max(1) as f64)).min(15.0);
+            let (acc_weight, energy_weight, latency_cap) = match ctx.agent_role {
+                Some(AgentRole::Master | AgentRole::ChiefObserver | AgentRole::SquadLead) => {
+                    (52.0, 10.0, 10.0)
+                }
+                Some(AgentRole::Worker) => (34.0, 20.0, 20.0),
+                None => (40.0, 15.0, 15.0),
+            };
+
+            let mut score = p.relative_accuracy * acc_weight;
+            score += p.energy_score * energy_weight;
+            score += (1000.0 / (p.estimated_latency_ms.max(1) as f64)).min(latency_cap);
             if p.cost_per_1k_tokens_usd == 0.0 {
                 score += 15.0;
             }
-            if ctx.preferred_tier == ModelTier::Deterministic && p.id == "deterministic-local" {
+            if effective_tier == ModelTier::Deterministic && p.id == "deterministic-local" {
                 score += 50.0;
-            } else if ctx.preferred_tier != ModelTier::Deterministic
+            } else if effective_tier != ModelTier::Deterministic
                 && p.id != "deterministic-local"
                 && p.relative_accuracy >= 0.75
             {
@@ -159,19 +318,20 @@ impl IntelligentInferenceRouter {
             if ctx.preferred_provider.as_deref() == Some(p.id.as_str()) {
                 score += 30.0;
             }
-            if let Some((ok, total)) = self.historical_success_rates.get(&p.id) {
+            if let Some((ok, total)) = rates.get(&p.id) {
                 if *total > 0 {
                     score += (*ok as f64 / *total as f64) * 10.0;
                 }
             }
 
             let rationale = format!(
-                "local={}, cost=${:.4}/1k, vram={}MB, est_latency={}ms, tier={:?}",
+                "local={}, cost=${:.4}/1k, vram={}MB, est_latency={}ms, tier={:?}, role={:?}",
                 p.local,
                 p.cost_per_1k_tokens_usd,
                 p.estimated_vram_mb,
                 p.estimated_latency_ms,
-                ctx.preferred_tier
+                effective_tier,
+                ctx.agent_role
             );
 
             if ctx.preferred_provider.as_deref() == Some(p.id.as_str()) {
@@ -230,6 +390,15 @@ impl UniversalModelGateway {
         }
     }
 
+    pub fn unload(&mut self, id: &str) {
+        self.adapters.retain(|a| a.descriptor().id != id);
+    }
+
+    pub fn select_file_model(&mut self, adapter: Arc<dyn InferenceAdapter>) {
+        self.unload(&adapter.descriptor().id);
+        self.adapters.push(adapter);
+    }
+
     pub fn set_pocket_model(&mut self, adapter: PocketNpuAdapter) {
         self.adapters.retain(|a| a.descriptor().id != "pocketnpu");
         self.adapters.push(Arc::new(adapter));
@@ -239,6 +408,11 @@ impl UniversalModelGateway {
         self.adapters
             .retain(|a| a.descriptor().id != "ollama-local");
         self.adapters.push(Arc::new(adapter));
+    }
+
+    /// Creates a lightweight shared clone of the gateway's adapter handles for concurrent worker tasks.
+    pub fn clone_shared(&self) -> Self {
+        Self::new(self.adapters.clone())
     }
 
     pub fn list_providers(&self) -> Vec<ProviderDescriptor> {
@@ -251,11 +425,25 @@ impl UniversalModelGateway {
     }
 
     pub async fn infer_routed(
-        &mut self,
+        &self,
+        ctx: &RoutingContext,
+        req: &InferenceRequest,
+    ) -> Result<(RoutingDecision, InferenceResponse)> {
+        self.infer_routed_shared(ctx, req).await
+    }
+
+    /// Concurrent shared-reference routed inference safe for parallel worker execution.
+    pub async fn infer_routed_shared(
+        &self,
         ctx: &RoutingContext,
         req: &InferenceRequest,
     ) -> Result<(RoutingDecision, InferenceResponse)> {
         let decision = self.route(ctx)?;
+        if !req.generation.images().is_empty() && decision.selected_provider_id != "ollama-local" {
+            return Err(WarkamError::Validation(
+                "Select a local Ollama vision model for images.".into(),
+            ));
+        }
         let adapter = self
             .adapters
             .iter()
@@ -336,7 +524,7 @@ impl ProviderRegistry {
             Arc::new(pocketnpu),
             Arc::new(LlamaCppNativeAdapter),
             Arc::new(MlcLlmAdapter),
-            Arc::new(DistributedNodeAdapter),
+            Arc::new(DistributedNodeAdapter::default()),
         ];
 
         let mut adapters = Vec::new();
@@ -430,6 +618,8 @@ mod tests {
             available_vram_mb: Some(5000),
             preferred_provider: None,
             required_capability: ModelCapabilityKind::Language,
+            agent_role: Some(AgentRole::Worker),
+            capability_tier_override: None,
         };
         assert_eq!(
             router
