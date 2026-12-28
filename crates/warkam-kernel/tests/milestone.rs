@@ -459,3 +459,146 @@ async fn unsupported_output_is_never_verified_or_promoted() {
     }
     let _ = std::fs::remove_dir_all(temp);
 }
+
+struct RecordingTeamAdapter {
+    seen_prefixes: Arc<std::sync::Mutex<HashMap<String, Vec<String>>>>,
+}
+
+#[async_trait::async_trait]
+impl InferenceAdapter for RecordingTeamAdapter {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            id: "recording-team-adapter".into(),
+            display_name: "Recording Team Adapter".into(),
+            status: ImplementationStatus::Tested,
+            local: true,
+            requires_network: false,
+            privacy_preserving: true,
+            cost_per_1k_tokens_usd: 0.0,
+            estimated_vram_mb: 256,
+            estimated_latency_ms: 2,
+            relative_accuracy: 0.99,
+            energy_score: 0.95,
+            supported_capabilities: vec![
+                ModelCapabilityKind::Language,
+                ModelCapabilityKind::Reasoning,
+            ],
+            model_name: "team-stub-v1".into(),
+            available: true,
+            notes: "Records per-squad KV-cache prefixes".into(),
+        }
+    }
+
+    async fn infer(&self, req: &InferenceRequest) -> warkam_core::Result<InferenceResponse> {
+        if let (Some(sq), Some(prefix)) = (&req.squad_id, &req.system_prefix) {
+            if let Ok(mut map) = self.seen_prefixes.lock() {
+                map.entry(sq.as_str().to_string())
+                    .or_default()
+                    .push(prefix.clone());
+            }
+        }
+        Ok(InferenceResponse {
+            provider_id: "recording-team-adapter".into(),
+            model_name: "team-stub-v1".into(),
+            output_text: format!("Verified unit analysis: {}", req.prompt),
+            is_deterministic: true,
+            latency_ms: 1,
+            estimated_cost_usd: 0.0,
+            tokens_used: 32,
+            notes: vec!["team-stub".into()],
+        })
+    }
+}
+
+#[tokio::test]
+async fn divided_team_executes_squads_with_prefix_reuse_blackboard_and_meta_learning() {
+    let temp = std::env::temp_dir().join(format!("warkam_team_{}", uuid::Uuid::new_v4()));
+    let data_dir = temp.join("data");
+    let isolated_ws = temp.join("ws");
+    std::fs::create_dir_all(&isolated_ws).expect("create ws");
+
+    let seen_prefixes: Arc<std::sync::Mutex<HashMap<String, Vec<String>>>> =
+        Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let mut registry = ProviderRegistry::new();
+    registry.register(Arc::new(RecordingTeamAdapter {
+        seen_prefixes: seen_prefixes.clone(),
+    }));
+
+    let cfg = WarkamConfig {
+        data_dir,
+        workspace_root: isolated_ws.clone(),
+        preferred_provider: Some("recording-team-adapter".into()),
+        ..WarkamConfig::default()
+    };
+    let mut kernel = WarkamKernel::initialize_with_providers(cfg, registry)
+        .await
+        .expect("init kernel");
+
+    let mut req = TaskRequest::simple(
+        "Design a robotics telemetry architecture balancing thermal hardware limits, cybersecurity encryption, and clinical medicine compliance",
+        isolated_ws.clone(),
+    );
+    req.snapshot_override = Some(
+        warkam_resources::HardwareTelemetryCollector::synthetic_snapshot(
+            16_384,
+            Some(8_192),
+            false,
+        ),
+    );
+
+    let out = kernel.execute_objective(req).await.expect("execute team");
+    assert!(
+        !out.task.squads.is_empty(),
+        "divided squads must be created"
+    );
+    assert!(
+        out.task.total_tokens_spent > 0,
+        "tokens spent must be tracked"
+    );
+
+    // Verify monotonic event sequence and key multi-agent lifecycle events.
+    let events = kernel.events.for_task(&out.task.id).expect("events");
+    let mut last_seq = 0u64;
+    for e in &events {
+        assert!(
+            e.sequence > last_seq,
+            "sequences must be strictly monotonic"
+        );
+        last_seq = e.sequence;
+    }
+    assert!(events.iter().any(|e| e.kind == EventKind::WorkDivided));
+    assert!(events.iter().any(|e| e.kind == EventKind::SquadCreated));
+    assert!(events.iter().any(|e| e.kind == EventKind::WorkUnitAssigned));
+    assert!(events.iter().any(|e| e.kind == EventKind::ArtifactProduced));
+    assert!(events
+        .iter()
+        .any(|e| e.kind == EventKind::WorkUnitCompleted));
+    assert!(events
+        .iter()
+        .any(|e| e.kind == EventKind::ProductivitySampled));
+
+    // Verify byte-identical system_prefix across all workers in each squad for KV-cache reuse.
+    let map = seen_prefixes.lock().expect("lock prefixes");
+    assert!(
+        !map.is_empty(),
+        "workers should forward squad system_prefix"
+    );
+    for prefixes in map.values() {
+        let first = &prefixes[0];
+        assert!(
+            prefixes.iter().all(|p| p == first),
+            "all workers in a squad must share byte-identical system_prefix"
+        );
+    }
+
+    // Verify ArtifactBlackboard recorded verified artifacts and MetaLearningTracker recorded team run.
+    let artifacts = kernel
+        .blackboard
+        .list_for_task(&out.task.id)
+        .expect("blackboard");
+    assert!(!artifacts.is_empty());
+    assert!(artifacts.iter().all(|a| a.verified));
+    assert!(!kernel.meta_learning.tier_yield_stats.is_empty());
+
+    let _ = std::fs::remove_dir_all(&temp);
+}

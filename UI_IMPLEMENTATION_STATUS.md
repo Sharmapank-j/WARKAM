@@ -48,5 +48,5 @@ This UI is **`v0.1.0`**. Do not claim production readiness before: WebSocket/SSE
 
 ## Multi-Agent & Observer Controls (v0.2 upgrade)
 - `web/src/lib/stream.ts`: `?project=` + `after_sequence` + `Last-Event-ID` monotonic SSE streaming.
-- `web/src/lib/api.ts` & `web/src/views/ObserverView.tsx`: live `POST /api/tasks/{id}/directives` (`Throttle Workers`, `Escalate Model Tier`), `GET /api/tasks/{id}/blackboard`, and `Cancel Run` controls (TypeScript `tsc -b` verified; Vite 8 / Rolldown bundle requires Node >= 20.12).
+- `web/src/lib/api.ts` & `web/src/views/ObserverView.tsx`: live `POST /api/tasks/{id}/directives` (`Throttle Workers`, `Escalate Model Tier`), `GET /api/tasks/{id}/blackboard`, and `Cancel Run` controls (verified with `tsc -b && vite build` under Node v22.14.0, Vite v8.4.5).
 - `frontend/app.js`: `?project=`-aware `EventSource` registry with clean teardown and inline Observer drawer team/directive controls.
