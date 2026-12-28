@@ -602,3 +602,157 @@ async fn divided_team_executes_squads_with_prefix_reuse_blackboard_and_meta_lear
 
     let _ = std::fs::remove_dir_all(&temp);
 }
+
+struct SlowPrunableAdapter;
+
+#[async_trait::async_trait]
+impl InferenceAdapter for SlowPrunableAdapter {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            id: "slow-prunable-adapter".into(),
+            display_name: "Slow Prunable Adapter".into(),
+            status: ImplementationStatus::Tested,
+            local: true,
+            requires_network: false,
+            privacy_preserving: true,
+            cost_per_1k_tokens_usd: 0.0,
+            estimated_vram_mb: 128,
+            estimated_latency_ms: 5,
+            relative_accuracy: 0.99,
+            energy_score: 0.95,
+            supported_capabilities: vec![
+                ModelCapabilityKind::Language,
+                ModelCapabilityKind::Reasoning,
+            ],
+            model_name: "prunable-v1".into(),
+            available: true,
+            notes: "Stalls cybersecurity unit so PruneBranch cancel-drain can be tested".into(),
+        }
+    }
+
+    async fn infer(&self, req: &InferenceRequest) -> warkam_core::Result<InferenceResponse> {
+        if req.work_unit_id.is_some() && req.prompt.to_lowercase().contains("cybersecurity") {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+        Ok(InferenceResponse {
+            provider_id: "slow-prunable-adapter".into(),
+            model_name: "prunable-v1".into(),
+            output_text: format!("Completed: {}", req.objective),
+            is_deterministic: true,
+            latency_ms: 2,
+            estimated_cost_usd: 0.0,
+            tokens_used: 24,
+            notes: vec!["prunable".into()],
+        })
+    }
+}
+
+#[tokio::test]
+async fn mid_flight_prune_branch_cancels_stalled_worker_and_preserves_succeeded_siblings() {
+    let temp = std::env::temp_dir().join(format!("warkam_prune_{}", uuid::Uuid::new_v4()));
+    let data_dir = temp.join("data");
+    let isolated_ws = temp.join("ws");
+    std::fs::create_dir_all(&isolated_ws).expect("create ws");
+
+    let mut registry = ProviderRegistry::new();
+    registry.register(Arc::new(SlowPrunableAdapter));
+
+    let cfg = WarkamConfig {
+        data_dir,
+        workspace_root: isolated_ws.clone(),
+        preferred_provider: Some("slow-prunable-adapter".into()),
+        ..WarkamConfig::default()
+    };
+    let mut kernel = WarkamKernel::initialize_with_providers(cfg, registry)
+        .await
+        .expect("init kernel");
+
+    let mut bus_rx = kernel.event_bus.subscribe();
+    let directive_tx = kernel.directive_tx.clone();
+    let pruner = tokio::spawn(async move {
+        while let Ok(ev) = bus_rx.recv().await {
+            if ev.kind == EventKind::WorkUnitAssigned
+                && ev.message.to_lowercase().contains("cybersecurity")
+            {
+                if let (Some(tid), Some(wku)) = (ev.task_id, ev.work_unit_id) {
+                    let _ = directive_tx.send((
+                        tid,
+                        warkam_core::ObserverDirective::PruneBranch {
+                            squad_id: ev.squad_id,
+                            work_unit_id: wku,
+                            reason: "stalled cybersecurity branch pruned mid-flight".into(),
+                        },
+                    ));
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut req = TaskRequest::simple(
+        "Design a robotics telemetry architecture balancing thermal hardware limits, cybersecurity encryption, and clinical medicine compliance",
+        isolated_ws.clone(),
+    );
+    req.snapshot_override = Some(
+        warkam_resources::HardwareTelemetryCollector::synthetic_snapshot(
+            16_384,
+            Some(8_192),
+            false,
+        ),
+    );
+
+    let start = std::time::Instant::now();
+    let out = kernel
+        .execute_objective(req)
+        .await
+        .expect("execute with prune");
+    let elapsed = start.elapsed();
+    let _ = pruner.await;
+
+    assert!(
+        elapsed < std::time::Duration::from_secs(3),
+        "PruneBranch must cancel stalled worker immediately rather than waiting 5s (took {elapsed:?})"
+    );
+    assert!(
+        out.task.compiler_revision >= 2,
+        "delta recompile must bump compiler_revision"
+    );
+    assert!(
+        !out.task.directive_history.is_empty(),
+        "directive_history must record PruneBranch"
+    );
+
+    let events = kernel.events.for_task(&out.task.id).expect("events");
+    assert!(events
+        .iter()
+        .any(|e| e.kind == EventKind::ObserverDirectiveIssued));
+    assert!(events
+        .iter()
+        .any(|e| e.kind == EventKind::MasterDirectiveApplied));
+
+    let artifacts = kernel
+        .blackboard
+        .list_for_task(&out.task.id)
+        .expect("blackboard");
+    assert!(
+        artifacts.iter().any(|a| a.verified),
+        "sibling work units must remain verified"
+    );
+    assert!(
+        artifacts.iter().any(|a| !a.verified),
+        "pruned attempt must be isolated as verified=false"
+    );
+
+    let sandbox_dir = isolated_ws.join(".warkam").join("sandboxes");
+    if sandbox_dir.exists() {
+        let remaining: usize = std::fs::read_dir(&sandbox_dir)
+            .expect("read sandboxes")
+            .count();
+        assert_eq!(
+            remaining, 0,
+            "work-unit sandboxes must be cleaned up after cancel-drain"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&temp);
+}

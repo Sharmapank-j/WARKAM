@@ -437,4 +437,102 @@ mod tests {
         server.abort();
         let _ = std::fs::remove_dir_all(&temp);
     }
+
+    async fn http_post_json(
+        addr: std::net::SocketAddr,
+        path: &str,
+        body: &str,
+        extra_headers: &str,
+    ) -> String {
+        let mut stream = TcpStream::connect(addr).await.expect("connect");
+        let req = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra_headers}\r\n{body}",
+            body.len()
+        );
+        stream.write_all(req.as_bytes()).await.expect("write");
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.expect("read");
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    #[tokio::test]
+    async fn http_async_run_directives_blackboard_and_sse_end_to_end() {
+        let temp = std::env::temp_dir().join(format!("warkam_e2e_{}", uuid::Uuid::new_v4()));
+        let cfg = WarkamConfig {
+            data_dir: temp.join("data"),
+            workspace_root: temp.join("ws"),
+            ..WarkamConfig::default()
+        };
+        let stop = EmergencyStop::new();
+        let base_kernel = WarkamKernel::with_stop(cfg.clone(), Default::default(), stop.clone())
+            .await
+            .expect("base kernel");
+        let base_live = Live::new(&base_kernel);
+        let projects = Projects::new(
+            (Arc::new(tokio::sync::Mutex::new(base_kernel)), base_live),
+            cfg,
+            stop.clone(),
+        );
+        let app = build_router(projects).layer(Extension(stop));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let post_resp = http_post_json(
+            addr,
+            "/api/tasks",
+            r#"{"objective":"Calculate 9 * 7 deterministically","async_run":true}"#,
+            "",
+        )
+        .await;
+        assert!(
+            post_resp.starts_with("HTTP/1.1 202 Accepted"),
+            "async_run should return 202 Accepted: {post_resp}"
+        );
+        let json_body = post_resp.split("\r\n\r\n").nth(1).expect("body");
+        let parsed: Value = serde_json::from_str(json_body).expect("json");
+        let task_id = parsed["task_id"].as_str().expect("task_id");
+
+        let dir_resp = http_post_json(
+            addr,
+            &format!("/api/tasks/{task_id}/directives"),
+            r#"{"kind":"throttle_concurrency","max_workers":1,"max_local_inference":1,"reason":"e2e_test"}"#,
+            "",
+        )
+        .await;
+        assert!(
+            dir_resp.starts_with("HTTP/1.1 202 Accepted"),
+            "directives endpoint should return 202 Accepted: {dir_resp}"
+        );
+
+        let sse_resp = http_get(
+            addr,
+            &format!("/api/tasks/{task_id}/stream?project=default&after_sequence=0"),
+            "",
+        )
+        .await;
+        assert!(
+            sse_resp.starts_with("HTTP/1.1 200 OK"),
+            "SSE should return 200: {sse_resp}"
+        );
+        assert!(
+            sse_resp.contains("event: end"),
+            "SSE should terminate with event: end: {sse_resp}"
+        );
+
+        let bb_resp = http_get(addr, &format!("/api/tasks/{task_id}/blackboard"), "").await;
+        assert!(
+            bb_resp.starts_with("HTTP/1.1 200 OK"),
+            "blackboard should return 200: {bb_resp}"
+        );
+        let bb_body = bb_resp.split("\r\n\r\n").nth(1).expect("bb body");
+        let bb_json: Value = serde_json::from_str(bb_body).expect("bb json");
+        assert!(bb_json["artifacts"].is_array());
+        assert!(bb_json["conflicts"].is_array());
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&temp);
+    }
 }
