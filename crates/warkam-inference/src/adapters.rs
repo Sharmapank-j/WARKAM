@@ -762,6 +762,8 @@ impl InferenceAdapter for PocketNpuAdapter {
                     .arg(model)
                     .arg("--prompt")
                     .arg(&composed_prompt)
+                    .arg("--ctx")
+                    .arg(req.native_context(&composed_prompt).to_string())
                     .arg("--max-tokens")
                     .arg(req.max_tokens.to_string())
                     .arg("--temp")

@@ -2,6 +2,8 @@
 
 ## v0.2 foundation · Unreleased
 
+Native llama.cpp and PocketNPU CLI requests size the context window using the composed prompt, requested generation length and current device profile.
+
 Chat can stream public draft text from local Ollama, llama.cpp and the PocketNPU command-line runner. Image input is experimental through a local Ollama model advertising vision. Each image task uses a single visual synthesis pass. Text-only workers and reviewers cannot inspect the images.
 
 Deep and Maximum Quality allocate sequential reviews. Adaptive teams run only when every worker and the final answer fit the call budget. The controller records worker dispatches after admission. Worker checks cover provider identity, size and stored content integrity. Their findings carry no independent factual verification.

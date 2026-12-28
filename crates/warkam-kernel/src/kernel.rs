@@ -638,6 +638,7 @@ impl WarkamKernel {
                 .min(self.config.default_context_budget_bytes);
             let mut req = InferenceRequest {
                 generation: Default::default(),
+                resource_profile: Some(snapshot.profile),
                 objective: worker.prompt.clone(),
                 prompt: format!(
                     "Work unit: {label}. Provide concise domain constraints and risks.\n{}",
@@ -1925,6 +1926,7 @@ impl WarkamKernel {
             ))?;
         }
         let mut infer_req = InferenceRequest {
+            resource_profile: Some(snapshot.profile),
             objective: task.objective.clone(),
             prompt: pre_model_ctx.prompt,
             disciplines: task.relevant_disciplines.clone(),

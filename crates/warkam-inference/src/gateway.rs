@@ -95,6 +95,8 @@ pub struct ProviderDescriptor {
 pub struct InferenceRequest {
     #[serde(skip)]
     pub generation: crate::Generation,
+    #[serde(skip)]
+    pub resource_profile: Option<warkam_core::ResourceProfile>,
     pub objective: String,
     pub prompt: String,
     pub disciplines: Vec<String>,
@@ -113,10 +115,32 @@ pub struct InferenceRequest {
     pub work_unit_id: Option<WorkUnitId>,
 }
 
+impl InferenceRequest {
+    /// Native runners share the context window between prompt and completion.
+    /// Use a conservative byte bound plus template overhead, subject to the
+    /// host profile. The model may enforce a smaller trained context.
+    pub(crate) fn native_context(&self, prompt: &str) -> usize {
+        use warkam_core::ResourceProfile;
+        let ceiling = match self.resource_profile {
+            Some(ResourceProfile::Critical) | None => 1024,
+            Some(ResourceProfile::Constrained) => 2048,
+            Some(ResourceProfile::Balanced) => 4096,
+            Some(ResourceProfile::HighCapacity) => 8192,
+        };
+        prompt
+            .len()
+            .saturating_add(self.max_tokens as usize)
+            .saturating_add(128)
+            .clamp(512, ceiling)
+            .next_power_of_two()
+    }
+}
+
 impl Default for InferenceRequest {
     fn default() -> Self {
         Self {
             generation: Default::default(),
+            resource_profile: None,
             objective: String::new(),
             prompt: String::new(),
             disciplines: Vec::new(),
@@ -143,6 +167,16 @@ pub struct InferenceResponse {
     #[serde(default)]
     pub tokens_used: u64,
     pub notes: Vec<String>,
+}
+
+#[test]
+fn native_window_reserves_generation_space_within_the_device_profile() {
+    let mut req = InferenceRequest::default();
+    assert_eq!(req.native_context("Say hello"), 1024);
+    assert_eq!(req.native_context(&"a".repeat(9000)), 1024);
+    req.resource_profile = Some(warkam_core::ResourceProfile::Balanced);
+    assert_eq!(req.native_context(&"a".repeat(2000)), 4096);
+    assert_eq!(req.native_context(&"a".repeat(9000)), 4096);
 }
 
 impl InferenceResponse {

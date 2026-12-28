@@ -75,9 +75,9 @@ impl InferenceAdapter for LlamaCppAdapter {
                 "-ngl",
                 "0",
                 "-c",
-                "4096",
-                "-n",
             ])
+            .arg(req.native_context(&prompt).to_string())
+            .arg("-n")
             .arg(req.max_tokens.to_string())
             .arg("--temp")
             .arg(req.temperature.to_string())

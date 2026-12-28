@@ -334,6 +334,7 @@ if __name__ == "__main__":
         runner.write_text("""#!/usr/bin/env python3
 import sys,json
 assert sys.argv[sys.argv.index("--model")+1].endswith(("/fixture.gguf", "/test.gguf"))
+assert int(sys.argv[sys.argv.index("--ctx")+1]) > int(sys.argv[sys.argv.index("--max-tokens")+1])
 print(json.dumps(dict(text="fixture reply")))
 """)
         runner.chmod(0o700)
