@@ -1,6 +1,6 @@
-# Implementation Status (v0.2.0-beta.1)
+# Implementation Status (v0.2.0-beta.2)
 
-## v0.2.0-beta.1
+## v0.2.0-beta.2
 
 The beta builds the 13 Rust crates, web client, Android shell and portable desktop packages. Release validation checks the version in each manifest, inspects each archive, verifies APK signatures and hashes every package. Real-model quality, physical device behavior and production signing remain open.
 
@@ -16,7 +16,7 @@ Deep and Maximum Quality allocate sequential reviews. Adaptive teams run only wh
 
 Divided-team multi-agent execution (`SmallGroup`/`BigGroup`/`HugeTeam`), lock-free `EventStreamHub` SSE streaming with `Last-Event-ID` replay, atomic `ArtifactBlackboard` cross-squad conflict detection, `ClosedLoopObserver` mid-flight directive steering, and non-destructive `AdaptiveHarnessCompiler::recompile_delta` are implemented and covered by unit/integration tests while preserving all 7 v0.1 milestone scenarios.
 
-Experimental · PR #25 adds a pure-Rust `wasmi` `0.42.1` WASM sandbox (`POST /api/sandbox/wasm`), `lopdf` `0.42.0` PDF/container metadata ingestion (`POST /api/multimodal/ingest`), OpenAI-compatible `/v1/images/generations` routing (with instant SVG preview fallback when no raster server is active), opt-in Wikipedia/DuckDuckGo/Google CSE web grounding, a localhost Chrome/Edge CDP browser bridge (`POST /api/browser/*`), native multi-turn & project context with `UserKnowledgeProfile` injection, pinned/editable/exportable memory and `GET /api/context/preview`, decode repetition controls + static code checks + 1-retry auto-repair, opt-in zero-execution Python AST checking (`syntax_check.rs`), `InferenceRequest::native_context()` system-prompt preservation, opt-in `WARKAM_LLAMA_NGL` GPU offload for `llama.cpp`, 27 permission-governed chat tool actions (28 names incl. `memory.list`/`memory.search` alias), progressive live SSE step messages, numbered Error Cards, and offline SVG Mindmap/Flowchart/Timeline/Action Checklist blocks.
+Experimental · PR #25 adds a pure-Rust `wasmi` `0.47.2` WASM sandbox (`POST /api/sandbox/wasm`), `lopdf` `0.42.0` PDF/container metadata ingestion (`POST /api/multimodal/ingest`), OpenAI-compatible `/v1/images/generations` routing (with instant SVG preview fallback when no raster server is active), opt-in Wikipedia/DuckDuckGo/Google CSE web grounding, a localhost Chrome/Edge CDP browser bridge (`POST /api/browser/*`), native multi-turn & project context with `UserKnowledgeProfile` injection, pinned/editable/exportable memory and `GET /api/context/preview`, decode repetition controls + static code checks + 1-retry auto-repair, opt-in zero-execution Python AST checking (`syntax_check.rs`), `InferenceRequest::native_context()` system-prompt preservation, opt-in `WARKAM_LLAMA_NGL` GPU offload for `llama.cpp`, 27 permission-governed chat tool actions (28 names incl. `memory.list`/`memory.search` alias), progressive live SSE step messages, numbered Error Cards, and offline SVG Mindmap/Flowchart/Timeline/Action Checklist blocks.
 
 The Observer allocates up to two sequential specialist reviews for eligible requests. A task with a one-call limit skips optional reviews. The project-scoped trace shows the latest 100 recorded events and task counters. Status is experimental pending independent review. See [the Antigravity handoff](docs/development/ANTIGRAVITY_V0_2.md).
 
@@ -46,7 +46,7 @@ Every entry below reflects actual code present in the workspace as of `v0.1.0`. 
 | 12 | Intelligent Inference Router | `warkam-inference` | tested | Tier-aware multi-factor scoring (`Deterministic` vs `SmallLocal`+), privacy, offline, cost=0, VRAM, history |
 | 13 | Universal Capability Graph | `warkam-capabilities` | tested | 10 built-in typed versioned manifests + gap detection |
 | 14 | Capability Acquisition Engine | `warkam-capabilities` | experimental | 10-stage lifecycle state machine; automatic download/synthesis pending |
-| 15 | Universal Tool Engine | `warkam-capabilities` | tested | `ToolProvider` + `WorkspaceSandboxRunner` + `WasmSandboxRunner` (`wasmi` `0.42.1`, fuel-metered, zero host imports) seams, sandboxed fs/sha256/math/json/text/env/flaky tools, MCP JSON-RPC 2.0 stdio server (`warkam mcp-serve`), plus 27 permission-governed chat tool actions (28 names incl. alias) in `warkam-kernel` |
+| 15 | Universal Tool Engine | `warkam-capabilities` | tested | `ToolProvider` + `WorkspaceSandboxRunner` + `WasmSandboxRunner` (`wasmi` `0.47.2`, fuel-metered, zero host imports) seams, sandboxed fs/sha256/math/json/text/env/flaky tools, MCP JSON-RPC 2.0 stdio server (`warkam mcp-serve`), plus 27 permission-governed chat tool actions (28 names incl. alias) in `warkam-kernel` |
 | 16 | Programmatic Execution Engine | `warkam-capabilities` | tested | Compiled sequential deterministic tool pipelines |
 | 17 | Context Virtualization Engine | `warkam-knowledge` | tested | 8-layer budget, dedup, compaction, cache prefix SHA-256 |
 | 18 | Hierarchical Memory Engine | `warkam-knowledge` | tested | 11 memory classes + pinned-always retrieval + inspect/update/correct/delete/export/retention (`PATCH /api/memory/{id}`, `GET /api/memory/export`, `GET /api/context/preview`) |

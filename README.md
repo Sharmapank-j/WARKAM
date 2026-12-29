@@ -14,7 +14,7 @@
   <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/security.yml"><img alt="Security" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/security.yml/badge.svg" /></a>
   <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/docs.yml"><img alt="Docs" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/docs.yml/badge.svg" /></a>
   <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/release.yml"><img alt="Release" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/release.yml/badge.svg" /></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-v0.2.0--beta.1-A5BAFF?style=flat" />
+  <img alt="Version" src="https://img.shields.io/badge/version-v0.2.0--beta.2-A5BAFF?style=flat" />
   <img alt="Rust" src="https://img.shields.io/badge/rust-1.82%2B-orange?style=flat" />
   <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-73CBA0?style=flat" />
 </p>
@@ -23,16 +23,18 @@
 
 WARKAM is an independent, Rust-first, observer-governed, resource-adaptive, multidisciplinary, self-learning, and controlled self-evolving intelligence and action runtime. It is **not** merely a chatbot, coding agent, personal assistant, multi-agent framework, or workflow automation tool — those emerge as capabilities of one unified kernel.
 
-- **Generation / Version:** `V1` · currently **`v0.2.0-beta.1`** (target mature release: **`v1.0.0`**, same core architecture progressively refined)
+- **Generation / Version:** `V1` · currently **`v0.2.0-beta.2`** (target mature release: **`v1.0.0`**, same core architecture progressively refined)
 - **Architecture:** 13-crate acyclic pure-Rust modular monolith (`unsafe_code = "forbid"`, zero C/C++ build dependencies in core crates)
 - **Web Workspace:** React 18 + TypeScript + Vite + Tailwind CSS + Radix/shadcn + Zustand + TanStack Query + lazy Monaco & `xterm.js` (18 views, 3 adaptive layouts)
 - **Deployment Default:** Local-first, offline-safe, `$0.00` paid cloud spend by default
 
 ---
 
-## Start with v0.2.0-beta.1
+## Start with v0.2.0-beta.2
 
-Choose the [package for your platform](releases/v0.2.0-beta.1.md). Back up your local data first. Desktop ZIP files contain a portable launcher. For Android ARM64, choose the engines APK for built-in llama.cpp and PocketNPU. Both APKs are debug-signed. Model weights are separate.
+**Use beta.2 for new installations.** It replaces the older Wasmi sandbox dependency. See the [security notice](SECURITY.md) before using an earlier build.
+
+Choose the [package for your platform](releases/v0.2.0-beta.2.md). Back up your local data first. Desktop ZIP files contain a portable launcher. For Android ARM64, choose the engines APK for built-in llama.cpp and PocketNPU. Both APKs are debug-signed. Model weights are separate.
 
 In Chat, skills are automatic by default. To inspect what ran, select the skill names below a response. Use the Skills menu for manual selection or to switch guidance off. The [routing regression](BENCHMARKS.md) covers English, Hindi and Hinglish prompts.
 

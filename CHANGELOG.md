@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.0-beta.2
+
+- Upgraded Wasmi from 0.42.1 to 0.47.2 for [GHSA-g4v2-cjqp-rfmq](https://github.com/wasmi-labs/wasmi/security/advisories/GHSA-g4v2-cjqp-rfmq). Use beta.2 for all new installations.
+- Moved Wasmi to workspace dependencies, refreshed the root lockfile and added a check against dependency regressions before packaging.
+- Increased the Android version code to 3. Back up data before switching CI-signed APKs.
+
 ## v0.2.0-beta.1
 
 - Added portable desktop launchers, an additional Android package with two local engines and a seven-package manifest check before release.

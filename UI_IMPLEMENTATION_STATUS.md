@@ -1,6 +1,6 @@
 # WARKAM UI Implementation Status (`UI_IMPLEMENTATION_STATUS.md`)
 
-## v0.2.0-beta.1
+## v0.2.0-beta.2
 
 Models shows a per-task USD estimate before session cloud opt-in. Chat and Studio request a price confirmation before sending to a configured remote image backend. Chat presents the review status and links to the evidence inspector. Android allows in-app navigation only to the workspace origin and no longer logs page content.
 
