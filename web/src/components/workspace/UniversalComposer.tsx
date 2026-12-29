@@ -1,4 +1,5 @@
-import { warkamApi } from "@/lib/api";
+import { SkillPicker } from "./SkillPicker";
+import { type Skill, warkamApi } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -38,11 +39,14 @@ export function UniversalComposer({
   providers,
   busy, onStop,
   offline,
+  skills, onSkillsChange,
   onSubmit,
 }: {
   providers: ProviderDescriptor[];
   busy: boolean; onStop?: () => void;
   offline: boolean;
+  skills?: Skill[];
+  onSkillsChange: (skills: Skill[] | undefined) => void;
   onSubmit: (text: string) => void;
 }) {
   const {
@@ -424,6 +428,9 @@ export function UniversalComposer({
             >
               <Mic className="h-4 w-4" />
             </Button>
+            <SkillPicker value={skills} onChange={onSkillsChange} disabled={busy || offline}
+              ready={providers.some(p => p.available && p.id !== "deterministic-local" &&
+                (preferredProvider === "auto" || p.id === preferredProvider))} />
             {showControls && <>
             <Button
               variant="ghost"

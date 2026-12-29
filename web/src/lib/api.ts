@@ -86,7 +86,9 @@ export function transferResource(file: File, engine: EngineId | undefined, progr
   return { done, cancel: () => xhr.abort() };
 }
 
+export type Skill = { id: string; name: string; stage: string };
 type RunInput = {
+    skills?: string[];
     images?: string[];
     objective: string;
     mode?: string;
@@ -117,6 +119,7 @@ export const warkamApi = {
   health: () => apiJson<{ status: string; version: string; ui_bundle: string }>("/api/health"),
   status: () => apiJson<StatusResponse>("/api/status"),
   hardware: () => apiJson<HardwareResponse>("/api/hardware"),
+  skills: () => apiJson<{ skills: Skill[]; limit: number }>("/api/skills"),
   capabilities: () => apiJson<CapabilityManifest[]>("/api/capabilities"),
   audit: () => apiJson<AuditResponse>("/api/audit"),
   trace: (id: string) => apiJson<{
@@ -127,6 +130,7 @@ export const warkamApi = {
     state: string;
     calls: number;
     limit: number;
+    skills?: { mode: string; reason: string; steps: Skill[]; bytes: number } | null;
     plan: { reviewers: number; reason: string } | null;
     total: number;
     steps: Array<{ sequence: number; source: string; kind: string; severity: string; timestamp: string }>;

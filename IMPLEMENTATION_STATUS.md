@@ -2,6 +2,8 @@
 
 ## v0.2 foundation · Unreleased
 
+Experimental · The kernel selects up to four built-in [skills](skills/README.md) per task. Ordered guidance shares the existing synthesis call and any eligible reviewer slots. The deterministic provider skips guidance.
+
 Native llama.cpp and PocketNPU CLI requests size the context window using the composed prompt, requested generation length and current device profile.
 
 Chat can stream public draft text from local Ollama, llama.cpp and the PocketNPU command-line runner. Image input is experimental through a local Ollama model advertising vision. Each image task uses a single visual synthesis pass. Text-only workers and reviewers cannot inspect the images.

@@ -212,6 +212,18 @@ export function ObserverView() {
                           ? `Planned reviews · ${trace.data.plan.reviewers} · ${trace.data.plan.reason.replace(/_/g, " ")}`
                           : "No review plan recorded"}</span>
                       </div>
+                      {trace.data.skills && <section aria-label="Skill plan" className="space-y-2">
+                        <h4 className="font-medium">Skills · {trace.data.skills.mode} · {trace.data.skills.bytes} prompt bytes</h4>
+                        <ol className="flex flex-wrap gap-1.5">
+                          {trace.data.skills.steps.map(skill => <li key={skill.id}>
+                            <Badge variant="outline">{skill.stage} · {skill.name}</Badge>
+                          </li>)}
+                        </ol>
+                        {trace.data.skills.reason !== "selected" && <p className="text-muted">
+                          {trace.data.skills.reason === "model_required" ? "A language model is required. Select one in Models." :
+                            trace.data.skills.reason.replace(/_/g, " ")}
+                        </p>}
+                      </section>}
                       <details>
                         <summary className="cursor-pointer text-muted">Latest {trace.data.steps.length} of {trace.data.total} events</summary>
                         <ol className="mt-2 max-h-60 divide-y divide-border overflow-auto">

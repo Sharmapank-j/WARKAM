@@ -78,6 +78,10 @@ export function EvolutionView() {
         <ErrorState message={(evoQuery.error as Error).message} onRetry={() => evoQuery.refetch()} />
       ) : data ? (
         <>
+          {data.builtin_skills_count !== undefined && <p className="text-sm text-muted">
+            {data.builtin_skills_count} built-in skills are available in Chat → Skills.
+            The promoted skills below come from reviewed experiences.
+          </p>}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Card>
               <CardContent className="p-4">

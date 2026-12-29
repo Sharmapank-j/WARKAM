@@ -165,6 +165,7 @@ async fn serve_spa_or_fallback(uri: Uri) -> Response {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct RunTaskPayload {
+    skills: Option<Vec<String>>,
     #[serde(default)]
     async_run: bool,
     #[serde(default)]
@@ -289,6 +290,7 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
             get(local_models).post(load_local_model),
         )
         .route("/api/hardware", get(api_hardware))
+        .route("/api/skills", get(api_skills))
         .route("/api/capabilities", get(api_capabilities))
         .route("/api/audit", get(api_audit))
         .route("/api/events", get(api_events))
@@ -452,6 +454,7 @@ pub fn snapshot(kernel: &WarkamKernel) -> Value {
         "knowledge_nodes": kernel.knowledge.nodes.len(),
         "experience_count": kernel.experiences.records.len(),
         "skills_count": kernel.skills.skills.len(),
+        "builtin_skills_count": warkam_kernel::skills::CATALOG.len(),
         "proposals_count": kernel.evolution.proposals.len(),
         "objectives_count": kernel.personal.list_objectives().len(),
         "schedules_count": kernel.personal.list_schedules().len(),
@@ -467,6 +470,13 @@ async fn api_hardware() -> Json<Value> {
     let plan =
         ElasticIntelligenceEngine::plan(&snap, OperatingMode::AutoAdaptive, RiskLevel::Medium, 2);
     Json(json!({"snapshot": snap, "elastic_plan": plan}))
+}
+
+async fn api_skills() -> Json<Value> {
+    Json(json!({
+        "skills": warkam_kernel::skills::CATALOG,
+        "limit": warkam_kernel::skills::MAX_SKILLS,
+    }))
 }
 
 async fn api_capabilities(Extension(k): Extension<SharedKernel>) -> Json<Value> {
@@ -508,6 +518,7 @@ async fn api_architecture() -> Json<Value> {
                 "GET /api/health",
                 "GET /api/status",
                 "GET /api/hardware",
+                "GET /api/skills",
                 "GET /api/capabilities",
                 "GET /api/audit",
                 "GET /api/events",
@@ -592,6 +603,10 @@ async fn api_task_trace(Extension(kernel): Extension<Live>, Path(id): Path<Strin
         .iter()
         .rev()
         .find_map(|e| e.payload.get("review_plan"));
+    let skills = events
+        .iter()
+        .rev()
+        .find_map(|e| e.payload.get("skill_plan"));
     let steps: Vec<_> = events
         .iter()
         .enumerate()
@@ -610,6 +625,7 @@ async fn api_task_trace(Extension(kernel): Extension<Live>, Path(id): Path<Strin
             "calls": task.budget.inference_calls_used,
             "limit": task.budget.max_inference_calls,
             "plan": plan,
+            "skills": skills,
             "total": total,
             "steps": steps,
         })),
@@ -666,6 +682,7 @@ async fn api_run_task(
         _ => payload.objective,
     };
     let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
+    req.skills = payload.skills;
     if let Some(session) = payload.session {
         let tasks = kernel.state_store.list_tasks().map_err(err_response)?;
         let previous = tasks
@@ -968,6 +985,7 @@ async fn api_evolution(Extension(k): Extension<SharedKernel>) -> Json<Value> {
         "experiences": kernel.experiences.records,
         "failure_lessons_count": kernel.experiences.failure_lessons().len(),
         "skills": kernel.skills.skills,
+        "builtin_skills_count": warkam_kernel::skills::CATALOG.len(),
         "meta_learning": kernel.meta_learning,
         "proposals": kernel.evolution.proposals,
     }))

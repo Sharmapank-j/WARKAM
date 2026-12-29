@@ -2,6 +2,8 @@
 
 ## v0.2 multi-agent harness upgrade · Unreleased
 
+- Added 50 built-in skills, automatic and manual composition, a per-message skills picker, CLI controls and Observer trace metadata.
+
 - Fixed a PocketNPU context limit that counted the prompt against a 512-token reply. Both GGUF runners now size their windows using current resources.
 
 - Added live draft text with reconnect support, vision capability checks, image attachments, paste and still-frame capture. Fixed the mobile drawer covering a new chat. Measured cancellation starting at the actual stall.

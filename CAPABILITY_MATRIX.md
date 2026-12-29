@@ -2,6 +2,8 @@
 
 ## v0.2 foundation · Unreleased
 
+Experimental · [50 task-scoped model guides](skills/README.md) are available from Chat, `warkam skills` and `GET /api/skills`. They share the existing model and permission boundaries. Native tool counts are unchanged.
+
 Native context limits range from 1,024 to 8,192 tokens by resource profile. Short prompts can use a smaller window.
 
 Experimental · GET /api/models/vision checks the active local Ollama model. POST /api/tasks accepts up to three base64 images (PNG or JPEG, 6 MiB encoded total). Set async_run and preview to true, then use GET /api/tasks/{id}/stream?preview=true with the matching X-Warkam-Project header. Each connection starts a fresh draft from memory. Append preview.delta within one connection and replace the draft with the saved task answer at end. Preview frames have no journal ID.

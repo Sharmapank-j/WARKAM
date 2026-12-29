@@ -2,6 +2,8 @@
 
 ## v0.2 foundation · Unreleased
 
+Skill routing currently uses English phrase matches and manual selection. The built-in guides need real-model quality evaluation. The selection trace does not verify that a model followed each step. External skill execution and automatic learned-skill activation remain unavailable.
+
 A model’s own context limit and device memory can still restrict output. Window sizing uses a byte-based estimate. Synthetic GGUF checks establish execution and streaming only.
 
 Vision requires a compatible local Ollama model. Standalone GGUF runners provide text only. Direct audio and video understanding, image generation, and cross-turn image retention are outside this implementation. Live text depends on provider flushing. High-risk tasks withhold draft text. The browser tests check data flow with fixtures and cannot establish visual accuracy.

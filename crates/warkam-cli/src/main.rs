@@ -75,10 +75,15 @@ enum Commands {
         #[command(subcommand)]
         action: KnowledgeAction,
     },
+    /// List available built-in skill IDs and their orchestration stages.
+    Skills,
     /// Execute an objective through the unified kernel vertical slice.
     Run {
         #[arg(required_unless_present = "recipe")]
         objective: Option<String>,
+        /// Comma-separated skill IDs, auto (default), or off.
+        #[arg(long)]
+        skills: Option<String>,
         #[arg(
             long,
             help = "Override operating mode (quick, balanced, deep, research, offline, ...)"
@@ -509,8 +514,13 @@ async fn run_cli() -> Result<()> {
                 }
             }
         }
+        Commands::Skills => {
+            let catalog = warkam_kernel::skills::CATALOG;
+            println!("{}", serde_json::to_string_pretty(catalog)?);
+        }
         Commands::Run {
             objective,
+            skills,
             mode,
             workspace,
             allow_write,
@@ -549,6 +559,11 @@ async fn run_cli() -> Result<()> {
                 }
             };
             let mut req = TaskRequest::simple(effective_objective, workspace.clone());
+            req.skills = match skills.as_deref() {
+                None | Some("auto") => None,
+                Some("off") => Some(Vec::new()),
+                Some(ids) => Some(ids.split(',').map(|id| id.trim().to_owned()).collect()),
+            };
             req.mode = match mode.as_deref() {
                 Some(m) => parse_mode(m),
                 None => rendered_recipe

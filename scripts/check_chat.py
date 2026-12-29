@@ -85,9 +85,25 @@ def check_chat(url):
                 button("Load and test")
                 button("Open chat")
                 wait("return !!document.querySelector('textarea')")
+                button("Skills")
+                button("Fix a bug")
+                wait("""const dialog = document.querySelector('[role="dialog"]');
+                     if (!dialog || !dialog.querySelector('[aria-label="Remove Debugging"]')) return false;
+                     const rect = dialog.getBoundingClientRect();
+                     const done = [...dialog.querySelectorAll('button')].find(b => b.innerText === 'Done');
+                     if (!done) return false;
+                     const {x, y, width, height} = done.getBoundingClientRect();
+                     return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth &&
+                        rect.bottom <= innerHeight && dialog.scrollWidth <= dialog.clientWidth &&
+                        done.contains(document.elementFromPoint(x + width / 2, y + height / 2))""")
+                Path(f"ci-artifacts/skills-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                done = wd("/element", {"using": "xpath", "value": "//button[normalize-space(.)='Done']"})
+                wd("/element/" + next(iter(done.values())) + "/click", {})
+                wait("""return document.querySelector('[aria-label="Choose skills"]').innerText.includes('3')""")
                 el = wd("/element", {"using": "css selector", "value": 'textarea[aria-label="Objective composer"]'})
                 wd("/element/" + next(iter(el.values())) + "/value", {"text": "Explain typography\ue007"})
                 wait("return !!document.querySelector('main')?.innerText.includes('fixture reply')")
+                wait("""return document.querySelector('[aria-label="Choose skills"]').innerText.includes('Auto')""")
                 new_chat()
                 wait("return !!document.querySelector('main')?.innerText.includes('What would you like to work on?')")
                 if width < 600:
