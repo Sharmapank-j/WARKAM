@@ -454,6 +454,7 @@ pub fn snapshot(kernel: &WarkamKernel) -> Value {
         "knowledge_nodes": kernel.knowledge.nodes.len(),
         "experience_count": kernel.experiences.records.len(),
         "skills_count": kernel.skills.skills.len(),
+        "builtin_skills_count": warkam_kernel::skills::CATALOG.len(),
         "proposals_count": kernel.evolution.proposals.len(),
         "objectives_count": kernel.personal.list_objectives().len(),
         "schedules_count": kernel.personal.list_schedules().len(),
@@ -984,6 +985,7 @@ async fn api_evolution(Extension(k): Extension<SharedKernel>) -> Json<Value> {
         "experiences": kernel.experiences.records,
         "failure_lessons_count": kernel.experiences.failure_lessons().len(),
         "skills": kernel.skills.skills,
+        "builtin_skills_count": warkam_kernel::skills::CATALOG.len(),
         "meta_learning": kernel.meta_learning,
         "proposals": kernel.evolution.proposals,
     }))

@@ -96,6 +96,7 @@ export interface StatusResponse {
   knowledge_nodes: number;
   experience_count: number;
   skills_count: number;
+  builtin_skills_count?: number;
   proposals_count?: number;
   objectives_count?: number;
   schedules_count?: number;
@@ -420,6 +421,7 @@ export interface EnvResponse {
 }
 
 export interface EvolutionResponse {
+  builtin_skills_count?: number;
   experiences: Array<{
     id: string;
     task_id: string;

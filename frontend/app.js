@@ -742,7 +742,7 @@
       }
 
       document.getElementById("kpiAudit").textContent = `${s.audit_chain_entries ?? 0} verified`;
-      document.getElementById("kpiTasks").textContent = `${s.tasks_count ?? 0} tasks · ${s.skills_count ?? 0} skills`;
+      document.getElementById("kpiTasks").textContent = `${s.tasks_count ?? 0} tasks · ${s.builtin_skills_count ?? 0} built-in skills · ${s.skills_count ?? 0} promoted`;
       document.getElementById("kpiExp").textContent = `${s.experience_count ?? 0} experiences recorded`;
       document.getElementById("kpiCaps").textContent = `${s.capabilities_count ?? 0} tools · ${s.knowledge_nodes ?? 0} nodes`;
       document.getElementById("kpiKnw").textContent = `${s.memory_count ?? 0} memories stored`;
