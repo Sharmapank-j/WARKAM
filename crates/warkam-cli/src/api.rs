@@ -183,6 +183,8 @@ struct RunTaskPayload {
     intelligence_depth: Option<String>,
     #[serde(default)]
     output_format: Option<String>,
+    #[serde(default)]
+    web_research: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -727,6 +729,7 @@ async fn api_run_task(
     };
     let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
     req.skills = payload.skills;
+    req.web_research = payload.web_research;
     if let Some(session) = payload.session {
         let tasks = kernel.state_store.list_tasks().map_err(err_response)?;
         let previous = tasks

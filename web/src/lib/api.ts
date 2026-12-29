@@ -102,6 +102,7 @@ type RunInput = {
     intelligence_depth?: IntelligenceDepth;
     max_inference_calls?: number;
     output_format?: OutputFormat;
+    web_research?: boolean;
 };
 
 export const warkamApi = {

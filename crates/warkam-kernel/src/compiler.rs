@@ -31,6 +31,51 @@ pub struct ObjectiveProfile {
 #[derive(Debug, Clone, Default)]
 pub struct ObjectiveIntelligence;
 
+/// Avoids classifying institutional/educational mentions like "medical college" as
+/// clinical medicine requiring human oversight, while failing safe on any clinical signal.
+fn is_educational_medical_only(lower: &str) -> bool {
+    const CLINICAL_TERMS: &[&str] = &[
+        "medicine",
+        "clinical",
+        "patient",
+        "drug",
+        "implant",
+        "pharma",
+        "diagnosis",
+        "diagnose",
+        "dosage",
+        "dose",
+        "medication",
+        "surgery",
+        "surgical",
+        "biocompat",
+        "therapy",
+        "treatment",
+        "symptom",
+        "disease",
+        "prescri",
+        "toxicity",
+        "triage",
+        "telemetry",
+        "sensor",
+    ];
+    const EDU_INSTITUTION_TERMS: &[&str] = &[
+        "medical college",
+        "medical school",
+        "medical university",
+        "medical institute",
+        "medical academy",
+        "medical degree",
+        "medical education",
+        "medical student",
+        "medical history",
+        "medical exam",
+        "medical entrance",
+    ];
+    !CLINICAL_TERMS.iter().any(|k| lower.contains(k))
+        && EDU_INSTITUTION_TERMS.iter().any(|k| lower.contains(k))
+}
+
 impl ObjectiveIntelligence {
     pub fn analyze(objective: &str, explicit_tool_caps: &[String]) -> ObjectiveProfile {
         let lower = objective.to_lowercase();
@@ -186,6 +231,9 @@ impl ObjectiveIntelligence {
         ];
 
         for (disc, keywords) in discipline_keywords {
+            if *disc == "medicine" && is_educational_medical_only(&lower) {
+                continue;
+            }
             if keywords.iter().any(|k| lower.contains(*k)) {
                 disciplines.push((*disc).to_string());
             }
@@ -781,5 +829,27 @@ mod tests {
             .find(|n| n.work_unit_id.as_ref() == Some(&prune_target))
             .expect("pruned node present");
         assert_eq!(pruned_node.status, NodeStatus::Skipped);
+    }
+
+    #[test]
+    fn educational_medical_queries_do_not_trigger_medicine_policy() {
+        let college = ObjectiveIntelligence::analyze("manipal tata medical college", &[]);
+        assert_eq!(college.domain_policy, DomainPolicyKind::General);
+        assert!(college.disciplines.iter().all(|d| d != "medicine"));
+
+        let mbbs = ObjectiveIntelligence::analyze("medical college mbbs admission details", &[]);
+        assert_eq!(mbbs.domain_policy, DomainPolicyKind::General);
+
+        let clinical = ObjectiveIntelligence::analyze(
+            "Implantable medical telemetry sensor: thermal safety, biocompatibility, clinical safety",
+            &[],
+        );
+        assert_eq!(clinical.domain_policy, DomainPolicyKind::Medicine);
+
+        let dosage = ObjectiveIntelligence::analyze("medical advice on ibuprofen dosage", &[]);
+        assert_eq!(dosage.domain_policy, DomainPolicyKind::Medicine);
+
+        let generic = ObjectiveIntelligence::analyze("medical triage workflow", &[]);
+        assert_eq!(generic.domain_policy, DomainPolicyKind::Medicine);
     }
 }

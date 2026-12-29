@@ -304,6 +304,7 @@ export interface EvidenceRecord {
   sha256_digest: string;
   epistemic_status: string;
   recorded_at: string;
+  source_artifact_ref?: string | null;
 }
 
 export interface UniversalTaskContract {

@@ -13,6 +13,7 @@ pub use generation::{Generation, Preview};
 pub mod gateway;
 pub mod http;
 pub mod math;
+pub mod search;
 
 pub use adapters::{
     default_cloud_presets, pocketnpu_audit_report, CloudPreset, CloudProtocol,
@@ -25,3 +26,4 @@ pub use gateway::{
     ReasoningEffort, RoutingContext, RoutingDecision, UniversalModelGateway,
 };
 pub use math::eval_math_expression;
+pub use search::{build_search_query, search_wikipedia, WebSource};

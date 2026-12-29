@@ -353,7 +353,7 @@ export function ChatView({
       )
       .join("\n\n");
 
-    const promptText = [rawText || (images.length ? "Describe the attached images." : ""), webResearchRequested ? "(User requested web research note)" : "", attachContext]
+    const promptText = [rawText || (images.length ? "Describe the attached images." : ""), attachContext]
       .filter(Boolean)
       .join("\n\n");
 
@@ -422,6 +422,7 @@ export function ChatView({
         max_inference_calls: callLimit || undefined,
         preferred_provider: preferredProvider,
         output_format: outputFormat,
+        web_research: webResearchRequested && !status?.privacy_strict ? true : undefined,
         history: turns
           .filter(
             (t) =>
@@ -562,6 +563,7 @@ export function ChatView({
         providers={status?.providers ?? []}
         busy={pending || runMutation.isPending}
         offline={!online || !!status?.emergency_stop_active}
+        offlineOnly={status?.privacy_strict}
         onStop={runId && !stopMut.isPending ? () => stopMut.mutate(runId) : undefined}
         skills={skills}
         onSkillsChange={setSkills}
@@ -930,6 +932,31 @@ export function ChatView({
                     >
                       <span>Vector SVG preview · Configure a raster image backend in Models</span>
                     </button>
+                  )}
+
+                  {!!o?.task.evidence_references?.some(
+                    (ev) => ev.source_artifact_ref === "web_source" && /^https:\/\//.test(ev.source)
+                  ) && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11.5px]">
+                      <span className="text-muted">Sources:</span>
+                      {o.task.evidence_references
+                        .filter(
+                          (ev) =>
+                            ev.source_artifact_ref === "web_source" &&
+                            /^https:\/\//.test(ev.source)
+                        )
+                        .map((ev) => (
+                          <a
+                            key={ev.id}
+                            href={ev.source}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-surface/75 px-2.5 py-0.5 text-accent transition-colors hover:border-accent/40 hover:bg-elevated/70"
+                          >
+                            <span>{ev.summary.replace(/^Wikipedia:\s*/i, "")}</span>
+                          </a>
+                        ))}
+                    </div>
                   )}
 
                   {!!o?.task.inference_config.applied_skills?.length && (

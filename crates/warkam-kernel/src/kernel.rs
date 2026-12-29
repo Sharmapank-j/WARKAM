@@ -71,6 +71,8 @@ pub struct TaskRequest {
     pub budget: TaskBudget,
     pub snapshot_override: Option<ResourceSnapshot>,
     pub preferred_provider: Option<String>,
+    /// Explicit opt-in for grounded Wikipedia lookup; ignored in Offline mode.
+    pub web_research: bool,
 }
 
 impl TaskRequest {
@@ -94,6 +96,7 @@ impl TaskRequest {
             budget: TaskBudget::default(),
             snapshot_override: None,
             preferred_provider: None,
+            web_research: false,
         }
     }
 }
@@ -1424,6 +1427,109 @@ impl WarkamKernel {
             });
         }
 
+        // Optional opt-in grounded web search (strictly disabled in Offline mode or strict privacy).
+        // Deliberately independent of `config.offline_only` (which defaults true to block automatic
+        // cloud LLM inference) so an explicit per-message Globe toggle works on default local installs
+        // while keeping `mode == Offline` and `privacy_strict` air-gapped.
+        let mut web_search_note: Option<&'static str> = None;
+        if !casual_greeting
+            && request.web_research
+            && request.mode != OperatingMode::Offline
+            && !self.config.privacy_strict
+        {
+            let query = warkam_inference::build_search_query(&task.objective, &request.history);
+            let fallback = task.objective.trim();
+            match warkam_inference::search_wikipedia(
+                &query,
+                if fallback.eq_ignore_ascii_case(&query) {
+                    None
+                } else {
+                    Some(fallback)
+                },
+            )
+            .await
+            {
+                Ok(sources) if !sources.is_empty() => {
+                    let titles: Vec<&str> = sources.iter().map(|s| s.title.as_str()).collect();
+                    for (idx, src) in sources.iter().enumerate() {
+                        let raw = format!("Source: {} ({})\n{}", src.title, src.url, src.extract);
+                        let guarded = PromptBoundaryGuard::wrap_untrusted(
+                            "web-search",
+                            &raw,
+                            DataTrustLevel::ExternalUntrusted,
+                        );
+                        if guarded.injection_suspected {
+                            self.emit(ExecutionEvent::new(
+                                Some(task.id.clone()),
+                                EventSeverity::Warn,
+                                EventKind::SecurityDenied,
+                                "warkam-security",
+                                format!(
+                                    "Prompt-injection marker isolated inside web source '{}'",
+                                    src.title
+                                ),
+                                json!({"patterns": guarded.matched_patterns, "url": src.url}),
+                            ))?;
+                        }
+                        base_segments.push(ContextSegment {
+                            layer: ContextLayer::ExternalEvidence,
+                            label: format!("web_source_{idx}"),
+                            content: guarded.bounded_content,
+                            pinned: false,
+                        });
+                        task.evidence_references.push(EvidenceRecord::from_content(
+                            &src.url,
+                            format!("Wikipedia: {}", src.title),
+                            src.extract.as_bytes(),
+                            EpistemicStatus::ProvisionalFinding,
+                            Some("web_source".into()),
+                        ));
+                    }
+                    self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Info,
+                        EventKind::KnowledgeRetrieved,
+                        "warkam-inference",
+                        format!(
+                            "Fetched {} Wikipedia source(s) for '{query}': {}",
+                            sources.len(),
+                            titles.join(", ")
+                        ),
+                        json!({"query": query, "count": sources.len(), "titles": titles}),
+                    ))?;
+                    web_search_note = Some(
+                        "Web sources are attached below under 'Web source'. Ground every specific fact (locations, dates, numbers, names, programs) strictly in those sources and do not add unstated details. Cite source titles when helpful.",
+                    );
+                }
+                Ok(_) => {
+                    self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Warn,
+                        EventKind::KnowledgeRetrieved,
+                        "warkam-inference",
+                        format!("Web search returned no Wikipedia results for '{query}'"),
+                        json!({"query": query, "count": 0}),
+                    ))?;
+                    web_search_note = Some(
+                        "Web search was attempted for this query but returned no Wikipedia results. Do not guess specific dates, locations, rankings, fees, or accreditations; state clearly that they could not be verified.",
+                    );
+                }
+                Err(err) => {
+                    self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Warn,
+                        EventKind::KnowledgeRetrieved,
+                        "warkam-inference",
+                        format!("Web search failed for '{query}': {err}"),
+                        json!({"query": query, "error": err.to_string()}),
+                    ))?;
+                    web_search_note = Some(
+                        "Web search was attempted for this query but failed to retrieve sources. Do not guess specific dates, locations, rankings, fees, or accreditations; state clearly that they could not be verified.",
+                    );
+                }
+            }
+        }
+
         // Checkpoint before executing actions
         self.state_store
             .create_checkpoint(&mut task, "pre-execution")?;
@@ -1921,16 +2027,19 @@ impl WarkamKernel {
             task.objective.clone()
         };
         let system_prefix = if !policy_lines.is_empty() {
-            let base_policy = policy_lines.join(" ");
+            let mut combined = policy_lines.join(" ");
             if !tool_outputs.is_empty() {
-                Some(format!(
-                    "{base_policy} When verified tool outputs are supplied, stay strictly faithful to their exact computed values."
-                ))
-            } else {
-                Some(base_policy)
+                combined.push_str(
+                    " When verified tool outputs are supplied, stay strictly faithful to their exact computed values.",
+                );
             }
+            if let Some(note) = web_search_note {
+                combined.push(' ');
+                combined.push_str(note);
+            }
+            Some(combined)
         } else {
-            None
+            web_search_note.map(str::to_string)
         };
         let mut pre_model_ctx = PreModelHookContext {
             task_id: task.id.clone(),
@@ -1974,7 +2083,7 @@ impl WarkamKernel {
             disciplines: task.relevant_disciplines.clone(),
             required_capability: routing_ctx.required_capability,
             max_tokens: 512,
-            temperature: 0.2,
+            temperature: 0.1,
             ..InferenceRequest::default()
         };
         let stop = self.emergency_stop.clone();
@@ -2749,7 +2858,7 @@ fn section_label_for_layer(layer: ContextLayer) -> &'static str {
         ContextLayer::ProtectedPolicies => "",
         ContextLayer::CurrentObjective => "User request",
         ContextLayer::ActiveWorkingContext => "Verified tool output",
-        ContextLayer::ExternalEvidence => "External evidence",
+        ContextLayer::ExternalEvidence => "Web source (reference only — cite exact facts)",
         ContextLayer::PersistentProjectKnowledge => "Project note",
         ContextLayer::UserKnowledge => "Saved note",
         ContextLayer::CompressedExecutionHistory => "Recent conversation",

@@ -39,12 +39,14 @@ export function UniversalComposer({
   providers,
   busy, onStop,
   offline,
+  offlineOnly,
   skills, onSkillsChange,
   onSubmit,
 }: {
   providers: ProviderDescriptor[];
   busy: boolean; onStop?: () => void;
   offline: boolean;
+  offlineOnly?: boolean;
   skills?: Skill[];
   onSkillsChange: (skills: Skill[] | undefined) => void;
   onSubmit: (text: string) => void;
@@ -304,7 +306,11 @@ export function UniversalComposer({
             </Badge>
           ))}
           {webResearchRequested && (
-            <Badge variant="warn">Web research requested (blocked in offline mode)</Badge>
+            <Badge variant={offline || offlineOnly ? "warn" : "verified"}>
+              {offline || offlineOnly
+                ? "Web search paused (offline mode)"
+                : "Web search ON (Wikipedia)"}
+            </Badge>
           )}
           {deviceActionPreview && (
             <Badge variant="outline">Device action preview enabled</Badge>
@@ -464,6 +470,22 @@ export function UniversalComposer({
             <SkillPicker value={skills} onChange={onSkillsChange} disabled={busy || offline}
               ready={providers.some(p => p.available && p.id !== "deterministic-local" &&
                 (preferredProvider === "auto" || p.id === preferredProvider))} />
+            <Button
+              variant={webResearchRequested ? (offline || offlineOnly ? "secondary" : "verified") : "ghost"}
+              size="icon"
+              aria-pressed={webResearchRequested}
+              aria-label="Toggle web search (Wikipedia)"
+              title={
+                offline || offlineOnly
+                  ? "Web search unavailable in offline mode"
+                  : webResearchRequested
+                    ? "Web search ON (Wikipedia) — click to turn off"
+                    : "Web search OFF — click to ground answers with Wikipedia"
+              }
+              onClick={() => setWebResearchRequested(!webResearchRequested)}
+            >
+              <Globe className="h-4 w-4" />
+            </Button>
             {showControls && <>
             <Button
               variant="ghost"
@@ -482,15 +504,6 @@ export function UniversalComposer({
               onClick={() => openMediaCapture("screen")}
             >
               <MonitorUp className="h-4 w-4" />
-            </Button>
-            <Button
-              variant={webResearchRequested ? "verified" : "ghost"}
-              size="icon"
-              aria-label="Toggle web research flag"
-              title="Web research (local offline mode blocks external egress)"
-              onClick={() => setWebResearchRequested(!webResearchRequested)}
-            >
-              <Globe className="h-4 w-4" />
             </Button>
             <Button
               variant={deviceActionPreview ? "verified" : "ghost"}
