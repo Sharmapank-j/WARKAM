@@ -1978,12 +1978,13 @@ impl WarkamKernel {
             } else {
                 None
             };
-            let skills = crate::skills::SkillPlan::compose(
+            let skills = crate::skills::SkillPlan::for_input(
                 &task.objective,
                 request.skills.as_deref(),
                 effective_profile,
                 effective_context_budget.saturating_sub(infer_req.prompt.len()),
                 blocked,
+                visual,
             );
             let mut notes = Vec::new();
             let local = routing_ctx.require_local_only
@@ -2105,7 +2106,12 @@ impl WarkamKernel {
                 infer_req.generation.preview = None;
             }
             self.record_call(&mut task, "Synthesis", &route.selected_model)?;
-            self.gateway.infer_routed(&routing_ctx, &infer_req).await
+            let output = self.gateway.infer_routed(&routing_ctx, &infer_req).await?;
+            if !output.1.is_deterministic {
+                task.inference_config.applied_skills =
+                    skills.steps.iter().map(|s| s.name.to_owned()).collect();
+            }
+            Ok(output)
         };
         let result = tokio::select! {
             biased;

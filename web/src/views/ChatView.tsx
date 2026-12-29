@@ -688,6 +688,17 @@ export function ChatView({
                     <SafeProse content={turn.text} />
                   </div>
 
+                  {!!o?.task.inference_config.applied_skills?.length && (
+                    <button
+                      type="button"
+                      aria-label="Applied skills"
+                      title="View skill plan in Observer"
+                      className="block max-w-full text-left text-xs leading-5 text-muted hover:text-accent"
+                      onClick={() => { setSelectedTaskId(o.task.id); setActiveView("observer"); }}
+                    >
+                      Skills · {o.task.inference_config.applied_skills.join(" → ")}
+                    </button>
+                  )}
                   {o && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       {showElevatedStatus && (

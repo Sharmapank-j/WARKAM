@@ -4,7 +4,7 @@ The built-in catalogue contains 50 model guides. Each guide describes a specific
 
 ## Use a skill
 
-Select a language model, open **Skills** in the chat composer, then choose **Auto**, **Off**, a bundle or up to four individual guides. The choice applies once. For example, **Fix a bug** combines code review, debugging and test design. Supply the code and observed failure in the message. **Study from images** requires an image and a vision-capable provider.
+With a language model ready, send a message normally. WARKAM automatically applies matching guides. For example, “My app keeps crashing” selects debugging and test design when space permits. Select the skills below a reply to inspect the plan in Observer. To override Auto for one message, open **Skills** and choose **Off**, a bundle or up to four guides. For example, **Fix a bug** combines code review, debugging and test design. Supply the code and observed failure in the message. **Study from images** requires an image and a vision-capable provider.
 
 The Observer's execution trace lists the plan, the instruction size for synthesis and any limit that applied. A plan records intended guidance. It does not certify the result or grant access to any tool.
 
@@ -26,7 +26,7 @@ The HTTP API returns IDs, names and stages at `GET /api/skills`. On `POST /api/t
 
 ## How orchestration works
 
-- Auto matches whole English words and phrases in the first 4,096 characters of the current objective, stopping at the chat attachment marker. It skips chat history and retrieved documents. Longer matches take priority. Manual order determines priority when capacity is limited.
+- Auto checks skill names, English phrases and combinations of actions and subjects in the first 4,096 characters of the current objective, stopping at the chat attachment marker. It skips chat history and retrieved documents. Image inputs suggest transcription for reading tasks or visual interpretation otherwise. Explicit phrase matches rank above inferred skills and optional companion checks. Manual order determines priority when capacity is limited.
 - The runtime admits up to four guides on balanced and high-capacity profiles, two on constrained devices and one on critical devices. It stops before the next guide would exceed remaining prompt space. Empty matches, policy blocks and deterministic routing add zero guide bytes.
 - Admitted guides run in Plan → Analyze → Create → Verify order, preserving priority within each stage. When the existing reviewer budget allows, each review slot gets one distinct guide as its focus. The final model receives the ordered guidance and any provisional reviewer notes. A one-call task combines all admitted steps in one prompt.
 - Each request owns its plan and prompt. Completion, cancellation and error paths drop those allocations. No skill starts an idle worker, downloads weights or reserves a model. The underlying provider controls model residency. Event records retain selection metadata.

@@ -104,6 +104,8 @@ def run_checks():
     single = {"objective": "Review this code and write tests", "max_inference_calls": 1,
               "preferred_provider": "ollama-local"}
     for options, expected in [({}, ["code-review", "test-design"]),
+                              ({"objective": "My app keeps crashing"}, ["debug", "test-design"]),
+                              ({"objective": "Write a short formal email"}, ["email"]),
                               ({"skills": ["quiz", "extract"]}, ["extract", "quiz"]),
                               ({"skills": []}, []), ({"objective": "Hello"}, [])]:
         before = len(prompts)
@@ -113,6 +115,8 @@ def run_checks():
         selected = [s["id"] for s in plan["steps"]]
         assert selected == expected or (plan["reason"] == "resource_limit" and
                                         len(selected) == 1 and selected[0] in expected), plan
+        applied = run["task"]["inference_config"].get("applied_skills", [])
+        assert applied == [s["name"] for s in plan["steps"]]
         assert ("Task guidance only." in prompts[-1]) == bool(expected)
         assert ("Trace changed paths" in prompts[-1]) == ("code-review" in selected)
         assert ("plausible distractors" in prompts[-1]) == ("quiz" in selected)
@@ -197,6 +201,10 @@ def run_checks():
     call("tasks", dict(image_req, preferred_provider="pocketnpu"), 400)
     image_result = call("tasks",image_req)
     assert seen_images == [[png]] and png not in json.dumps(image_result)
+    assert image_result["task"]["inference_config"]["applied_skills"] == ["Visual interpretation"]
+    read_image = call("tasks", dict(image_req, objective="Read this and make flash cards"))
+    assert "Image transcription" in read_image["task"]["inference_config"]["applied_skills"]
+    assert "Read visible content" in prompts[-1]
     assert png not in json.dumps(call("conversations"))
     print("PASS image transport, capability checks, bad image rejection and history exclusion")
     stream_id = call("tasks",dict(req, objective="live-answers", async_run=True, preview=True),202)["task_id"]

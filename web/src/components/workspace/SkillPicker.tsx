@@ -53,8 +53,8 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
         <DialogHeader className="mb-0">
           <DialogTitle>Skills for this message</DialogTitle>
           <DialogDescription>
-            Auto matches your request. Choose up to {limit} guides to combine, or turn them off.
-            Your next message resets to Auto.
+            WARKAM automatically applies relevant skills. You can override Auto for one message
+            by choosing up to {limit} guides or switching them off.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-1.5">

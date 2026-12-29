@@ -41,14 +41,18 @@ pub fn validate(ids: &[String]) -> Result<()> {
 }
 
 // Match whole phrases in the current request only, never retrieved history or attachment bodies.
-fn candidates(objective: &str, requested: Option<&[String]>) -> Vec<&'static Skill> {
+fn candidates(
+    objective: &str,
+    requested: Option<&[String]>,
+    has_images: bool,
+) -> Vec<&'static Skill> {
     if let Some(ids) = requested {
         return ids
             .iter()
             .filter_map(|id| CATALOG.iter().find(|s| s.id == id))
             .collect();
     }
-    // Both sentinel spaces make the boundary checks safe for nonempty ASCII triggers.
+    // Bound and normalize the input once, then reuse it across the catalogue.
     let mut query = String::from(" ");
     for c in objective.chars().take(4096) {
         if c.is_alphanumeric() {
@@ -58,20 +62,69 @@ fn candidates(objective: &str, requested: Option<&[String]>) -> Vec<&'static Ski
         }
     }
     query.push(' ');
+    let has = |phrase: &str| {
+        query.match_indices(phrase).any(|(i, matched)| {
+            let before = &query[..i];
+            before.ends_with(' ')
+                && query.as_bytes()[i + matched.len()] == b' '
+                && !["not ", "don t ", "no ", "without ", "skip "]
+                    .iter()
+                    .any(|negative| before.ends_with(negative))
+        })
+    };
+    let any = |terms: &str| terms.split('|').any(has);
+    let fixing = any("fix|repair|resolve|debug");
+    let code = any("code|function|script|codebase|patch|program|repository|repo");
+    let writing = any("create|write|make|build|draft|prepare|generate|compose");
+    let review = any("check|review|inspect|audit|assess");
+    let transcribe = any("extract|transcribe|ocr|copy|handwriting|read|text from|image to text");
+    let bug = any("keeps crashing|keeps failing|app crashes|stack trace|traceback")
+        || (fixing && (code || any("bug|error|crash|issue in the app|build")));
+    let skip_tests = [
+        "no tests",
+        "without tests",
+        "skip tests",
+        "not write tests",
+        "don t write tests",
+    ]
+    .iter()
+    .any(|phrase| query.contains(phrase));
     let mut matches = Vec::new();
     for skill in CATALOG {
-        let score = skill
+        // Direct requests take precedence over inferred companion skills.
+        let direct = skill
             .triggers
             .split('|')
-            .filter(|phrase| {
-                query.match_indices(*phrase).any(|(i, matched)| {
-                    query.as_bytes()[i - 1] == b' ' && query.as_bytes()[i + matched.len()] == b' '
-                })
-            })
+            .filter(|p| has(p))
             .map(str::len)
             .max();
-        if let Some(score) = score {
-            matches.push((score, skill));
+        let inferred = match skill.id {
+            "debug" => bug,
+            "code-review" => review && code,
+            "coding" => writing && any("function|script|program|app|component"),
+            "ui-design" => any("design|improve|fix|build") && any("ui|ux|interface|layout"),
+            "email" => writing && any("email|mail|reply"),
+            "report" => writing && any("report|brief"),
+            "study-notes" => writing && any("notes|revision sheet"),
+            "quiz" => writing && any("questions|quizzes"),
+            "legal" => review && any("contract|agreement|lease"),
+            "data" => any("analyse|analyze|explore") && any("dataset|data|csv|trends"),
+            "charts" => writing && any("chart|graph|charts|graphs"),
+            "roadmap" => writing && any("plan|timeline"),
+            "performance" => any("optimize|optimise|speed up") && code,
+            "ocr" => has_images && transcribe,
+            "visual" => has_images && !transcribe,
+            _ => false,
+        };
+        let companion = match skill.id {
+            "test-design" => bug && !skip_tests,
+            "data" => any("bar chart|line chart|pie chart") && any("csv|dataset"),
+            _ => false,
+        };
+        if let Some(length) = direct {
+            matches.push((length + 2, skill));
+        } else if inferred || companion {
+            matches.push((if inferred { 2 } else { 1 }, skill));
         }
     }
     matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
@@ -95,6 +148,17 @@ impl SkillPlan {
         profile: ResourceProfile,
         available: usize,
         blocked: Option<&'static str>,
+    ) -> Self {
+        Self::for_input(objective, requested, profile, available, blocked, false)
+    }
+
+    pub fn for_input(
+        objective: &str,
+        requested: Option<&[String]>,
+        profile: ResourceProfile,
+        available: usize,
+        blocked: Option<&'static str>,
+        visual: bool,
     ) -> Self {
         let mode = match requested {
             None => "auto",
@@ -122,7 +186,7 @@ impl SkillPlan {
         };
         let mut used = INTRO.len();
         let intent = objective.split("[Attached ").next().unwrap_or_default();
-        for skill in candidates(intent, requested) {
+        for skill in candidates(intent, requested, visual) {
             if plan.steps.len() == limit {
                 plan.reason = "resource_limit";
                 break;
@@ -167,12 +231,33 @@ mod tests {
         assert_eq!(CATALOG.len(), 50);
         for s in CATALOG {
             assert_eq!(CATALOG.iter().filter(|x| x.id == s.id).count(), 1);
+            let named = candidates(s.name, None, false);
+            assert!(named.iter().any(|x| x.id == s.id));
             assert!(!s.guide.is_empty());
             for phrase in s.triggers.split('|') {
                 assert!(!phrase.is_empty() && phrase.trim() == phrase);
-                assert!(candidates(phrase, None).iter().any(|x| x.id == s.id));
+                let found = candidates(phrase, None, false);
+                assert!(found.iter().any(|x| x.id == s.id));
             }
         }
+    }
+
+    #[test]
+    fn auto_combines_intent_and_input_without_manual_selection() {
+        let auto = |text, images| {
+            let plan = SkillPlan::for_input(text, None, Balanced, 4096, None, images);
+            plan.steps.into_iter().map(|s| s.id).collect::<Vec<_>>()
+        };
+        assert_eq!(auto("My app keeps crashing", false), ["debug", "test-design"]);
+        assert_eq!(auto("Fix my code without tests", false), ["debug"]);
+        assert_eq!(auto("Write a short formal email", false), ["email"]);
+        assert_eq!(auto("What is shown here?", true), ["visual"]);
+        assert_eq!(auto("Read this and make flash cards", true), ["ocr", "quiz"]);
+        assert_eq!(auto("Read this and make flash cards", false), ["quiz"]);
+        assert!(auto("Don't translate this", false).is_empty());
+        assert!(auto("Hello [Attached File: debug.rs] write tests", false).is_empty());
+        let off = SkillPlan::for_input("read this", Some(&[]), Balanced, 4096, None, true);
+        assert!(off.steps.is_empty());
     }
 
     #[test]

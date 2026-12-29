@@ -286,6 +286,7 @@ export interface UniversalTaskContract {
     mode?: string;
     selected_provider?: string | null;
     selected_model?: string | null;
+    applied_skills?: string[];
   };
   evidence_references: EvidenceRecord[];
   resource_availability: ResourceSnapshot | null;

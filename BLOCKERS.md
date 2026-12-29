@@ -2,7 +2,7 @@
 
 ## v0.2 foundation · Unreleased
 
-Skill routing currently uses English phrase matches and manual selection. The built-in guides need real-model quality evaluation. The selection trace does not verify that a model followed each step. External skill execution and automatic learned-skill activation remain unavailable.
+Automatic skill selection uses English phrases, action and subject combinations and image presence. Ambiguous phrasing, negation and non-English requests can still lead to missed or unwanted matches. The built-in guides need real-model quality evaluation. The selection trace does not verify that a model followed each step. External skill execution and automatic learned-skill activation remain unavailable.
 
 A model’s own context limit and device memory can still restrict output. Window sizing uses a byte-based estimate. Synthetic GGUF checks establish execution and streaming only.
 
