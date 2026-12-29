@@ -119,6 +119,12 @@ function inferAutoLayout(text: string): "conversational" | "professional" | "adv
   return "conversational";
 }
 
+function isImageGenerationRequest(text: string): boolean {
+  const l = text.trim().toLowerCase();
+  if (/^(how|why|what|explain|can you explain|tell me about)\b/.test(l)) return false;
+  return /\b(generate|create|draw|make|render|paint|sketch|produce|design)\b.{0,40}\b(image|picture|photo|illustration|artwork|graphic|icon|logo|wallpaper|poster|drawing|pic)\b/.test(l);
+}
+
 export function ChatView({
   status,
   online,
@@ -212,6 +218,12 @@ export function ChatView({
     queryFn: warkamApi.automation,
     staleTime: 0,
     refetchOnMount: "always",
+  });
+
+  const imageCfgQuery = useQuery({
+    queryKey: ["image-config"],
+    queryFn: warkamApi.imageConfig,
+    staleTime: 15_000,
   });
 
   const refetchProfile = userProfileQuery.refetch;
@@ -350,6 +362,9 @@ export function ChatView({
       if (nextLayout !== "conversational") setWorkspaceLayout(nextLayout);
     }
 
+    const isImgGen = images.length === 0 && isImageGenerationRequest(rawText);
+    const rasterReady = Boolean(imageCfgQuery.data?.backend?.available);
+
     const userId = `u_${Date.now()}`;
     const assistantId = `a_${Date.now()}`;
     addTurn({
@@ -366,13 +381,41 @@ export function ChatView({
       text: "",
       createdAt: new Date().toISOString(),
       pending: true,
+      svgFallback: isImgGen && !rasterReady,
     });
 
     setSkills(undefined);
     stopMut.reset();
+
+    if (isImgGen && rasterReady) {
+      void warkamApi
+        .generateImage({ prompt: rawText, size: "512x512" })
+        .then((img) => {
+          if (useWarkamStore.getState().attachments === attachments) clearAttachments();
+          replaceTurn(assistantId, {
+            pending: false,
+            text: img.revised_prompt ? img.revised_prompt : "Generated image:",
+            generatedImage: img,
+          });
+        })
+        .catch((err: Error) =>
+          replaceTurn(assistantId, {
+            pending: false,
+            error: err.message,
+            errorStatus: err instanceof ApiError ? err.status : undefined,
+          })
+        );
+      return;
+    }
+
+    const svgHint =
+      isImgGen && !rasterReady
+        ? "\n\nNo raster image-generation backend is configured yet. Briefly state that in one short sentence and IMMEDIATELY output a complete, compact, self-contained fenced ```svg``` artwork (under 12 lines, 4–7 simple colorful shapes/polygons/circles, explicit width, height, and viewBox; skip long multi-stop gradients so it finishes cleanly) right now. Do NOT just ask permission or tell me to use Python/Pillow."
+        : "";
+
     void runMutation.mutateAsync(
       {
-        objective: promptText,
+        objective: `${promptText}${svgHint}`,
         skills: skills?.map(s => s.id),
         images: images.length ? images : undefined,
         intelligence_depth: intelligenceDepth,
@@ -842,16 +885,52 @@ export function ChatView({
                   className="mt-0.5 h-6 w-6 shrink-0 object-contain"
                 />
                 <div className="min-w-0 flex-1 space-y-2.5">
-                  <div className="text-[14.5px] leading-[1.68] text-text">
-                    <SafeProse
-                      content={turn.text}
-                      onOpenInStudio={(code, lang) => {
-                        setStudioCode(code);
-                        useWarkamStore.getState().setStudioLanguage(lang);
-                        setActiveView("studio");
-                      }}
-                    />
-                  </div>
+                  {turn.generatedImage ? (
+                    <div className="space-y-2">
+                      {turn.text && (
+                        <div className="text-[14px] text-muted">{turn.text}</div>
+                      )}
+                      <img
+                        src={`data:${turn.generatedImage.mime_type};base64,${turn.generatedImage.image_base64}`}
+                        alt={turn.text || "Generated raster image"}
+                        className="max-h-96 rounded-xl border border-border bg-bg"
+                      />
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted">
+                        <span>
+                          {turn.generatedImage.provider} · {turn.generatedImage.model} ·{" "}
+                          {turn.generatedImage.latency_ms}ms
+                        </span>
+                        <a
+                          download="warkam-generated.png"
+                          href={`data:${turn.generatedImage.mime_type};base64,${turn.generatedImage.image_base64}`}
+                          className="text-accent hover:underline"
+                        >
+                          Download
+                        </a>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-[14.5px] leading-[1.68] text-text">
+                      <SafeProse
+                        content={turn.text}
+                        onOpenInStudio={(code, lang) => {
+                          setStudioCode(code);
+                          useWarkamStore.getState().setStudioLanguage(lang);
+                          setActiveView("studio");
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {turn.svgFallback && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveView("models")}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-surface/70 px-2.5 py-1 text-[11px] text-muted transition-colors hover:border-accent/40 hover:text-accent"
+                    >
+                      <span>Vector SVG preview · Configure a raster image backend in Models</span>
+                    </button>
+                  )}
 
                   {!!o?.task.inference_config.applied_skills?.length && (
                     <button

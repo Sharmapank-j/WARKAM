@@ -33,6 +33,15 @@ export interface ChatTurn {
   error?: string;
   errorStatus?: number;
   outcome?: TaskOutcome;
+  generatedImage?: {
+    mime_type: string;
+    image_base64: string;
+    provider: string;
+    model: string;
+    latency_ms: number;
+    revised_prompt?: string | null;
+  };
+  svgFallback?: boolean;
   attachments?: Array<{ name: string; size: number; kind: string }>;
   meta?: {
     depth: IntelligenceDepth;
@@ -764,7 +773,10 @@ export const useWarkamStore = create<WarkamState>()(
         projects: s.projects,
         selectedProjectId: s.selectedProjectId,
         savedSessions: s.savedSessions.map(session => ({
-          ...session, turns:session.turns.filter(t => !t.pending || !!t.runId)
+          ...session,
+          turns: session.turns
+            .filter(t => !t.pending || !!t.runId)
+            .map(t => t.generatedImage ? { ...t, generatedImage: undefined, text: t.text || "[Generated raster image — transient, not persisted in browser storage]" } : t),
         })),
         studioCode: s.studioCode,
         studioLanguage: s.studioLanguage,
