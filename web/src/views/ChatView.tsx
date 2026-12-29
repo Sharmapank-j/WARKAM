@@ -410,7 +410,7 @@ export function ChatView({
 
     const svgHint =
       isImgGen && !rasterReady
-        ? "\n\nNo raster image-generation backend is configured yet. Briefly state that in one short sentence and IMMEDIATELY output a complete, compact, self-contained fenced ```svg``` artwork (under 12 lines, 4–7 simple colorful shapes/polygons/circles, explicit width, height, and viewBox; skip long multi-stop gradients so it finishes cleanly) right now. Do NOT just ask permission or tell me to use Python/Pillow."
+        ? "\n\nNo raster image-generation backend is configured yet. Briefly state that in one short sentence and IMMEDIATELY output a complete, compact, self-contained fenced ```svg``` artwork (under 12 lines, 4–7 simple colorful shapes/polygons/circles, explicit width, height, and viewBox; skip long multi-stop gradients so it finishes cleanly) right now. Output the SVG directly without asking first or suggesting Python/Pillow."
         : "";
 
     void runMutation.mutateAsync(
