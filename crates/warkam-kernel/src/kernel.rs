@@ -1329,9 +1329,15 @@ impl WarkamKernel {
             .cloned()
             .collect();
 
-        let reused_exp = self
-            .experiences
-            .find_reusable(&task.objective, &task.relevant_disciplines);
+        let instruction = crate::chat_tools::user_instruction(&request.objective);
+        let supervised = task.domain_policy.requires_human_oversight()
+            || task.risk_classification >= warkam_core::RiskLevel::High;
+        let reused_exp = if supervised || instruction.is_empty() {
+            None
+        } else {
+            self.experiences
+                .find_reusable(instruction, &task.relevant_disciplines)
+        };
         let reused_exp_id = reused_exp.as_ref().map(|e| e.id.to_string());
         if let Some(exp) = &reused_exp {
             task.validated_experience.push(exp.id.clone());
@@ -1591,7 +1597,6 @@ impl WarkamKernel {
 
         // Execute deterministic chat intent tools (cross-chat search, hardware/device telemetry,
         // profile read/update, memory save/search, workspace files, automation, CDP browse).
-        let instruction = crate::chat_tools::user_instruction(&request.objective);
         let chat_web_allowed = request.web_research
             && !instruction.is_empty()
             && request.mode != OperatingMode::Offline
@@ -1605,6 +1610,7 @@ impl WarkamKernel {
             for call in intent_calls {
                 control.check()?;
                 self.emergency_stop.check("chat intent")?;
+                CognitiveBudgetOptimizer::check_tool_budget(&mut task.budget)?;
                 self.emit(ExecutionEvent::new(
                     Some(task.id.clone()),
                     EventSeverity::Info,
@@ -1683,6 +1689,7 @@ impl WarkamKernel {
         if !casual_greeting && chat_web_allowed {
             control.check()?;
             self.emergency_stop.check("web research")?;
+            CognitiveBudgetOptimizer::check_tool_budget(&mut task.budget)?;
             let query = warkam_inference::build_search_query(instruction, "");
             let fallback = instruction;
             let provider =
@@ -2242,6 +2249,7 @@ impl WarkamKernel {
         let cloud_allowed = self.config.allow_cloud_inference
             && !self.config.offline_only
             && !self.config.privacy_strict
+            && !supervised
             && request.mode != OperatingMode::Offline
             && remaining_usd.is_finite()
             && remaining_usd > 0.0
@@ -2559,6 +2567,7 @@ impl WarkamKernel {
             infer_req.generation = request.generation.clone();
             if !safety_gate_passed
                 || blocked_reason.is_some()
+                || supervised
                 || compiled.risk.level >= warkam_core::RiskLevel::High
             {
                 infer_req.generation.preview = None;
@@ -2893,7 +2902,11 @@ impl WarkamKernel {
         let exp = ExperienceRecord {
             id: warkam_core::ExperienceId::new(),
             task_id: task.id.clone(),
-            objective_pattern: task.objective.clone(),
+            objective_pattern: if supervised {
+                String::new()
+            } else {
+                instruction.chars().take(512).collect()
+            },
             disciplines: task.relevant_disciplines.clone(),
             strategy_summary: format!(
                 "disciplines={:?}, provider={}",
@@ -2903,7 +2916,7 @@ impl WarkamKernel {
                 .iter()
                 .map(|t| t.capability_id.clone())
                 .collect(),
-            succeeded: proof.status == CompletionStatus::VerifiedComplete,
+            succeeded: !supervised && proof.status == CompletionStatus::VerifiedComplete,
             observer_score: grading.aggregate_score,
             failure_lesson: if proof.status != CompletionStatus::VerifiedComplete {
                 Some(proof.summary.clone())

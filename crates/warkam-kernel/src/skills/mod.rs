@@ -56,7 +56,9 @@ fn candidates(
     let mut query = String::from(" ");
     for c in objective.chars().take(4096) {
         // Devanagari vowel signs, nukta, nasal marks and virama belong to the word.
-        if c.is_alphanumeric() || matches!(c, '\u{0900}'..='\u{0903}' | '\u{093a}'..='\u{094f}' | '\u{0951}'..='\u{0957}' | '\u{0962}'..='\u{0963}') {
+        if c.is_alphanumeric()
+            || matches!(c, '\u{0900}'..='\u{0903}' | '\u{093a}'..='\u{094f}' | '\u{0951}'..='\u{0957}' | '\u{0962}'..='\u{0963}')
+        {
             query.push(c.to_ascii_lowercase());
         } else if !query.ends_with(' ') {
             query.push(' ');

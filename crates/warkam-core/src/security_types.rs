@@ -119,6 +119,9 @@ impl DomainPolicyKind {
     }
 
     pub fn requires_human_oversight(&self) -> bool {
-        matches!(self, Self::Medicine | Self::Cybersecurity | Self::Robotics)
+        matches!(
+            self,
+            Self::Medicine | Self::Finance | Self::Law | Self::Cybersecurity | Self::Robotics
+        )
     }
 }

@@ -456,10 +456,38 @@ fn same_origin(req: &Request) -> bool {
         .is_none_or(|v| v == "same-origin" || v == "none")
 }
 
+fn authenticated(req: &Request, token: &str) -> bool {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let Some(value) = req.headers().get(header::AUTHORIZATION) else {
+        return false;
+    };
+    let Ok(value) = value.to_str() else {
+        return false;
+    };
+    if let Some(raw) = value.strip_prefix("Bearer ") {
+        return raw == token;
+    }
+    if let Some(raw) = value.strip_prefix("Basic ") {
+        return STANDARD
+            .decode(raw)
+            .is_ok_and(|bytes| bytes == format!("warkam:{token}").as_bytes());
+    }
+    false
+}
+
 async fn security_headers_middleware(req: Request, next: Next) -> Response {
     let api = req.uri().path().starts_with("/api/");
     if api && !same_origin(&req) {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Ok(token) = std::env::var("WARKAM_API_TOKEN") {
+        if token.trim().is_empty() || !authenticated(&req, &token) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Basic realm=\"WARKAM\"")],
+            )
+                .into_response();
+        }
     }
     let mut resp = next.run(req).await;
     if api {
@@ -1610,4 +1638,21 @@ async fn load_local_model(
     kernel.gateway.set_local_model(adapter);
     kernel.config.ollama_model = Some(input.name.clone());
     Ok((StatusCode::OK, Json(json!({ "model": input.name }))))
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+
+    #[test]
+    fn optional_local_login_accepts_only_matching_credentials() {
+        let mut req = Request::new(axum::body::Body::empty());
+        assert!(!authenticated(&req, "test"));
+        for value in ["Bearer test", "Basic d2Fya2FtOnRlc3Q="] {
+            req.headers_mut()
+                .insert(header::AUTHORIZATION, HeaderValue::from_static(value));
+            assert!(authenticated(&req, "test"));
+            assert!(!authenticated(&req, "different"));
+        }
+    }
 }

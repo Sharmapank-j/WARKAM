@@ -66,18 +66,20 @@ impl ExperienceStore {
 
         let mut best: Option<(usize, usize)> = None;
         for (idx, r) in self.records.iter().enumerate() {
-            if !r.succeeded || r.observer_score < 0.7 {
+            if !r.succeeded || !(0.7..=1.0).contains(&r.observer_score) {
                 continue;
             }
             let hay = r.objective_pattern.to_lowercase();
-            let term_hits = terms.iter().filter(|t| hay.contains(t.as_str())).count();
+            let tokens: HashSet<_> = hay.split(|c: char| !c.is_alphanumeric()).collect();
+            let term_hits = terms.iter().filter(|t| tokens.contains(t.as_str())).count();
             let disc_hits = r
                 .disciplines
                 .iter()
                 .filter(|d| disc_lower.contains(&d.to_lowercase()))
                 .count();
             let score = term_hits * 2 + disc_hits;
-            if term_hits >= 1 && score >= 2 {
+            // A common verb, substring or unrelated discipline cannot authorize reuse.
+            if disc_hits > 0 && (term_hits >= 2 || hay == objective.to_lowercase()) {
                 match best {
                     Some((_, bs)) if score <= bs => {}
                     _ => best = Some((idx, score)),
@@ -86,10 +88,13 @@ impl ExperienceStore {
         }
 
         let (idx, _) = best?;
-        self.records[idx].reuse_count += 1;
-        let cloned = self.records[idx].clone();
-        let _ = self.persist();
-        Some(cloned)
+        let previous = self.records[idx].reuse_count;
+        self.records[idx].reuse_count = previous.saturating_add(1);
+        if self.persist().is_err() {
+            self.records[idx].reuse_count = previous;
+            return None;
+        }
+        Some(self.records[idx].clone())
     }
 
     pub fn failure_lessons(&self) -> Vec<&ExperienceRecord> {
@@ -149,7 +154,7 @@ impl SkillRegistry {
     }
 
     pub fn promote_from_experience(&mut self, exp: &ExperienceRecord) -> Result<SkillManifest> {
-        if !exp.succeeded || exp.observer_score < 0.75 {
+        if !exp.succeeded || !(0.75..=1.0).contains(&exp.observer_score) {
             return Err(WarkamError::VerificationFailed(
                 "only verified high-scoring experiences may be promoted to reusable skills"
                     .to_string(),
@@ -178,7 +183,10 @@ impl SkillRegistry {
             promoted_at: Utc::now(),
         };
         self.skills.push(skill.clone());
-        self.persist()?;
+        if let Err(error) = self.persist() {
+            self.skills.pop();
+            return Err(error);
+        }
         Ok(skill)
     }
 
@@ -567,12 +575,23 @@ mod tests {
             ..good.clone()
         };
         exp_store.record(good.clone()).unwrap();
+        assert!(exp_store
+            .find_reusable("battery thermal", &["law".into()])
+            .is_none());
+        assert!(exp_store
+            .find_reusable("battery cost", &["engineering".into()])
+            .is_none());
         let reused = exp_store
             .find_reusable("check battery thermal curve", &["engineering".into()])
             .expect("should match");
         assert_eq!(reused.reuse_count, 1);
 
         let mut skills = SkillRegistry::open(dir.join("skills.json")).unwrap();
+        let invalid = ExperienceRecord {
+            observer_score: f64::NAN,
+            ..good.clone()
+        };
+        assert!(skills.promote_from_experience(&invalid).is_err());
         assert!(skills.promote_from_experience(&low).is_err());
         assert!(skills.promote_from_experience(&too_many_tools).is_err());
         let promoted = skills.promote_from_experience(&good).unwrap();

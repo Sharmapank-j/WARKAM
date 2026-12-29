@@ -1248,6 +1248,13 @@ export function ChatView({
                       Skills · {o.task.inference_config.applied_skills.join(" → ")}
                     </button>
                   )}
+                  {statusVal === "awaiting_authorization" && (
+                    <div role="note" className="rounded-control border border-warn/40 bg-warn/5 px-3 py-2 text-xs leading-5 text-text">
+                      <strong>Review required.</strong> Check the evidence with a qualified reviewer before acting.
+                      <button type="button" className="ml-2 underline underline-offset-2"
+                        onClick={() => setInspectorTurnId(turn.id)}>Inspect evidence</button>
+                    </div>
+                  )}
                   {o && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       {showElevatedStatus && (

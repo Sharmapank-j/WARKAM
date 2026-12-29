@@ -93,6 +93,19 @@ impl ObjectiveIntelligence {
                     "pharma",
                     "diagnosis",
                     "dosage",
+                    "dose",
+                    "medication",
+                    "prescrib",
+                    "discharge summary",
+                    "diagnose",
+                    "मरीज",
+                    "मरीज़",
+                    "रोगी",
+                    "खुराक",
+                    "इलाज",
+                    "दवा",
+                    "dawai",
+                    "mareez",
                 ],
             ),
             (
@@ -171,6 +184,9 @@ impl ObjectiveIntelligence {
                     "revenue",
                     "risk model",
                     "portfolio",
+                    "investment advice",
+                    "निवेश",
+                    "वित्तीय",
                 ],
             ),
             (
@@ -182,6 +198,8 @@ impl ObjectiveIntelligence {
                     "regulation",
                     "jurisdiction",
                     "liability",
+                    "कानूनी",
+                    "kanooni",
                     "hipaa",
                     "gdpr",
                 ],
@@ -829,6 +847,20 @@ mod tests {
             .find(|n| n.work_unit_id.as_ref() == Some(&prune_target))
             .expect("pruned node present");
         assert_eq!(pruned_node.status, NodeStatus::Skipped);
+    }
+
+    #[test]
+    fn professional_requests_activate_review() {
+        for text in [
+            "मरीज की दवा और खुराक",
+            "Mareez ko dawai",
+            "Draft a discharge summary",
+            "कानूनी समीक्षा",
+            "Investment advice",
+        ] {
+            let profile = ObjectiveIntelligence::analyze(text, &[]);
+            assert!(profile.domain_policy.requires_human_oversight(), "{text}");
+        }
     }
 
     #[test]
