@@ -1,3 +1,4 @@
+<!-- Target develop for contributions. Only this repository’s develop branch may open a promotion PR to main. Keep both branches after merging. -->
 ## Summary
 <!-- Describe what changed and why. Use Conventional Commits format for the PR title. -->
 

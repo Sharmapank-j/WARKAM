@@ -149,9 +149,9 @@ All external GitHub Actions are pinned to 40-character commit SHAs with least-pr
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | PR & push (`main`) | Rust `fmt`, `clippy -D warnings`, locked build/test + `web/` typecheck & Vite build |
+| [`ci.yml`](.github/workflows/ci.yml) | PR & push (`develop`, `main`) | Rust `fmt`, `clippy -D warnings`, locked build/test + `web/` typecheck & Vite build |
 | [`security.yml`](.github/workflows/security.yml) | PR, push, weekly cron | `rustsec/audit-check` + `cargo-deny` advisory/license/ban/source policy |
-| [`integration.yml`](.github/workflows/integration.yml) | PR & push (`main`) | 7-scenario vertical slice test + CLI `demo` + SHA-256 `audit` verification |
+| [`integration.yml`](.github/workflows/integration.yml) | PR & push (`develop`, `main`) | 7-scenario vertical slice test + CLI `demo` + SHA-256 `audit` verification |
 | [`desktop.yml`](.github/workflows/desktop.yml) | `main` push & manual | Ubuntu / Windows / macOS Rust tests + Tauri config JSON + `web/` build check |
 | [`android.yml`](.github/workflows/android.yml) | Android/core/web PRs & manual | Cross-compiles `aarch64-linux-android` binary, builds Kotlin/Compose debug APK & uploads artifact |
 | [`release.yml`](.github/workflows/release.yml) | `v*.*.*` tags & manual | Multi-OS CLI+Server+Web SPA packaging, `SHA256SUMS.txt`, GitHub Release publishing |

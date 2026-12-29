@@ -7,7 +7,7 @@ on:
       - "docs/**"
       - ".github/workflows/**"
   push:
-    branches: ["main"]
+    branches: ["main", "develop"]
 
 permissions:
   contents: read
