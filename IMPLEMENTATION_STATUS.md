@@ -12,6 +12,8 @@ Deep and Maximum Quality allocate sequential reviews. Adaptive teams run only wh
 
 Divided-team multi-agent execution (`SmallGroup`/`BigGroup`/`HugeTeam`), lock-free `EventStreamHub` SSE streaming with `Last-Event-ID` replay, atomic `ArtifactBlackboard` cross-squad conflict detection, `ClosedLoopObserver` mid-flight directive steering, and non-destructive `AdaptiveHarnessCompiler::recompile_delta` are implemented and covered by unit/integration tests while preserving all 7 v0.1 milestone scenarios.
 
+Experimental · PR #25 adds a pure-Rust `wasmi` `0.42.1` WASM sandbox (`POST /api/sandbox/wasm`), `lopdf` `0.36.0` PDF/container metadata ingestion (`POST /api/multimodal/ingest`), OpenAI-compatible `/v1/images/generations` routing (with instant SVG preview fallback when no raster server is active), opt-in Wikipedia/DuckDuckGo/Google CSE web grounding, a localhost Chrome/Edge CDP browser bridge (`POST /api/browser/*`), native multi-turn & project context with `UserKnowledgeProfile` injection, pinned/editable/exportable memory and `GET /api/context/preview`, decode repetition controls + static code checks + 1-retry auto-repair, opt-in zero-execution Python AST checking (`syntax_check.rs`), `InferenceRequest::native_context()` system-prompt preservation, opt-in `WARKAM_LLAMA_NGL` GPU offload for `llama.cpp`, 27 permission-governed chat tool actions (28 names incl. `memory.list`/`memory.search` alias), progressive live SSE step messages, numbered Error Cards, and offline SVG Mindmap/Flowchart/Timeline/Action Checklist blocks.
+
 The Observer allocates up to two sequential specialist reviews for eligible requests. A task with a one-call limit skips optional reviews. The project-scoped trace shows the latest 100 recorded events and task counters. Status is experimental pending independent review. See [the Antigravity handoff](docs/development/ANTIGRAVITY_V0_2.md).
 
 
@@ -36,33 +38,33 @@ Every entry below reflects actual code present in the workspace as of `v0.1.0`. 
 | 8 | Multidisciplinary Fusion | `warkam-cognition` | tested | Shared constraints & cross-domain tension integration |
 | 9 | Intelligent Reasoning Router | `warkam-cognition` | tested | Selects across all 14 `ReasoningStrategy` variants |
 | 10 | Adaptive Execution Graph | `warkam-cognition` | tested | Sequential DAG execution with revision & idempotency keys |
-| 11 | Universal Model Gateway | `warkam-inference` | tested | `ProviderRegistry` seam + descriptor verifier, Deterministic, live-verified Ollama (`qwen2.5:1.5b`), experimental PocketNPU (`Sharmapank-j/pocketnpu` v0.1.1 HTTP/CLI), OpenAI HTTP/1.1 adapter with byte-safe chunk decoding, stubs for native FFI/MLC/mesh |
+| 11 | Universal Model Gateway | `warkam-inference` | tested | `ProviderRegistry` seam + descriptor verifier, Deterministic, live-verified Ollama (`qwen2.5:1.5b`), experimental PocketNPU (`Sharmapank-j/pocketnpu` v0.1.1 HTTP/CLI), `llama.cpp` CLI with `native_context()` system-prompt fix, repetition controls, and opt-in `WARKAM_LLAMA_NGL` GPU offload, OpenAI-compat HTTP/HTTPS adapter (OS-native TLS via system `curl --config -` on desktop/server), opt-in `/v1/images/generations` adapter, stubs for native FFI/MLC/mesh |
 | 12 | Intelligent Inference Router | `warkam-inference` | tested | Tier-aware multi-factor scoring (`Deterministic` vs `SmallLocal`+), privacy, offline, cost=0, VRAM, history |
 | 13 | Universal Capability Graph | `warkam-capabilities` | tested | 10 built-in typed versioned manifests + gap detection |
 | 14 | Capability Acquisition Engine | `warkam-capabilities` | experimental | 10-stage lifecycle state machine; automatic download/synthesis pending |
-| 15 | Universal Tool Engine | `warkam-capabilities` | tested | `ToolProvider` + `WorkspaceSandboxRunner` (`SandboxRunner`) seams, sandboxed fs/sha256/math/json/text/env/flaky tools + MCP JSON-RPC 2.0 stdio server (`warkam mcp-serve`) |
+| 15 | Universal Tool Engine | `warkam-capabilities` | tested | `ToolProvider` + `WorkspaceSandboxRunner` + `WasmSandboxRunner` (`wasmi` `0.42.1`, fuel-metered, zero host imports) seams, sandboxed fs/sha256/math/json/text/env/flaky tools, MCP JSON-RPC 2.0 stdio server (`warkam mcp-serve`), plus 27 permission-governed chat tool actions (28 names incl. alias) in `warkam-kernel` |
 | 16 | Programmatic Execution Engine | `warkam-capabilities` | tested | Compiled sequential deterministic tool pipelines |
 | 17 | Context Virtualization Engine | `warkam-knowledge` | tested | 8-layer budget, dedup, compaction, cache prefix SHA-256 |
-| 18 | Hierarchical Memory Engine | `warkam-knowledge` | tested | 11 memory classes + inspect/correct/delete/export/retention |
+| 18 | Hierarchical Memory Engine | `warkam-knowledge` | tested | 11 memory classes + pinned-always retrieval + inspect/update/correct/delete/export/retention (`PATCH /api/memory/{id}`, `GET /api/memory/export`, `GET /api/context/preview`) |
 | 19 | Knowledge Intelligence Engine | `warkam-knowledge` | tested | Multi-graph taxonomy, provenance, dedup, contradiction detection + pure-Rust inverted index, cosine vector store & RRF hybrid fusion |
 | 20 | Resource-Adaptive Knowledge Engine | `warkam-knowledge` | tested | Hot/Warm/Cold tiers, lossy-flagged compression, archive reconstruct, integrity check |
 | 21 | Dynamic Knowledge Compiler | `warkam-knowledge` | tested | Compiles minimal task-specific view |
 | 22 | Elastic Intelligence Engine | `warkam-resources` | tested | Contraction under Critical pressure & recovery expansion |
-| 23 | User Knowledge Intelligence | `warkam-knowledge` | tested | Separates beliefs, assumptions, prefs, hypotheses, verified facts |
+| 23 | User Knowledge Intelligence | `warkam-knowledge` | tested | Separates beliefs, assumptions, prefs, hypotheses, verified facts; injected via `format_for_prompt()` into non-greeting chats + `GET /api/user-profile/export` |
 | 24 | Creative Intelligence Engine | `warkam-cognition` | experimental | Cross-domain recombination tagged `SyntheticOutput` |
 | 25 | Scientific Research Engine | `warkam-cognition` | experimental | 10-stage scientific workflow draft |
 | 26 | Hypothesis Generation Engine | `warkam-cognition` | experimental | Competing hypotheses tagged `Hypothesis` |
 | 27 | Synthetic Cognition Engine | `warkam-cognition` | experimental | Epistemic segregation types |
-| 28 | Universal Multimodal Engine | `warkam-cognition` | interface-only | Typed `MultimodalArtifact` envelope in `warkam-core` |
+| 28 | Universal Multimodal Engine | `warkam-cognition` | experimental | Typed `MultimodalArtifact` envelope in `warkam-core`, pure-Rust `lopdf` PDF text extraction + WAV/FLAC/MP3/OGG/MP4/WebM/PNG/JPEG/WebP container metadata (`POST /api/multimodal/ingest`); OCR/ASR/video decoding still pending |
 | 29 | Persistent Personal Intelligence | `warkam-cognition` | experimental | Persistent objectives & schedule registry (daemon loop pending) |
-| 30 | Universal Environment Engine | `warkam-environment` | tested | OS/arch/WSL2/Python/Node/Ollama/ADB discovery |
+| 30 | Universal Environment Engine | `warkam-environment` | tested | OS/arch/WSL2/Python/Node/Ollama/ADB discovery + read-only Android device detail probe |
 | 31 | Universal Device Interaction Engine | `warkam-environment` | experimental | ADB device probe + Android capability evaluation matrix; separate out-of-track Lab APK bundles the ARM64 CLI and PocketNPU runtime with a checksum-pinned Qwen2.5 model picker/downloader; Q4_K_M CPU inference smoke-tested on POCO X4 Pro; production native integrations remain unimplemented |
 | 32 | Privileged Execution Broker | `warkam-environment` | tested | Allowlist + human approval + unconditional root ban + audit log |
 | 33 | Environment Capability Evolution | `warkam-environment` | interface-only | Planned dynamic adapter discovery |
 | 34 | Distributed Intelligence Engine | `warkam-environment` | interface-only | `UltraLinkContract` stub; no RAM/VRAM pooling claimed |
 | 35 | Durable Execution Engine | `warkam-state` | tested | Checkpoints, rollback, branching, idempotency, incomplete recovery |
 | 36 | Transactional State Engine | `warkam-state` | tested | Atomic temp-rename JSON snapshots + append-only JSONL event log |
-| 37 | Universal Verification Engine | `warkam-observer` | tested | Domain policies (Medicine/Finance/Law/Eng/Cyber/Robotics/Research) |
+| 37 | Universal Verification Engine | `warkam-observer` | tested | Domain policies (Medicine/Finance/Law/Eng/Cyber/Robotics/Research) + pure-Rust static code checker (`code_check.rs`) + opt-in zero-execution Python AST check (`syntax_check.rs`) |
 | 38 | Proof-of-Completion Engine | `warkam-observer` | tested | SHA-256 attestations across all 6 completion states |
 | 39 | Risk and Safety Engine | `warkam-security` | tested | Risk floors, keyword escalation, emergency stop |
 | 40 | Security and Permission Engine | `warkam-security` | tested | Least privilege, `PathGuard`, prompt-injection boundaries |
