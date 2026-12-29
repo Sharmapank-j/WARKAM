@@ -289,6 +289,24 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
             "/api/models/local",
             get(local_models).post(load_local_model),
         )
+        .route(
+            "/api/models/cloud",
+            get(crate::cloud::list).post(crate::cloud::upsert),
+        )
+        .route("/api/models/cloud/policy", post(crate::cloud::set_policy))
+        .route(
+            "/api/models/cloud/test",
+            post(crate::cloud::test_connection),
+        )
+        .route(
+            "/api/models/cloud/list-models",
+            post(crate::cloud::list_remote_models),
+        )
+        .route("/api/models/cloud/{id}", delete(crate::cloud::remove))
+        .route(
+            "/api/models/cloud/{id}/clear-key",
+            post(crate::cloud::clear_key),
+        )
         .route("/api/hardware", get(api_hardware))
         .route("/api/skills", get(api_skills))
         .route("/api/capabilities", get(api_capabilities))
@@ -380,6 +398,7 @@ pub async fn serve_http(kernel: WarkamKernel, bind: &str, web_dir: Option<PathBu
     let mut kernel = kernel;
     kernel.config.workspace_root = kernel.config.data_dir.join("workspace");
     std::fs::create_dir_all(&kernel.config.workspace_root)?;
+    crate::cloud::sync_into_kernel(&mut kernel);
     let config = kernel.config.clone();
     let live = Live::new(&kernel);
     let shared = (Arc::new(Mutex::new(kernel)), live);
@@ -446,6 +465,7 @@ pub fn snapshot(kernel: &WarkamKernel) -> Value {
         "disabled_capabilities": kernel.config.disabled_capabilities,
         "disabled_providers": kernel.config.disabled_providers,
         "offline_only": kernel.config.offline_only,
+        "allow_cloud_inference": kernel.config.allow_cloud_inference,
         "privacy_strict": kernel.config.privacy_strict,
         "emergency_stop_active": kernel.emergency_stop.is_active(),
 
@@ -727,29 +747,55 @@ async fn api_run_task(
     if !req.generation.images().is_empty() {
         let unsupported = || {
             err_response(WarkamError::Validation(
-                "Images require a local Ollama vision model. Select one in Models and try again."
+                "Images require a local Ollama vision model or llama.cpp with llama-mtmd-cli and a matching mmproj GGUF. Configure one in Models and try again."
                     .into(),
             ))
         };
-        if req
-            .preferred_provider
-            .as_deref()
-            .is_some_and(|id| id != "ollama-local")
-        {
+        let requested = req.preferred_provider.as_deref();
+        if requested.is_some_and(|id| !matches!(id, "ollama-local" | "llama-cpp")) {
             return Err(unsupported());
         }
-        let selected = kernel
-            .gateway
-            .list_providers()
-            .into_iter()
-            .find(|p| p.id == "ollama-local" && p.available && p.local)
-            .ok_or_else(unsupported)?;
-        let mut adapter = local_adapter(&kernel).map_err(err_response)?;
-        adapter.model_name = selected.model_name;
-        if !adapter.supports_vision().await {
+        let providers = kernel.gateway.list_providers();
+        let llama_vision = providers.iter().find(|p| {
+            p.id == "llama-cpp"
+                && p.available
+                && p.local
+                && p.supported_capabilities
+                    .contains(&warkam_inference::ModelCapabilityKind::Vision)
+        });
+        let ollama_candidate = providers
+            .iter()
+            .find(|p| p.id == "ollama-local" && p.available && p.local);
+        let chosen = match requested {
+            Some("llama-cpp") => llama_vision.map(|_| "llama-cpp"),
+            Some("ollama-local") => {
+                if let Some(provider) = ollama_candidate {
+                    let mut adapter = local_adapter(&kernel).map_err(err_response)?;
+                    adapter.model_name = provider.model_name.clone();
+                    adapter.supports_vision().await.then_some("ollama-local")
+                } else {
+                    None
+                }
+            }
+            _ => {
+                let mut ollama_ok = false;
+                if let Some(provider) = ollama_candidate {
+                    if let Ok(mut adapter) = local_adapter(&kernel) {
+                        adapter.model_name = provider.model_name.clone();
+                        ollama_ok = adapter.supports_vision().await;
+                    }
+                }
+                if ollama_ok {
+                    Some("ollama-local")
+                } else {
+                    llama_vision.map(|_| "llama-cpp")
+                }
+            }
+        };
+        let Some(selected_provider) = chosen else {
             return Err(unsupported());
-        }
-        req.preferred_provider = Some("ollama-local".into());
+        };
+        req.preferred_provider = Some(selected_provider.into());
     }
     let task = kernel.prepare_task(&req).map_err(err_response)?;
     let id = task.id.clone();
@@ -1194,24 +1240,100 @@ pub(crate) fn local_adapter(kernel: &WarkamKernel) -> Result<warkam_inference::O
     ))
 }
 
-async fn vision_status(Extension(k): Extension<SharedKernel>) -> ApiResult {
+#[derive(Deserialize)]
+struct VisionQuery {
+    provider: Option<String>,
+}
+
+async fn vision_status(
+    Extension(k): Extension<SharedKernel>,
+    Query(query): Query<VisionQuery>,
+) -> ApiResult {
     let kernel = k.lock().await;
-    let mut adapter = local_adapter(&kernel).map_err(err_response)?;
-    let selected = kernel
-        .gateway
-        .list_providers()
-        .into_iter()
-        .find(|p| p.id == "ollama-local" && p.available && p.local);
+    let providers = kernel.gateway.list_providers();
+    let requested = query
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto");
+    let llama_vision = providers
+        .iter()
+        .find(|p| {
+            p.id == "llama-cpp"
+                && p.available
+                && p.local
+                && p.supported_capabilities
+                    .contains(&warkam_inference::ModelCapabilityKind::Vision)
+        })
+        .map(|p| p.model_name.clone());
+    let ollama_selected = providers
+        .iter()
+        .find(|p| p.id == "ollama-local" && p.available && p.local)
+        .map(|p| p.model_name.clone());
+    let maybe_ollama = local_adapter(&kernel).ok();
     drop(kernel);
-    if let Some(provider) = selected {
-        adapter.model_name = provider.model_name;
-        let vision = adapter.supports_vision().await;
+
+    if requested == Some("llama-cpp") {
+        if let Some(model) = llama_vision {
+            return Ok((
+                StatusCode::OK,
+                Json(json!({"model": model, "provider": "llama-cpp", "vision": true})),
+            ));
+        }
         return Ok((
             StatusCode::OK,
-            Json(json!({"model":adapter.model_name, "vision":vision})),
+            Json(json!({"model": "", "provider": "llama-cpp", "vision": false})),
         ));
     }
-    Ok((StatusCode::OK, Json(json!({"model":"","vision":false}))))
+
+    if let Some(other) = requested.filter(|id| *id != "ollama-local") {
+        let model = providers
+            .iter()
+            .find(|p| p.id == other && p.available)
+            .map(|p| p.model_name.clone())
+            .unwrap_or_default();
+        return Ok((
+            StatusCode::OK,
+            Json(json!({"model": model, "provider": other, "vision": false})),
+        ));
+    }
+
+    if let (Some(mut adapter), Some(model_name)) = (maybe_ollama, ollama_selected) {
+        adapter.model_name = model_name;
+        let vision = adapter.supports_vision().await;
+        if vision || requested == Some("ollama-local") {
+            return Ok((
+                StatusCode::OK,
+                Json(
+                    json!({"model": adapter.model_name, "provider": "ollama-local", "vision": vision}),
+                ),
+            ));
+        }
+        if let Some(llama_model) = llama_vision {
+            return Ok((
+                StatusCode::OK,
+                Json(json!({"model": llama_model, "provider": "llama-cpp", "vision": true})),
+            ));
+        }
+        return Ok((
+            StatusCode::OK,
+            Json(json!({"model": adapter.model_name, "provider": "ollama-local", "vision": false})),
+        ));
+    }
+
+    if requested.is_none() {
+        if let Some(llama_model) = llama_vision {
+            return Ok((
+                StatusCode::OK,
+                Json(json!({"model": llama_model, "provider": "llama-cpp", "vision": true})),
+            ));
+        }
+    }
+
+    Ok((
+        StatusCode::OK,
+        Json(json!({"model": "", "provider": "", "vision": false})),
+    ))
 }
 
 async fn local_models(Extension(k): Extension<SharedKernel>) -> ApiResult {

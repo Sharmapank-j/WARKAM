@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Download, Trash2 } from "lucide-react";
+import { Code2, Download, Eye, Trash2 } from "lucide-react";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/controls";
 import {
+  buildSafePreviewDoc,
   CapabilityTag,
   PageHeading,
   SafeProse,
@@ -36,6 +37,10 @@ export function StudioView() {
   ]);
 
   const [mediaInfo, setMediaInfo] = useState<{ name: string; type: string; size: number; url: string } | null>(null);
+  const [codePreview, setCodePreview] = useState(false);
+  const canPreviewCode =
+    studioLanguage === "html" ||
+    (studioLanguage === "xml" && /<svg[\s>]/i.test(studioCode));
 
   useEffect(() => {
     return () => {
@@ -72,13 +77,22 @@ export function StudioView() {
               <div className="flex items-center gap-2">
                 <NativeSelect
                   value={studioLanguage}
-                  onChange={(e) => setStudioLanguage(e.target.value)}
+                  onChange={(e) => {
+                    setStudioLanguage(e.target.value);
+                    setCodePreview(false);
+                  }}
                   className="h-7 text-xs"
                 >
-                  {["typescript", "rust", "python", "json", "markdown", "html", "css"].map((l) => (
-                    <option key={l} value={l}>{l}</option>
+                  {["typescript", "javascript", "rust", "python", "json", "markdown", "html", "xml", "css"].map((l) => (
+                    <option key={l} value={l}>{l === "xml" ? "xml / svg" : l}</option>
                   ))}
                 </NativeSelect>
+                {canPreviewCode && (
+                  <Button size="sm" variant="secondary" onClick={() => setCodePreview((p) => !p)}>
+                    {codePreview ? <Code2 className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    {codePreview ? "Editor" : "Preview"}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   onClick={() => downloadTextFile(`artifact.${studioLanguage === "typescript" ? "ts" : studioLanguage}`, studioCode)}
@@ -88,19 +102,37 @@ export function StudioView() {
               </div>
             </CardHeader>
             <CardContent>
-              <CodeArtifactEditor
-                value={studioCode}
-                language={studioLanguage}
-                onChange={setStudioCode}
-                height="440px"
-              />
+              {canPreviewCode && codePreview ? (
+                <div className="space-y-1.5">
+                  <iframe
+                    title="Sandboxed Studio preview"
+                    sandbox=""
+                    referrerPolicy="no-referrer"
+                    srcDoc={buildSafePreviewDoc(
+                      studioLanguage === "xml" ? "svg" : "html",
+                      studioCode
+                    )}
+                    className="h-[440px] w-full rounded-control border border-border bg-bg"
+                  />
+                  <div className="text-[11px] text-muted">
+                    Sandboxed static preview · scripts, network &amp; storage disabled
+                  </div>
+                </div>
+              ) : (
+                <CodeArtifactEditor
+                  value={studioCode}
+                  language={studioLanguage}
+                  onChange={setStudioCode}
+                  height="440px"
+                />
+              )}
             </CardContent>
           </Card>
         </TabsContent>
 
         <TabsContent value="doc">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Card className="min-w-0">
               <CardHeader>
                 <CardTitle>Markdown Source</CardTitle>
                 <Button size="sm" onClick={() => downloadTextFile("warkam-doc.md", studioMarkdown)}>
@@ -116,11 +148,11 @@ export function StudioView() {
                 />
               </CardContent>
             </Card>
-            <Card>
+            <Card className="min-w-0">
               <CardHeader>
                 <CardTitle>Live Preview</CardTitle>
               </CardHeader>
-              <CardContent>
+              <CardContent className="min-w-0 overflow-x-auto">
                 <SafeProse content={studioMarkdown} />
               </CardContent>
             </Card>

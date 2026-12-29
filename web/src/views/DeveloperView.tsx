@@ -24,7 +24,10 @@ export function DeveloperView() {
   const lines = (eventsQuery.data?.recent ?? [])
     .slice(0, 40)
     .reverse()
-    .map((e) => `[${e.timestamp.slice(11, 19)}] ${e.severity.toUpperCase()} ${e.source}: ${e.message}`);
+    .map(
+      (e) =>
+        `[${e.timestamp.slice(11, 19)}] ${e.severity.toUpperCase()} ${e.source_subsystem || e.source || "kernel"}: ${e.message}`
+    );
 
   const subsystems = allSubs.filter(
     (s) => subFilter === "all" || s.status === subFilter

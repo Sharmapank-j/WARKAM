@@ -73,6 +73,8 @@ pub struct WarkamConfig {
     pub openai_compat_endpoint: Option<String>,
     pub openai_compat_model: Option<String>,
     #[serde(default)]
+    pub allow_cloud_inference: bool,
+    #[serde(default)]
     pub pocketnpu_endpoint: Option<String>,
     #[serde(default)]
     pub pocketnpu_binary: Option<PathBuf>,
@@ -121,6 +123,7 @@ impl Default for WarkamConfig {
             ollama_model: None,
             openai_compat_endpoint: None,
             openai_compat_model: None,
+            allow_cloud_inference: false,
             pocketnpu_endpoint: Some("http://127.0.0.1:8080".to_string()),
             pocketnpu_binary: None,
             pocketnpu_model: None,
@@ -160,6 +163,13 @@ impl WarkamConfig {
             let trimmed = model.trim();
             if !trimmed.is_empty() {
                 self.openai_compat_model = Some(trimmed.to_string());
+            }
+        }
+        if let Ok(flag) = std::env::var("WARKAM_ALLOW_CLOUD") {
+            let lower = flag.trim().to_ascii_lowercase();
+            if matches!(lower.as_str(), "1" | "true" | "yes") {
+                self.allow_cloud_inference = true;
+                self.offline_only = false;
             }
         }
         if let Ok(ep) = std::env::var("WARKAM_POCKETNPU_ENDPOINT") {

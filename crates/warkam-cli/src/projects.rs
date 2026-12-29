@@ -73,7 +73,11 @@ impl Projects {
         }
         fs::create_dir_all(&cfg.workspace_root)?;
         cfg.allow_privileged_actions = false;
-        let kernel = WarkamKernel::with_stop(cfg, Default::default(), self.stop.clone()).await?;
+        cfg.allow_cloud_inference = false;
+        cfg.offline_only = true;
+        let mut kernel =
+            WarkamKernel::with_stop(cfg, Default::default(), self.stop.clone()).await?;
+        crate::cloud::sync_into_kernel(&mut kernel);
         let live = Live::new(&kernel);
         let shared = (Arc::new(Mutex::new(kernel)), live);
         open.insert(name.into(), shared.clone());

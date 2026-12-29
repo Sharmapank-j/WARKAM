@@ -2,6 +2,8 @@ import type {
   AuditResponse,
   AutomationResponse,
   CapabilityManifest,
+  CloudProtocol,
+  CloudStateResponse,
   EnvResponse,
   EventsResponse,
   EvolutionResponse,
@@ -63,10 +65,12 @@ const post = (body: unknown) => ({method: "POST", headers: {"Content-Type": "app
 export type EngineId = "llama-cpp" | "pocketnpu";
 export type Engine = {
   id: EngineId; ready: boolean; installed: boolean; disabled: boolean; active: string | null;
+  vision?: boolean; mtmd_ready?: boolean;
   package: { url: string; sha256: string; size: number } | null;
 };
 type ModelLibrary = {
-  platform: string; models: string[]; ready: boolean; engines: Engine[]; sizes: Record<string, number>;
+  platform: string; models: string[]; projectors?: string[]; projector_pairs?: Record<string, string>;
+  mtmd_ready?: boolean; ready: boolean; engines: Engine[]; sizes: Record<string, number>;
 };
 
 export function transferResource(file: File, engine: EngineId | undefined, progress: (n: number) => void) {
@@ -107,15 +111,62 @@ export const warkamApi = {
   reviews: (id: string) => apiJson<{entries: Entry[]}>(`/api/tasks/${encodeURIComponent(id)}/reviews`),
   review: (id: string, body: unknown) => apiJson<Entry>(`/api/tasks/${encodeURIComponent(id)}/reviews`,post(body)),
   gguf: () => apiJson<ModelLibrary>("/api/models/gguf"),
-  loadGGUF: (name: string, engine: EngineId) => apiJson<{model: string}>("/api/models/gguf",post({name,engine})),
+  loadGGUF: (name: string, engine: EngineId, mmproj?: string) =>
+    apiJson<{model: string; mmproj?: string | null; vision?: boolean}>("/api/models/gguf", post({name, engine, mmproj})),
   remove: (kind: "models" | "runtimes" | "active", name: string) =>
     apiJson<{removed: string}>("/api/resources/" + kind, {...post({name}), method: "DELETE"}),
   specialists: (models: string[]) => apiJson<{models: string[]}>("/api/models/specialists",post({models})),
-  vision: () => apiJson<{model:string;vision:boolean}>("/api/models/vision"),
+  vision: (provider?: string) =>
+    apiJson<{model: string; provider?: string; vision: boolean}>(
+      `/api/models/vision${provider && provider !== "auto" ? `?provider=${encodeURIComponent(provider)}` : ""}`
+    ),
   localModels: () => apiJson<{models: string[]}>("/api/models/local"),
   loadModel: (name: string) => apiJson<{model: string}>("/api/models/local", {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name}),
   }),
+  cloudModels: () => apiJson<CloudStateResponse>("/api/models/cloud"),
+  setCloudPolicy: (allow_cloud: boolean) =>
+    apiJson<CloudStateResponse>("/api/models/cloud/policy", post({ allow_cloud })),
+  saveCloudModel: (payload: {
+    id?: string;
+    preset: string;
+    protocol: CloudProtocol;
+    display_name: string;
+    endpoint: string;
+    model: string;
+    api_key_env?: string;
+    api_key?: string;
+    enabled: boolean;
+  }) => apiJson<{ id: string; state: CloudStateResponse }>("/api/models/cloud", post(payload)),
+  testCloudModel: (payload: {
+    id?: string;
+    preset?: string;
+    protocol?: CloudProtocol;
+    endpoint?: string;
+    model?: string;
+    api_key_env?: string;
+    api_key?: string;
+  }) =>
+    apiJson<{ ok: boolean; model: string; latency_ms: number; tokens_used: number; reply: string }>(
+      "/api/models/cloud/test",
+      post(payload)
+    ),
+  fetchCloudRemoteModels: (payload: {
+    id?: string;
+    preset?: string;
+    protocol?: CloudProtocol;
+    endpoint?: string;
+    api_key_env?: string;
+    api_key?: string;
+  }) => apiJson<{ models: string[] }>("/api/models/cloud/list-models", post(payload)),
+  removeCloudModel: (id: string) =>
+    apiJson<CloudStateResponse>(`/api/models/cloud/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  clearCloudKey: (id: string) =>
+    apiJson<CloudStateResponse>(`/api/models/cloud/${encodeURIComponent(id)}/clear-key`, {
+      method: "POST",
+    }),
   health: () => apiJson<{ status: string; version: string; ui_bundle: string }>("/api/health"),
   status: () => apiJson<StatusResponse>("/api/status"),
   hardware: () => apiJson<HardwareResponse>("/api/hardware"),

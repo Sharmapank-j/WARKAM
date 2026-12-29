@@ -127,9 +127,11 @@ impl InferenceRequest {
             Some(ResourceProfile::Balanced) => 4096,
             Some(ResourceProfile::HighCapacity) => 8192,
         };
+        let vision_tokens = self.generation.images().len().saturating_mul(1024);
         prompt
             .len()
             .saturating_add(self.max_tokens as usize)
+            .saturating_add(vision_tokens)
             .saturating_add(128)
             .clamp(512, ceiling)
             .next_power_of_two()
@@ -267,10 +269,15 @@ impl IntelligentInferenceRouter {
         let mut preferred: Option<(f64, &ProviderDescriptor, String)> = None;
 
         for p in providers {
-            if let Some(id @ ("llama-cpp" | "pocketnpu")) = ctx.preferred_provider.as_deref() {
-                if p.id != id {
+            if let Some(id) = ctx.preferred_provider.as_deref() {
+                if (matches!(id, "llama-cpp" | "pocketnpu") || id.starts_with("cloud:"))
+                    && p.id != id
+                {
                     continue;
                 }
+            } else if p.id.starts_with("cloud:") {
+                // Never auto-route to paid remote cloud providers unless explicitly selected.
+                continue;
             }
             if !p.available {
                 continue;
@@ -399,6 +406,11 @@ impl UniversalModelGateway {
         self.adapters.push(adapter);
     }
 
+    pub fn upsert_adapter(&mut self, adapter: Arc<dyn InferenceAdapter>) {
+        self.unload(&adapter.descriptor().id);
+        self.adapters.push(adapter);
+    }
+
     pub fn set_pocket_model(&mut self, adapter: PocketNpuAdapter) {
         self.adapters.retain(|a| a.descriptor().id != "pocketnpu");
         self.adapters.push(Arc::new(adapter));
@@ -439,11 +451,6 @@ impl UniversalModelGateway {
         req: &InferenceRequest,
     ) -> Result<(RoutingDecision, InferenceResponse)> {
         let decision = self.route(ctx)?;
-        if !req.generation.images().is_empty() && decision.selected_provider_id != "ollama-local" {
-            return Err(WarkamError::Validation(
-                "Select a local Ollama vision model for images.".into(),
-            ));
-        }
         let adapter = self
             .adapters
             .iter()
@@ -451,6 +458,18 @@ impl UniversalModelGateway {
             .ok_or_else(|| {
                 WarkamError::NotFound(format!("provider {}", decision.selected_provider_id))
             })?;
+        if !req.generation.images().is_empty() {
+            let desc = adapter.descriptor();
+            let allowed = decision.selected_provider_id == "ollama-local"
+                || desc
+                    .supported_capabilities
+                    .contains(&ModelCapabilityKind::Vision);
+            if !allowed {
+                return Err(WarkamError::Validation(
+                    "Select a local Ollama vision model or llama.cpp with llama-mtmd-cli and mmproj for images.".into(),
+                ));
+            }
+        }
         match adapter.infer(req).await {
             Ok(resp) => {
                 self.router

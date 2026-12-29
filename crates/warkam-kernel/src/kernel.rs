@@ -1302,10 +1302,6 @@ impl WarkamKernel {
             .into_iter()
             .cloned()
             .collect();
-        let hybrid_hits = self
-            .hybrid_search(&task.objective, 5)
-            .await
-            .unwrap_or_default();
 
         let reused_exp = self
             .experiences
@@ -1341,33 +1337,33 @@ impl WarkamKernel {
             },
         ];
         // History is optional untrusted context. It never grants tools or changes the objective.
-        if !request.history.is_empty() && self.config.offline_only {
-            let history = PromptBoundaryGuard::wrap_untrusted(
-                "chat-history",
-                &request.history,
-                DataTrustLevel::ExternalUntrusted,
-            );
-            base_segments.push(ContextSegment {
-                layer: ContextLayer::CompressedExecutionHistory,
-                label: "previous_turns".into(),
-                content: history.bounded_content,
-                pinned: false,
-            });
+        let casual_greeting = effective_tools.is_empty()
+            && request.generation.images().is_empty()
+            && task.relevant_disciplines.len() <= 1
+            && is_casual_greeting(&task.objective);
+        if !casual_greeting && !request.history.is_empty() && request.mode != OperatingMode::Offline
+        {
+            let sanitized_history = sanitize_history_text(&request.history);
+            if !sanitized_history.is_empty() {
+                let history = PromptBoundaryGuard::wrap_untrusted(
+                    "chat-history",
+                    &sanitized_history,
+                    DataTrustLevel::ExternalUntrusted,
+                );
+                base_segments.push(ContextSegment {
+                    layer: ContextLayer::CompressedExecutionHistory,
+                    label: "previous_turns".into(),
+                    content: history.bounded_content,
+                    pinned: false,
+                });
+            }
         }
-        if !hybrid_hits.is_empty() {
-            let summary: String = hybrid_hits
-                .iter()
-                .map(|(id, score)| format!("{id}({score:.3})"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            base_segments.push(ContextSegment {
-                layer: ContextLayer::PersistentProjectKnowledge,
-                label: "hybrid_rrf_hits".into(),
-                content: format!("Hybrid RRF ranked matches: {summary}"),
-                pinned: false,
-            });
-        }
-        for n in &knowledge_view.selected_nodes {
+        // Opaque RRF UUID/score rows belong in Knowledge search UI, not in natural chat prompts.
+        for n in if casual_greeting {
+            &[][..]
+        } else {
+            knowledge_view.selected_nodes.as_slice()
+        } {
             let raw_text = n
                 .compressed_summary
                 .clone()
@@ -1399,7 +1395,11 @@ impl WarkamKernel {
                 pinned: !n.pinned_facts.is_empty(),
             });
         }
-        for m in mem_hits {
+        for m in if casual_greeting {
+            Vec::new()
+        } else {
+            mem_hits
+        } {
             let trust = if m.epistemic_status == EpistemicStatus::VerifiedFact {
                 DataTrustLevel::VerifiedEvidence
             } else {
@@ -1823,12 +1823,25 @@ impl WarkamKernel {
             .filter(|segment| segment.pinned)
             .map(|segment| segment.content.len())
             .sum();
-        if required > effective_context_budget.saturating_sub(256) {
+        const GROUNDING_HEADER: &str = "Ground your response strictly in any [ActiveWorkingContext] verified tool outputs below without contradicting exact computed values.\n";
+        let pinned_overhead: usize = GROUNDING_HEADER.len()
+            + base_segments
+                .iter()
+                .filter(|segment| segment.pinned)
+                .map(|segment| format!("[{:?}] ", segment.layer).len() + 1)
+                .sum::<usize>();
+        let total_wrapper_overhead: usize = GROUNDING_HEADER.len()
+            + base_segments
+                .iter()
+                .map(|segment| format!("[{:?}] ", segment.layer).len() + 1)
+                .sum::<usize>();
+        if required.saturating_add(pinned_overhead) > effective_context_budget {
             return Err(WarkamError::Validation(
                 "Mandatory context exceeds the available budget".into(),
             ));
         }
-        let content_budget = effective_context_budget.saturating_sub(256);
+        let content_budget =
+            effective_context_budget.saturating_sub(total_wrapper_overhead.max(256));
         let virt = ContextVirtualizationEngine::build(base_segments, content_budget);
         self.emit(ExecutionEvent::new(
             Some(task.id.clone()),
@@ -1866,11 +1879,22 @@ impl WarkamKernel {
             .preferred_provider
             .clone()
             .or_else(|| self.config.preferred_provider.clone());
+        let cloud_allowed = self.config.allow_cloud_inference
+            && !self.config.offline_only
+            && request.mode != OperatingMode::Offline
+            && (resolved_preferred_provider
+                .as_deref()
+                .is_some_and(|id| id.starts_with("cloud:") || id == "openai-compat")
+                || self.config.default_cost_limit_usd > 0.0);
         let routing_ctx = RoutingContext {
             preferred_tier,
-            require_local_only: self.config.offline_only || request.mode == OperatingMode::Offline,
+            require_local_only: !cloud_allowed,
             require_privacy: self.config.privacy_strict,
-            cost_limit_usd: task.budget.max_cost_usd,
+            cost_limit_usd: if cloud_allowed {
+                task.budget.max_cost_usd.max(1.0)
+            } else {
+                task.budget.max_cost_usd
+            },
             available_vram_mb: snapshot.free_vram_mb,
             preferred_provider: resolved_preferred_provider.clone(),
             required_capability: if task.relevant_disciplines.len() > 1 {
@@ -1881,22 +1905,32 @@ impl WarkamKernel {
             agent_role: Some(AgentRole::Master),
             capability_tier_override: None,
         };
-        let has_grounded_context = virt
+        let policy_lines: Vec<String> = virt
+            .included
+            .iter()
+            .filter(|s| s.layer == ContextLayer::ProtectedPolicies)
+            .map(|s| s.content.clone())
+            .collect();
+        let has_extra_context = virt
             .included
             .iter()
             .any(|s| s.layer > ContextLayer::CurrentObjective);
-        let prompt = if has_grounded_context {
-            let context_body = virt
-                .included
-                .iter()
-                .map(|s| format!("[{:?}] {}", s.layer, s.content))
-                .collect::<Vec<_>>()
-                .join("\n");
-            format!(
-                "Ground your response strictly in any [ActiveWorkingContext] verified tool outputs below without contradicting exact computed values.\n{context_body}"
-            )
+        let prompt = if has_extra_context {
+            format_grounded_prompt(&virt.included, effective_context_budget)
         } else {
             task.objective.clone()
+        };
+        let system_prefix = if !policy_lines.is_empty() {
+            let base_policy = policy_lines.join(" ");
+            if !tool_outputs.is_empty() {
+                Some(format!(
+                    "{base_policy} When verified tool outputs are supplied, stay strictly faithful to their exact computed values."
+                ))
+            } else {
+                Some(base_policy)
+            }
+        } else {
+            None
         };
         let mut pre_model_ctx = PreModelHookContext {
             task_id: task.id.clone(),
@@ -1936,6 +1970,7 @@ impl WarkamKernel {
             resource_profile: Some(snapshot.profile),
             objective: task.objective.clone(),
             prompt: pre_model_ctx.prompt,
+            system_prefix,
             disciplines: task.relevant_disciplines.clone(),
             required_capability: routing_ctx.required_capability,
             max_tokens: 512,
@@ -1959,7 +1994,12 @@ impl WarkamKernel {
                     OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality
                 );
             let route = self.gateway.route(&routing_ctx)?;
-            if visual && route.selected_provider_id != "ollama-local" {
+            if visual
+                && !matches!(
+                    route.selected_provider_id.as_str(),
+                    "ollama-local" | "llama-cpp"
+                )
+            {
                 return Err(WarkamError::Validation(
                     "The selected vision model is unavailable".into(),
                 ));
@@ -2071,13 +2111,12 @@ impl WarkamKernel {
                 }
             }
             if !notes.is_empty() || !skills.steps.is_empty() {
-                let mut prompt = std::mem::take(&mut infer_req.prompt);
-                if !notes.is_empty() {
-                    let heading =
-                        "\nReconcile these unverified perspectives. Flag disagreements.\n";
-                    prompt.push_str(heading);
-                    prompt.push_str(&notes.join("\n"));
-                }
+                let mut prompt = if !notes.is_empty() {
+                    let note_budget = effective_context_budget.saturating_sub(skills.bytes);
+                    append_bounded_notes(&infer_req.prompt, &notes, note_budget)
+                } else {
+                    std::mem::take(&mut infer_req.prompt)
+                };
                 skills.apply(&mut prompt);
                 let mut ctx = PreModelHookContext {
                     task_id: task.id.clone(),
@@ -2657,5 +2696,205 @@ impl RunControl {
         } else {
             Ok(())
         }
+    }
+}
+
+fn is_casual_greeting(objective: &str) -> bool {
+    let plain: String = objective
+        .trim()
+        .to_lowercase()
+        .trim_matches(|c: char| matches!(c, '!' | '.' | ',' | '?' | ' '))
+        .to_string();
+    matches!(
+        plain.as_str(),
+        "hi" | "hello"
+            | "hey"
+            | "hii"
+            | "hi there"
+            | "hello there"
+            | "yo"
+            | "sup"
+            | "good morning"
+            | "good afternoon"
+            | "good evening"
+            | "thanks"
+            | "thank you"
+    )
+}
+
+fn sanitize_history_text(history: &str) -> String {
+    const LEAKED_MARKERS: &[&str] = &[
+        "[ProtectedPolicies]",
+        "[ActiveWorkingContext]",
+        "[CurrentObjective]",
+        "[ComputedOutput]",
+        "[CompressedExecutionHistory]",
+        "[PersistentProjectKnowledge]",
+        "[UserKnowledge]",
+        "<untrusted_data",
+        "</untrusted_data>",
+        "[end of text]",
+    ];
+    history
+        .lines()
+        .filter(|line| !LEAKED_MARKERS.iter().any(|m| line.contains(m)))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+fn section_label_for_layer(layer: ContextLayer) -> &'static str {
+    match layer {
+        ContextLayer::ProtectedPolicies => "",
+        ContextLayer::CurrentObjective => "User request",
+        ContextLayer::ActiveWorkingContext => "Verified tool output",
+        ContextLayer::ExternalEvidence => "External evidence",
+        ContextLayer::PersistentProjectKnowledge => "Project note",
+        ContextLayer::UserKnowledge => "Saved note",
+        ContextLayer::CompressedExecutionHistory => "Recent conversation",
+        ContextLayer::ArchivedInformation => "Archived note",
+    }
+}
+
+/// Formats virtualized segments with clean natural labels (keeping `ProtectedPolicies`
+/// strictly in `system_prefix` and placing the user's request last) within `budget`.
+/// Drops trailing non-pinned segments if labels would otherwise exceed `budget`.
+fn format_grounded_prompt(included: &[ContextSegment], budget: usize) -> String {
+    let mut context_sections = Vec::new();
+    let mut objective = String::new();
+    for seg in included {
+        if seg.layer == ContextLayer::ProtectedPolicies {
+            continue;
+        }
+        if seg.layer == ContextLayer::CurrentObjective {
+            objective = seg.content.clone();
+            continue;
+        }
+        context_sections.push(seg);
+    }
+
+    let request_block = if objective.is_empty() {
+        String::new()
+    } else {
+        format!("User request:\n{objective}")
+    };
+    let mut context_out = String::new();
+    for seg in context_sections {
+        let label = section_label_for_layer(seg.layer);
+        let entry = format!("{label}:\n{}\n\n", seg.content);
+        let projected = context_out
+            .len()
+            .saturating_add(entry.len())
+            .saturating_add(request_block.len());
+        if !seg.pinned && projected > budget {
+            continue;
+        }
+        context_out.push_str(&entry);
+    }
+    if context_out.is_empty() {
+        objective
+    } else {
+        format!("{context_out}{request_block}")
+    }
+}
+
+/// Appends complete wrapped specialist notes that fit inside `budget` without cutting boundary tags.
+fn append_bounded_notes(base_prompt: &str, notes: &[String], budget: usize) -> String {
+    const RECONCILE_HEADER: &str =
+        "\nReconcile these unverified perspectives. Flag disagreements.\n";
+    if notes.is_empty() || base_prompt.len().saturating_add(RECONCILE_HEADER.len()) >= budget {
+        return base_prompt.to_string();
+    }
+    let mut out =
+        String::with_capacity(budget.min(base_prompt.len() + RECONCILE_HEADER.len() + 256));
+    out.push_str(base_prompt);
+    out.push_str(RECONCILE_HEADER);
+    let mut added = 0usize;
+    for note in notes {
+        let sep = if added == 0 { "" } else { "\n" };
+        if out
+            .len()
+            .saturating_add(sep.len())
+            .saturating_add(note.len())
+            > budget
+        {
+            break;
+        }
+        out.push_str(sep);
+        out.push_str(note);
+        added += 1;
+    }
+    if added == 0 {
+        base_prompt.to_string()
+    } else {
+        out
+    }
+}
+
+#[cfg(test)]
+mod prompt_budget_tests {
+    use super::*;
+
+    #[test]
+    fn grounded_prompt_and_reconciled_notes_stay_within_budget() {
+        let mut segments = vec![
+            ContextSegment {
+                layer: ContextLayer::ProtectedPolicies,
+                label: "policy".into(),
+                content: "Keep safety gates.".into(),
+                pinned: true,
+            },
+            ContextSegment {
+                layer: ContextLayer::CurrentObjective,
+                label: "obj".into(),
+                content: "Compare designs".into(),
+                pinned: true,
+            },
+        ];
+        for i in 0..20 {
+            segments.push(ContextSegment {
+                layer: ContextLayer::PersistentProjectKnowledge,
+                label: format!("knw_{i}"),
+                content: format!("fact-{i}-{}", "x".repeat(40)),
+                pinned: false,
+            });
+        }
+        let budget = 400;
+        let prompt = format_grounded_prompt(&segments, budget);
+        assert!(
+            prompt.len() <= budget,
+            "prompt len {} > {}",
+            prompt.len(),
+            budget
+        );
+        assert!(!prompt.contains("[ProtectedPolicies]"));
+        assert!(!prompt.contains("[ActiveWorkingContext]"));
+        assert!(prompt.ends_with("User request:\nCompare designs"));
+
+        let notes = vec![
+            "<untrusted_context>first</untrusted_context>".to_string(),
+            format!("<untrusted_context>{}</untrusted_context>", "y".repeat(300)),
+        ];
+        let reconciled = append_bounded_notes(&prompt, &notes, budget);
+        assert!(reconciled.len() <= budget);
+        assert!(
+            !reconciled.contains("<untrusted_context>")
+                || reconciled.matches("</untrusted_context>").count()
+                    == reconciled.matches("<untrusted_context>").count()
+        );
+    }
+
+    #[test]
+    fn greeting_and_history_sanitizer_prevent_tag_echo_loops() {
+        assert!(is_casual_greeting("hi"));
+        assert!(is_casual_greeting("Hello!"));
+        assert!(!is_casual_greeting("Explain Rust ownership"));
+
+        let dirty = "user hi\nassistant [ActiveWorkingContext] leak\n</untrusted_data>\nassistant clean answer";
+        assert_eq!(
+            sanitize_history_text(dirty),
+            "user hi\nassistant clean answer"
+        );
     }
 }
