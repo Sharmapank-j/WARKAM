@@ -74,6 +74,9 @@ pub struct WarkamConfig {
     pub openai_compat_model: Option<String>,
     #[serde(default)]
     pub allow_cloud_inference: bool,
+    /// Opt-in zero-execution isolated Python AST syntax verification inside Observer.
+    #[serde(default)]
+    pub enable_python_ast_check: bool,
     #[serde(default)]
     pub pocketnpu_endpoint: Option<String>,
     #[serde(default)]
@@ -124,6 +127,7 @@ impl Default for WarkamConfig {
             openai_compat_endpoint: None,
             openai_compat_model: None,
             allow_cloud_inference: false,
+            enable_python_ast_check: false,
             pocketnpu_endpoint: Some("http://127.0.0.1:8080".to_string()),
             pocketnpu_binary: None,
             pocketnpu_model: None,

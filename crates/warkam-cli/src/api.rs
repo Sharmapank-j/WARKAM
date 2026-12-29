@@ -190,6 +190,8 @@ struct RunTaskPayload {
     #[serde(default)]
     output_format: Option<String>,
     #[serde(default)]
+    syntax_check: Option<bool>,
+    #[serde(default)]
     web_research: bool,
     #[serde(default)]
     search_provider: Option<String>,
@@ -776,6 +778,7 @@ async fn api_run_task(
     };
     let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
     req.output_format = output_format;
+    req.syntax_check = payload.syntax_check;
     req.skills = payload.skills;
     req.web_research = payload.web_research;
     req.search_provider = payload.search_provider;

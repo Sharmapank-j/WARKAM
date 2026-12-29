@@ -81,6 +81,8 @@ pub struct TaskRequest {
     pub search_provider: Option<String>,
     /// Requested output format (`code`, `markdown`, `json`, `summary`, `structured_report`).
     pub output_format: Option<String>,
+    /// Optional per-request opt-in for isolated zero-execution Python AST syntax checking.
+    pub syntax_check: Option<bool>,
     /// Lightweight summaries of other UI sessions so chat tools can search across conversations.
     pub cross_chats: Vec<crate::chat_tools::CrossChatEntry>,
 }
@@ -111,6 +113,7 @@ impl TaskRequest {
             web_research: false,
             search_provider: None,
             output_format: None,
+            syntax_check: None,
             cross_chats: Vec::new(),
         }
     }
@@ -2565,8 +2568,20 @@ impl WarkamKernel {
             self.record_call(&mut task, "Synthesis", &route.selected_model)?;
             let mut output = self.gateway.infer_routed(&routing_ctx, &infer_req).await?;
             if !output.1.is_deterministic {
-                let first_check =
+                let run_ast_check = is_code_task
+                    && request
+                        .syntax_check
+                        .unwrap_or(self.config.enable_python_ast_check);
+                let mut first_check =
                     warkam_observer::inspect_generated_output(&output.1.output_text, is_code_task);
+                if run_ast_check {
+                    let ast_warns =
+                        warkam_observer::inspect_python_blocks_ast(&output.1.output_text);
+                    if !ast_warns.is_empty() {
+                        first_check.warnings.extend(ast_warns);
+                        first_check.ok = false;
+                    }
+                }
                 if !first_check.ok {
                     self.emit(ExecutionEvent::new(
                         Some(task.id.clone()),
@@ -2603,10 +2618,19 @@ impl WarkamKernel {
                             if let Ok(repaired) =
                                 self.gateway.infer_routed(&routing_ctx, &repair_req).await
                             {
-                                let second_check = warkam_observer::inspect_generated_output(
+                                let mut second_check = warkam_observer::inspect_generated_output(
                                     &repaired.1.output_text,
                                     is_code_task,
                                 );
+                                if run_ast_check {
+                                    let ast_warns = warkam_observer::inspect_python_blocks_ast(
+                                        &repaired.1.output_text,
+                                    );
+                                    if !ast_warns.is_empty() {
+                                        second_check.warnings.extend(ast_warns);
+                                        second_check.ok = false;
+                                    }
+                                }
                                 if second_check.ok
                                     || second_check.warnings.len() < first_check.warnings.len()
                                 {

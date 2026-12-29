@@ -139,14 +139,18 @@ impl InferenceRequest {
             Some(ResourceProfile::HighCapacity) => 16384,
         };
         let history_bytes: usize = self.messages.iter().map(|m| m.content.len() + 16).sum();
+        let system_tokens = (2_750usize
+            .saturating_add(self.system_prefix.as_deref().map_or(0, str::len)))
+        .div_ceil(3);
         let vision_tokens = self.generation.images().len().saturating_mul(1024);
         prompt
             .len()
             .saturating_add(history_bytes)
+            .saturating_add(system_tokens)
             .saturating_add(self.max_tokens as usize)
             .saturating_add(vision_tokens)
             .saturating_add(128)
-            .clamp(512, ceiling)
+            .clamp(1024, ceiling)
             .next_power_of_two()
     }
 }
@@ -194,6 +198,10 @@ fn native_window_reserves_generation_space_within_the_device_profile() {
     req.resource_profile = Some(warkam_core::ResourceProfile::Balanced);
     assert_eq!(req.native_context(&"a".repeat(2000)), 4096);
     assert_eq!(req.native_context(&"a".repeat(9000)), 8192);
+    // Regression: GGUF load probe uses max_tokens=8 and must still leave room for DEFAULT_SYSTEM_PROMPT.
+    req.resource_profile = None;
+    req.max_tokens = 8;
+    assert!(req.native_context("Reply with OK") >= 1024);
 }
 
 impl InferenceResponse {

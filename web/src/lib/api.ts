@@ -107,6 +107,7 @@ type RunInput = {
     intelligence_depth?: IntelligenceDepth;
     max_inference_calls?: number;
     output_format?: OutputFormat;
+    syntax_check?: boolean;
     web_research?: boolean;
     search_provider?: string;
 };

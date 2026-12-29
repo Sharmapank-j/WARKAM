@@ -498,6 +498,7 @@ export function ChatView({
         max_inference_calls: callLimit || undefined,
         preferred_provider: preferredProvider,
         output_format: outputFormat,
+        syntax_check: useWarkamStore.getState().pythonSyntaxCheck ? true : undefined,
         web_research: webResearchRequested && !status?.privacy_strict ? true : undefined,
         search_provider: webResearchRequested && !status?.privacy_strict ? searchProvider : undefined,
         messages: messagesPayload.length > 0 ? messagesPayload : undefined,

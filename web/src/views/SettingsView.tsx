@@ -66,6 +66,8 @@ export function SettingsView() {
     setShowRecentHistory,
     reduceMotion,
     setReduceMotion,
+    pythonSyntaxCheck,
+    setPythonSyntaxCheck,
     customStarters,
     addStarter,
     removeStarter,
@@ -760,6 +762,20 @@ export function SettingsView() {
                 checked={reduceMotion}
                 onCheckedChange={setReduceMotion}
                 aria-label="Reduce motion"
+              />
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="font-medium text-text">Isolated Python AST syntax check (opt-in)</div>
+                <div className="text-muted">
+                  Parses generated Python via <code className="font-mono">python -I -S -B</code> <code className="font-mono">ast.parse</code> with zero code execution, cleared env, and 3s limit so Observer catches SyntaxErrors before returning.
+                </div>
+              </div>
+              <Switch
+                checked={pythonSyntaxCheck}
+                onCheckedChange={setPythonSyntaxCheck}
+                aria-label="Isolated Python AST syntax check"
               />
             </div>
 

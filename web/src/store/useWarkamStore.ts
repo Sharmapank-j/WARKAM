@@ -144,6 +144,7 @@ interface WarkamState {
   workspaceLayout: WorkspaceLayout;
   autoWorkspace: boolean;
   requireApprovalForWrite: boolean;
+  pythonSyntaxCheck: boolean;
 
   callLimit: number;
   setCallLimit: (value: number) => void;
@@ -199,6 +200,7 @@ interface WarkamState {
   setWorkspaceLayout: (l: WorkspaceLayout) => void;
   setAutoWorkspace: (v: boolean) => void;
   setRequireApprovalForWrite: (v: boolean) => void;
+  setPythonSyntaxCheck: (v: boolean) => void;
 
   setIntelligenceDepth: (d: IntelligenceDepth) => void;
   setPreferredProvider: (p: string) => void;
@@ -318,6 +320,7 @@ export const useWarkamStore = create<WarkamState>()(
       workspaceLayout: "conversational",
       autoWorkspace: true,
       requireApprovalForWrite: true,
+      pythonSyntaxCheck: false,
 
       callLimit: 0,
       setCallLimit: (callLimit) => set({ callLimit }),
@@ -401,6 +404,7 @@ export const useWarkamStore = create<WarkamState>()(
       setWorkspaceLayout: (workspaceLayout) => set({ workspaceLayout }),
       setAutoWorkspace: (autoWorkspace) => set({ autoWorkspace }),
       setRequireApprovalForWrite: (requireApprovalForWrite) => set({ requireApprovalForWrite }),
+      setPythonSyntaxCheck: (pythonSyntaxCheck) => set({ pythonSyntaxCheck }),
 
       setIntelligenceDepth: (intelligenceDepth) => set({ intelligenceDepth }),
       setPreferredProvider: (preferredProvider) => set({ preferredProvider }),
@@ -793,6 +797,7 @@ export const useWarkamStore = create<WarkamState>()(
         showAllNav: s.showAllNav,
         sidebarCollapsed: s.sidebarCollapsed,
         requireApprovalForWrite: s.requireApprovalForWrite,
+        pythonSyntaxCheck: s.pythonSyntaxCheck,
         intelligenceDepth: s.intelligenceDepth,
         preferredProvider: s.preferredProvider,
         outputFormat: s.outputFormat,
