@@ -58,6 +58,8 @@ pub struct PlannedToolCall {
 
 #[derive(Debug, Clone)]
 pub struct TaskRequest {
+    /// None selects automatically. An empty list disables skill guidance for this task.
+    pub skills: Option<Vec<String>>,
     pub generation: warkam_inference::Generation,
     pub history: String,
     pub objective: String,
@@ -74,6 +76,7 @@ pub struct TaskRequest {
 impl TaskRequest {
     pub fn simple(objective: impl Into<String>, workspace_root: PathBuf) -> Self {
         Self {
+            skills: None,
             generation: Default::default(),
             objective: objective.into(),
             history: String::new(),
@@ -1050,6 +1053,10 @@ impl WarkamKernel {
     pub fn prepare_task(&self, request: &TaskRequest) -> Result<UniversalTaskContract> {
         self.emergency_stop.check("execute_objective")?;
 
+        if let Some(ids) = &request.skills {
+            crate::skills::validate(ids)?;
+        }
+
         // 1. Task initialization
         let mut task = UniversalTaskContract::new(
             &request.objective,
@@ -1964,6 +1971,20 @@ impl WarkamKernel {
             } else {
                 None
             };
+            let blocked = if !safety_gate_passed || blocked_reason.is_some() {
+                Some("policy_gate")
+            } else if route.selected_provider_id == "deterministic-local" {
+                Some("model_required")
+            } else {
+                None
+            };
+            let skills = crate::skills::SkillPlan::compose(
+                &task.objective,
+                request.skills.as_deref(),
+                effective_profile,
+                effective_context_budget.saturating_sub(infer_req.prompt.len()),
+                blocked,
+            );
             let mut notes = Vec::new();
             let local = routing_ctx.require_local_only
                 && route.selected_provider_id != "deterministic-local";
@@ -1973,7 +1994,9 @@ impl WarkamKernel {
                 deep,
                 local,
                 safety_gate_passed && blocked_reason.is_none(),
-                effective_context_budget.saturating_sub(infer_req.prompt.len()),
+                effective_context_budget
+                    .saturating_sub(infer_req.prompt.len())
+                    .saturating_sub(skills.bytes),
             );
             self.emit(ExecutionEvent::new(
                 Some(task.id.clone()),
@@ -1981,7 +2004,7 @@ impl WarkamKernel {
                 EventKind::ReasoningSelected,
                 "warkam-observer",
                 format!("Planned {} specialist reviews", plan.reviewers),
-                json!({"review_plan": plan}),
+                json!({"review_plan": plan, "skill_plan": skills}),
             ))?;
             if plan.reviewers > 0 {
                 let reviewers = task.relevant_disciplines.clone();
@@ -1998,6 +2021,10 @@ impl WarkamKernel {
                         ),
                         offline_only: true,
                     };
+                    if let Some(focus) = skills.steps.get(slot) {
+                        ctx.prompt.push('\n');
+                        ctx.prompt.push_str(&focus.line());
+                    }
                     if let HookDecision::Deny(reason) = self.hooks.run_pre_model(&mut ctx) {
                         return Err(WarkamError::PolicyViolation(reason));
                     }
@@ -2042,16 +2069,19 @@ impl WarkamKernel {
                     ))?;
                 }
             }
-            if !notes.is_empty() {
+            if !notes.is_empty() || !skills.steps.is_empty() {
+                let mut prompt = std::mem::take(&mut infer_req.prompt);
+                if !notes.is_empty() {
+                    let heading = "\nReconcile these unverified perspectives. Flag disagreements.\n";
+                    prompt.push_str(heading);
+                    prompt.push_str(&notes.join("\n"));
+                }
+                skills.apply(&mut prompt);
                 let mut ctx = PreModelHookContext {
                     task_id: task.id.clone(),
                     provider_hint: Some(route.selected_provider_id),
-                    prompt: format!(
-                        "{}\nReconcile these unverified perspectives. Flag disagreements.\n{}",
-                        infer_req.prompt,
-                        notes.join("\n")
-                    ),
-                    offline_only: true,
+                    prompt,
+                    offline_only: routing_ctx.require_local_only,
                 };
                 if let HookDecision::Deny(reason) = self.hooks.run_pre_model(&mut ctx) {
                     return Err(WarkamError::PolicyViolation(reason));

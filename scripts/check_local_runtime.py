@@ -96,12 +96,35 @@ def run_checks():
     call("models/local", {"name": "absent"}, 404)
     assert call("models/local", {"name": "second"})["model"] == "second"
     call("models/local", {"name": "wrong"}, 400)
+    catalog = call("skills")
+    assert len(catalog["skills"]) == 50 and catalog["limit"] == 4
+    assert all(set(s) == {"id", "stage", "name"} for s in catalog["skills"])
+    for ids in [["unknown"], ["ocr", "ocr"], ["debug", "quiz", "legal", "risk", "summary"]]:
+        call("tasks", {"objective": "Explain", "skills": ids}, 400)
+    single = {"objective": "Review this code and write tests", "max_inference_calls": 1,
+              "preferred_provider": "ollama-local"}
+    for options, expected in [({}, ["code-review", "test-design"]),
+                              ({"skills": ["quiz", "extract"]}, ["extract", "quiz"]),
+                              ({"skills": []}, []), ({"objective": "Hello"}, [])]:
+        before = len(prompts)
+        run = call("tasks", {**single, **options})
+        plan = call("tasks/" + run["task"]["id"] + "/trace")["skills"]
+        assert len(prompts) == before + 1
+        selected = [s["id"] for s in plan["steps"]]
+        assert selected == expected or (plan["reason"] == "resource_limit" and
+                                        len(selected) == 1 and selected[0] in expected), plan
+        assert ("Task guidance only." in prompts[-1]) == bool(expected)
+        assert ("Trace changed paths" in prompts[-1]) == ("code-review" in selected)
+        assert ("plausible distractors" in prompts[-1]) == ("quiz" in selected)
+    print("PASS skill metadata, automatic composition, override, disable and task isolation")
     req = {"objective": "Explain design and psychology", "history": "prior-message",
            "mode": "deep", "preferred_provider": "ollama-local"}
     call("models/specialists", {"models": ["first", "first"]}, 400)
     call("models/specialists", {"models": ["first", "second"]})
     start = len(prompts)
-    result = call("tasks", req)
+    result = call("tasks", dict(req, skills=["compare", "critique"]))
+    assert "Evaluate candidates against identical" in prompts[start]
+    assert "Evaluate candidates against identical" in prompts[-1]
     assert result["inference_model"] == "second"
     assert result["proof"]["status"] != "verified_complete"
     assert len(prompts) - start == 3, prompts[start:]

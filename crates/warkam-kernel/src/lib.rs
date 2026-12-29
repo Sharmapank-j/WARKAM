@@ -4,6 +4,7 @@
 pub mod compiler;
 pub mod hooks;
 pub mod kernel;
+pub mod skills;
 pub mod stream;
 
 pub use compiler::{
