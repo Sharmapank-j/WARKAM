@@ -1,0 +1,280 @@
+decompose	Break down the onboarding work
+decompose	Split into tasks for two engineers
+decompose	List the subtasks
+decompose	कृपया चरणों में बांटो इस विषय पर
+decompose	Iske liye hisson mein baanto please
+roadmap	Outline milestones for this quarter
+roadmap	I need a project plan
+roadmap	Suggest a development plan
+roadmap	कृपया कार्य योजना इस विषय पर
+roadmap	Iske liye yojana banao please
+requirements	Capture user stories for checkout
+requirements	Set acceptance criteria for signup
+requirements	Collect the requirements
+requirements	कृपया आवश्यकताएं इस विषय पर
+requirements	Iske liye zarooratein batao please
+ideation	Brainstorm names for a team
+ideation	Give me creative ideas
+ideation	Suggest ideas for weekend activities
+ideation	कृपया नए विचार इस विषय पर
+ideation	Iske liye naye ideas please
+research-plan	Formulate a research question
+research-plan	Outline the research design
+research-plan	Prepare a research plan
+research-plan	कृपया शोध योजना इस विषय पर
+research-plan	Iske liye research ki planning please
+architecture	Outline the system design
+architecture	Draw the software architecture
+architecture	Assess the system architecture
+architecture	कृपया सिस्टम संरचना इस विषय पर
+architecture	Iske liye system ka design please
+workflow	Automate weekly exports
+workflow	Suggest an automated workflow
+workflow	Plan workflow automation
+workflow	कृपया स्वचालित करो इस विषय पर
+workflow	Iske liye automate karo please
+resource-plan	Estimate VRAM needs
+resource-plan	Help me choose a model
+resource-plan	Review resource allocation
+resource-plan	कृपया मॉडल चुनो इस विषय पर
+resource-plan	Iske liye model chuno please
+root-cause	Identify the root cause
+root-cause	Why did it fail yesterday
+root-cause	Prepare a failure analysis
+root-cause	कृपया मूल कारण इस विषय पर
+root-cause	Iske liye asli wajah please
+compare	Compare two approaches
+compare	List the pros and cons
+compare	Which is better for beginners
+compare	कृपया तुलना करो इस विषय पर
+compare	Iske liye tulna karo please
+synthesis	Combine findings from both groups
+synthesis	Integrate findings into one answer
+synthesis	Synthesize the two discussions
+synthesis	कृपया निष्कर्ष मिलाओ इस विषय पर
+synthesis	Iske liye findings jodo please
+literature	Perform a literature review
+literature	Search for research papers
+literature	Outline a systematic review
+literature	कृपया साहित्य समीक्षा इस विषय पर
+literature	Iske liye papers ki samiksha please
+hypotheses	Suggest alternative explanations
+hypotheses	Propose a hypothesis
+hypotheses	Rank the hypotheses
+hypotheses	कृपया परिकल्पना इस विषय पर
+hypotheses	Iske liye parikalpana please
+extract	Extract all dates
+extract	Pull out names and totals
+extract	Use structured extraction for these rows
+extract	कृपया जानकारी निकालो इस विषय पर
+extract	Iske liye fields nikalo please
+ocr	Apply OCR to the receipt
+ocr	Transcribe this image
+ocr	Convert this scan to text
+ocr	कृपया चित्र से पाठ इस विषय पर
+ocr	Iske liye photo se text please
+visual	Interpret image details
+visual	Describe the attached images
+visual	Analyze image composition
+visual	कृपया चित्र का वर्णन इस विषय पर
+visual	Iske liye tasveer samjhao please
+data	Analyze this dataset
+data	Explain the statistics
+data	Perform data analysis
+data	कृपया डेटा विश्लेषण इस विषय पर
+data	Iske liye data ka vishleshan please
+finance	Build a financial model
+finance	Estimate cash flow
+finance	Review the budget forecast
+finance	कृपया वित्तीय विश्लेषण इस विषय पर
+finance	Iske liye paison ka hisaab please
+legal	Review this contract
+legal	Perform legal analysis
+legal	Complete a contract review
+legal	कृपया कानूनी समीक्षा इस विषय पर
+legal	Iske liye kanooni jaanch please
+code-review	Review this code for defects
+code-review	Provide a code review
+code-review	Review my code carefully
+code-review	कृपया कोड की समीक्षा इस विषय पर
+code-review	Iske liye code ki jaanch please
+debug	Debug the parser
+debug	Fix the bug in login
+debug	Track this runtime error
+debug	कृपया त्रुटि सुधारो इस विषय पर
+debug	Iske liye bug sudharo please
+knowledge	Organize notes by topic
+knowledge	Build a knowledge graph
+knowledge	Organise notes into folders
+knowledge	कृपया ज्ञान व्यवस्थित करो इस विषय पर
+knowledge	Iske liye notes sajao please
+summary	Summarize the article
+summary	Give the key takeaways
+summary	Sum this up in two lines
+summary	कृपया सारांश इस विषय पर
+summary	Iske liye saar likho please
+report	Draft a report on exports
+report	Prepare a report for the team
+report	Write a short report for me
+report	कृपया रिपोर्ट बनाओ इस विषय पर
+report	Iske liye report likho please
+email	Compose email to support
+email	Write a mail asking for leave
+email	Draft an email to the team
+email	कृपया ईमेल लिखो इस विषय पर
+email	Iske liye mail likho please
+translation	Translate into French
+translation	Give a bilingual output
+translation	Can I have a translation
+translation	कृपया अनुवाद इस विषय पर
+translation	Iske liye anuvad please
+slides	Build a presentation on rain
+slides	Create a slide deck
+slides	I need a PPT for tomorrow
+slides	कृपया स्लाइड बनाओ इस विषय पर
+slides	Iske liye slides banao please
+spreadsheet	Export to Excel
+spreadsheet	Make a spreadsheet
+spreadsheet	Build a workbook
+spreadsheet	कृपया स्प्रेडशीट इस विषय पर
+spreadsheet	Iske liye sheet banao please
+charts	Make a pie chart
+charts	Draw a line chart
+charts	Plot the series
+charts	कृपया ग्राफ बनाओ इस विषय पर
+charts	Iske liye graph banao please
+coding	Write a function to sort
+coding	Implement a calendar
+coding	Build an app for reminders
+coding	कृपया कोड लिखो इस विषय पर
+coding	Iske liye code likho please
+refactor	Refactor the module
+refactor	Simplify code here
+refactor	Clean up this code
+refactor	कृपया कोड सरल करो इस विषय पर
+refactor	Iske liye code sudharo please
+api-design	Design an API for orders
+api-design	Specify the API schema
+api-design	Document a REST API
+api-design	कृपया एपीआई बनाओ इस विषय पर
+api-design	Iske liye api banao please
+ui-design	Redesign the home screen
+ui-design	Create a wireframe
+ui-design	Improve UI spacing
+ui-design	कृपया इंटरफेस सुधारो इस विषय पर
+ui-design	Iske liye ui sudharo please
+tutoring	Teach me algebra
+tutoring	Explain simply for a child
+tutoring	Give a step by step explanation
+tutoring	कृपया सरल भाषा इस विषय पर
+tutoring	Iske liye aasaan bhasha please
+quiz	Quiz me on geography
+quiz	Prepare flashcards
+quiz	Give me MCQs on optics
+quiz	कृपया प्रश्नोत्तरी इस विषय पर
+quiz	Iske liye sawal banao please
+clinical-notes	Draft the hospital course
+clinical-notes	Format these clinical notes
+clinical-notes	Organize clinical documentation
+clinical-notes	कृपया डिस्चार्ज सारांश इस विषय पर
+clinical-notes	Iske liye discharge ka saar please
+study-notes	Give revision notes
+study-notes	I need a study guide
+study-notes	Create exam notes on triangles
+study-notes	कृपया परीक्षा नोट्स इस विषय पर
+study-notes	Iske liye padhai ke notes please
+rewrite	Rewrite this sentence
+rewrite	Proofread the draft
+rewrite	Improve wording and grammar
+rewrite	कृपया दोबारा लिखो इस विषय पर
+rewrite	Iske liye dobara likho please
+fact-check	Verify claims in the article
+fact-check	Check sources for this statement
+fact-check	Fact check the headline
+fact-check	कृपया तथ्य जांचो इस विषय पर
+fact-check	Iske liye sach jaancho please
+test-design	Write tests for sorting
+test-design	List the test cases
+test-design	Plan unit tests
+test-design	कृपया परीक्षण लिखो इस विषय पर
+test-design	Iske liye tests likho please
+security	Conduct a security review
+security	Suggest security hardening
+security	Prepare a security audit
+security	कृपया सुरक्षा समीक्षा इस विषय पर
+security	Iske liye suraksha jaanch please
+privacy	Redact personal details
+privacy	Remove identifiers from these notes
+privacy	Anonymize the table
+privacy	कृपया पहचान हटाओ इस विषय पर
+privacy	Iske liye naam hatao please
+risk	Perform risk analysis
+risk	Identify risks in the rollout
+risk	Draft a risk assessment
+risk	कृपया जोखिम विश्लेषण इस विषय पर
+risk	Iske liye jokhim batao please
+math-check	Check arithmetic for me
+math-check	Check the math in this proof
+math-check	Verify calculation accuracy
+math-check	कृपया गणना जांचो इस विषय पर
+math-check	Iske liye hisab jaancho please
+performance	Look for a memory leak
+performance	Discuss performance optimization
+performance	Optimize performance here
+performance	कृपया प्रदर्शन सुधारो इस विषय पर
+performance	Iske liye speed badhao please
+accessibility	Check keyboard navigation
+accessibility	Assess WCAG support
+accessibility	Improve screen reader access
+accessibility	कृपया सुगम्यता इस विषय पर
+accessibility	Iske liye sugamta please
+release	Prepare a release checklist
+release	Is the app ready to release
+release	Assess release readiness
+release	कृपया रिलीज जांच इस विषय पर
+release	Iske liye release ki jaanch please
+critique	Challenge assumptions in this draft
+critique	Find weaknesses in the proposal
+critique	Critique this approach
+critique	कृपया आलोचना करो इस विषय पर
+critique	Iske liye kamiyaan batao please
+completeness	Check for omissions in this list
+completeness	Find missing items
+completeness	Check completeness of the draft
+completeness	कृपया क्या छूटा इस विषय पर
+completeness	Iske liye kya chhuta please
+consistency	Find contradictions between drafts
+consistency	Check consistency across pages
+consistency	Do a consistency check
+consistency	कृपया विरोधाभास इस विषय पर
+consistency	Iske liye virodhabhas please
+-	Hello there
+-	How are you today
+-	What is the time
+-	Thanks
+-	No tests
+-	Do not translate
+-	अनुवाद मत करो
+-	Please skip tests
+-	Hi [Attached File: x] write tests
+-	क्या हाल है
+-	Namaste
+-	Good morning
+-	Do not summarize
+-	Translate mat karo
+-	No code review
+-	Hello [Attached File: test] summarize
+-	No roadmap
+-	Have a nice day
+-	बताओ आज कौन सा दिन है
+-	Can you hear me
+summary,translation	सारांश और अनुवाद करो
+code-review,test-design	Code ki jaanch aur tests likho
+privacy,clinical-notes	Clinical notes se naam hatao
+data,charts	Data analysis karo aur graph banao
+summary,slides	Saar likho aur slides banao
+report,fact-check	Report likho aur sach jaancho
+email,rewrite	Draft an email then proofread it
+ui-design,accessibility	UI sudharo with keyboard navigation
+debug,test-design	Fix the bug in the app and write tests
+compare,finance	Compare the cash flow over two years

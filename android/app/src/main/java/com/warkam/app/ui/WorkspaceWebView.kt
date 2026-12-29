@@ -279,17 +279,14 @@ fun WorkspaceWebView(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
-                        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                         setBackgroundColor(android.graphics.Color.parseColor("#101114"))
-                        if (com.warkam.app.BuildConfig.DEBUG) {
-                            WebView.setWebContentsDebuggingEnabled(true)
-                        }
+                        WebView.setWebContentsDebuggingEnabled(false)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.allowFileAccess = false
                         settings.allowContentAccess = true
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        settings.mediaPlaybackRequiresUserGesture = false
+                        settings.mediaPlaybackRequiresUserGesture = true
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             settings.isAlgorithmicDarkeningAllowed = false
                         }
@@ -314,32 +311,26 @@ fun WorkspaceWebView(
                                 request: WebResourceRequest?,
                             ): Boolean {
                                 val target = request?.url ?: return false
-                                val host = target.host?.lowercase() ?: ""
-                                if (host == "127.0.0.1" || host == "localhost") {
+                                val origin = Uri.parse(baseUrl)
+                                if (target.scheme == origin.scheme && target.authority == origin.authority) {
                                     return false
                                 }
-                                // Hand non-loopback links to the system browser instead of loading inside privileged WebView.
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, target))
+                                if (request.isForMainFrame && request.hasGesture() &&
+                                    target.scheme in setOf("https", "http")
+                                ) {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, target)) }
                                 }
                                 return true
                             }
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                Log.i("WarkamWebView", "onPageStarted url=$url")
                                 pageLoading = true
                                 pageError = null
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                Log.i("WarkamWebView", "onPageFinished url=$url title=${view?.title}")
                                 pageLoading = false
                                 canGoBack = view?.canGoBack() == true
-                                view?.evaluateJavascript(
-                                    "(function(){var r=document.getElementById('root');var b=r?r.getBoundingClientRect():null;var h=document.querySelector('h1');return 'vw='+window.innerWidth+'x'+window.innerHeight+' root='+(b?Math.round(b.width)+'x'+Math.round(b.height):'null')+' h1='+(h?h.textContent:'none')+' len='+(r?r.innerHTML.length:0);})()"
-                                ) { res ->
-                                    Log.i("WarkamWebView", "DOM probe: $res")
-                                }
                             }
 
                             override fun onReceivedError(
@@ -347,10 +338,6 @@ fun WorkspaceWebView(
                                 request: WebResourceRequest?,
                                 error: WebResourceError?,
                             ) {
-                                Log.w(
-                                    "WarkamWebView",
-                                    "onReceivedError main=${request?.isForMainFrame} url=${request?.url} code=${error?.errorCode} desc=${error?.description}"
-                                )
                                 if (request?.isForMainFrame == true) {
                                     pageError = error?.description?.toString() ?: "Failed to load local workspace"
                                     pageLoading = false
@@ -364,19 +351,13 @@ fun WorkspaceWebView(
                             ) {
                                 Log.w(
                                     "WarkamWebView",
-                                    "onReceivedHttpError url=${request?.url} status=${errorResponse?.statusCode}"
+                                    "HTTP response status=" + errorResponse?.statusCode
                                 )
                             }
                         }
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                                consoleMessage?.let {
-                                    Log.i(
-                                        "WarkamWebView",
-                                        "[${it.messageLevel()}] ${it.sourceId()}:${it.lineNumber()} ${it.message()}"
-                                    )
-                                }
                                 return true
                             }
 

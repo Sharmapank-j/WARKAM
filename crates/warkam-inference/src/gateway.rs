@@ -91,6 +91,13 @@ pub struct ProviderDescriptor {
     pub notes: String,
 }
 
+/// Native multi-turn chat message passed through model adapters that support role arrays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InferenceRequest {
     #[serde(skip)]
@@ -99,6 +106,10 @@ pub struct InferenceRequest {
     pub resource_profile: Option<warkam_core::ResourceProfile>,
     pub objective: String,
     pub prompt: String,
+    #[serde(default)]
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub num_ctx: Option<u32>,
     pub disciplines: Vec<String>,
     pub required_capability: ModelCapabilityKind,
     pub max_tokens: u32,
@@ -122,16 +133,24 @@ impl InferenceRequest {
     pub(crate) fn native_context(&self, prompt: &str) -> usize {
         use warkam_core::ResourceProfile;
         let ceiling = match self.resource_profile {
-            Some(ResourceProfile::Critical) | None => 1024,
-            Some(ResourceProfile::Constrained) => 2048,
-            Some(ResourceProfile::Balanced) => 4096,
-            Some(ResourceProfile::HighCapacity) => 8192,
+            Some(ResourceProfile::Critical) | None => 2048,
+            Some(ResourceProfile::Constrained) => 4096,
+            Some(ResourceProfile::Balanced) => 8192,
+            Some(ResourceProfile::HighCapacity) => 16384,
         };
+        let history_bytes: usize = self.messages.iter().map(|m| m.content.len() + 16).sum();
+        let system_tokens = (2_750usize
+            .saturating_add(self.system_prefix.as_deref().map_or(0, str::len)))
+        .div_ceil(3);
+        let vision_tokens = self.generation.images().len().saturating_mul(1024);
         prompt
             .len()
+            .saturating_add(history_bytes)
+            .saturating_add(system_tokens)
             .saturating_add(self.max_tokens as usize)
+            .saturating_add(vision_tokens)
             .saturating_add(128)
-            .clamp(512, ceiling)
+            .clamp(1024, ceiling)
             .next_power_of_two()
     }
 }
@@ -143,10 +162,12 @@ impl Default for InferenceRequest {
             resource_profile: None,
             objective: String::new(),
             prompt: String::new(),
+            messages: Vec::new(),
+            num_ctx: None,
             disciplines: Vec::new(),
             required_capability: ModelCapabilityKind::Language,
-            max_tokens: 512,
-            temperature: 0.2,
+            max_tokens: 1024,
+            temperature: 0.15,
             reasoning_effort: ReasoningEffort::Medium,
             system_prefix: None,
             prefix_cache_key: None,
@@ -172,11 +193,15 @@ pub struct InferenceResponse {
 #[test]
 fn native_window_reserves_generation_space_within_the_device_profile() {
     let mut req = InferenceRequest::default();
-    assert_eq!(req.native_context("Say hello"), 1024);
-    assert_eq!(req.native_context(&"a".repeat(9000)), 1024);
+    assert_eq!(req.native_context("Say hello"), 2048);
+    assert_eq!(req.native_context(&"a".repeat(9000)), 2048);
     req.resource_profile = Some(warkam_core::ResourceProfile::Balanced);
     assert_eq!(req.native_context(&"a".repeat(2000)), 4096);
-    assert_eq!(req.native_context(&"a".repeat(9000)), 4096);
+    assert_eq!(req.native_context(&"a".repeat(9000)), 8192);
+    // Regression: GGUF load probe uses max_tokens=8 and must still leave room for DEFAULT_SYSTEM_PROMPT.
+    req.resource_profile = None;
+    req.max_tokens = 8;
+    assert!(req.native_context("Reply with OK") >= 1024);
 }
 
 impl InferenceResponse {
@@ -267,10 +292,15 @@ impl IntelligentInferenceRouter {
         let mut preferred: Option<(f64, &ProviderDescriptor, String)> = None;
 
         for p in providers {
-            if let Some(id @ ("llama-cpp" | "pocketnpu")) = ctx.preferred_provider.as_deref() {
-                if p.id != id {
+            if let Some(id) = ctx.preferred_provider.as_deref() {
+                if (matches!(id, "llama-cpp" | "pocketnpu") || id.starts_with("cloud:"))
+                    && p.id != id
+                {
                     continue;
                 }
+            } else if p.id.starts_with("cloud:") {
+                // Never auto-route to paid remote cloud providers unless explicitly selected.
+                continue;
             }
             if !p.available {
                 continue;
@@ -279,6 +309,15 @@ impl IntelligentInferenceRouter {
                 continue;
             }
             if ctx.require_privacy && !p.privacy_preserving {
+                continue;
+            }
+            if !p.local
+                && (ctx.preferred_provider.as_deref() != Some(p.id.as_str())
+                    || !ctx.cost_limit_usd.is_finite()
+                    || ctx.cost_limit_usd <= 0.0
+                    || !p.cost_per_1k_tokens_usd.is_finite()
+                    || p.cost_per_1k_tokens_usd <= 0.0)
+            {
                 continue;
             }
             if p.cost_per_1k_tokens_usd > 0.0 && ctx.cost_limit_usd <= 0.0 {
@@ -399,6 +438,11 @@ impl UniversalModelGateway {
         self.adapters.push(adapter);
     }
 
+    pub fn upsert_adapter(&mut self, adapter: Arc<dyn InferenceAdapter>) {
+        self.unload(&adapter.descriptor().id);
+        self.adapters.push(adapter);
+    }
+
     pub fn set_pocket_model(&mut self, adapter: PocketNpuAdapter) {
         self.adapters.retain(|a| a.descriptor().id != "pocketnpu");
         self.adapters.push(Arc::new(adapter));
@@ -439,11 +483,6 @@ impl UniversalModelGateway {
         req: &InferenceRequest,
     ) -> Result<(RoutingDecision, InferenceResponse)> {
         let decision = self.route(ctx)?;
-        if !req.generation.images().is_empty() && decision.selected_provider_id != "ollama-local" {
-            return Err(WarkamError::Validation(
-                "Select a local Ollama vision model for images.".into(),
-            ));
-        }
         let adapter = self
             .adapters
             .iter()
@@ -451,6 +490,33 @@ impl UniversalModelGateway {
             .ok_or_else(|| {
                 WarkamError::NotFound(format!("provider {}", decision.selected_provider_id))
             })?;
+        let descriptor = adapter.descriptor();
+        if !descriptor.local {
+            // Conservative byte-based estimate with a minimum charge of one block.
+            // Provider rates are estimates, not a billing guarantee.
+            let bytes = req.prompt.len()
+                + req.system_prefix.as_ref().map_or(0, String::len)
+                + req.messages.iter().map(|m| m.content.len()).sum::<usize>();
+            let blocks = (bytes + req.max_tokens as usize).div_ceil(1000).max(1);
+            let estimate = blocks as f64 * descriptor.cost_per_1k_tokens_usd;
+            if !estimate.is_finite() || estimate > ctx.cost_limit_usd {
+                return Err(WarkamError::BudgetExhausted(
+                    "Remote estimate exceeds the remaining task budget".into(),
+                ));
+            }
+        }
+        if !req.generation.images().is_empty() {
+            let desc = adapter.descriptor();
+            let allowed = decision.selected_provider_id == "ollama-local"
+                || desc
+                    .supported_capabilities
+                    .contains(&ModelCapabilityKind::Vision);
+            if !allowed {
+                return Err(WarkamError::Validation(
+                    "Select a local Ollama vision model or llama.cpp with llama-mtmd-cli and mmproj for images.".into(),
+                ));
+            }
+        }
         match adapter.infer(req).await {
             Ok(resp) => {
                 self.router
@@ -641,6 +707,25 @@ mod tests {
                 .as_deref(),
             Some("ollama-local")
         );
+        let mut remote = ollama.clone();
+        remote.local = false;
+        remote.id = "cloud:test".into();
+        remote.cost_per_1k_tokens_usd = 0.002;
+        let mut ctx = RoutingContext {
+            require_local_only: false,
+            require_privacy: false,
+            preferred_provider: Some(remote.id.clone()),
+            ..d_ctx.clone()
+        };
+        let providers = &[remote];
+        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            ctx.cost_limit_usd = invalid;
+            assert!(router.route(providers, &ctx).is_err());
+        }
+        ctx.cost_limit_usd = 0.01;
+        assert!(router.route(providers, &ctx).is_ok());
+        ctx.preferred_provider = Some("ollama-local".into());
+        assert!(router.route(providers, &ctx).is_err());
         let n_ctx = RoutingContext {
             preferred_tier: ModelTier::SmallLocal,
             ..d_ctx

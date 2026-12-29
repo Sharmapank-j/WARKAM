@@ -1,9 +1,43 @@
-import { Suspense, lazy, useEffect, useRef } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { LoadingState } from "@/components/shared/StateBlocks";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import "@xterm/xterm/css/xterm.css";
 
-const MonacoEditor = lazy(() => import("@monaco-editor/react"));
+const MonacoEditor = lazy(async () => {
+  const [
+    reactMonaco,
+    monaco,
+    { default: EditorWorker },
+    { default: JsonWorker },
+    { default: CssWorker },
+    { default: HtmlWorker },
+    { default: TsWorker },
+  ] = await Promise.all([
+    import("@monaco-editor/react"),
+    import("monaco-editor"),
+    import("monaco-editor/esm/vs/editor/editor.worker?worker"),
+    import("monaco-editor/esm/vs/language/json/json.worker?worker"),
+    import("monaco-editor/esm/vs/language/css/css.worker?worker"),
+    import("monaco-editor/esm/vs/language/html/html.worker?worker"),
+    import("monaco-editor/esm/vs/language/typescript/ts.worker?worker"),
+  ]);
+  const g = self as typeof self & {
+    MonacoEnvironment?: { getWorker: (_moduleId: string, label: string) => Worker };
+  };
+  if (!g.MonacoEnvironment) {
+    g.MonacoEnvironment = {
+      getWorker(_moduleId: string, label: string) {
+        if (label === "json") return new JsonWorker();
+        if (label === "css" || label === "scss" || label === "less") return new CssWorker();
+        if (label === "html" || label === "handlebars" || label === "razor") return new HtmlWorker();
+        if (label === "typescript" || label === "javascript") return new TsWorker();
+        return new EditorWorker();
+      },
+    };
+  }
+  reactMonaco.loader.config({ monaco });
+  return { default: reactMonaco.default };
+});
 
 function useResolvedTheme(): string {
   const theme = useWarkamStore((s) => s.theme);
@@ -28,7 +62,7 @@ export function CodeArtifactEditor({
   const monacoTheme = resolved === "light" ? "light" : "vs-dark";
 
   return (
-    <Suspense fallback={<LoadingState label="Loading Monaco code editor…" />}>
+    <Suspense fallback={<LoadingState label="Loading offline Monaco code editor…" />}>
       <div className="min-h-[280px] overflow-hidden rounded-control border border-border bg-bg" style={{ height }}>
         <MonacoEditor
           height="100%"
@@ -42,6 +76,7 @@ export function CodeArtifactEditor({
             fontFamily: "JetBrains Mono, ui-monospace, monospace",
             automaticLayout: true,
             scrollBeyondLastLine: false,
+            wordWrap: "on",
             padding: { top: 10 },
           }}
         />
@@ -57,7 +92,10 @@ export function CodeArtifactEditor({
 export function KernelEventTerminal({ lines }: { lines: string[] }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<import("@xterm/xterm").Terminal | null>(null);
+  const linesRef = useRef<string[]>(lines);
+  linesRef.current = lines;
   const lastCountRef = useRef(0);
+  const [readyTick, setReadyTick] = useState(0);
   const resolved = useResolvedTheme();
   const isLight = resolved === "light";
 
@@ -101,10 +139,12 @@ export function KernelEventTerminal({ lines }: { lines: string[] }) {
       term.writeln("");
       termRef.current = term;
       lastCountRef.current = 0;
-      for (const line of lines) {
+      const initialLines = linesRef.current;
+      for (const line of initialLines) {
         term.writeln(line);
       }
-      lastCountRef.current = lines.length;
+      lastCountRef.current = initialLines.length;
+      setReadyTick((t) => t + 1);
 
       resizeObs = new ResizeObserver(() => fit.fit());
       resizeObs.observe(containerRef.current);
@@ -116,7 +156,6 @@ export function KernelEventTerminal({ lines }: { lines: string[] }) {
       termRef.current?.dispose();
       termRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resolved, isLight]);
 
   useEffect(() => {
@@ -124,13 +163,19 @@ export function KernelEventTerminal({ lines }: { lines: string[] }) {
     if (!term) return;
     if (lines.length < lastCountRef.current) {
       term.clear();
+      term.writeln(
+        isLight
+          ? "\x1b[38;2;59;91;189mwarkam kernel event console\x1b[0m (read-only stream from /api/events)"
+          : "\x1b[38;2;165;186;255mwarkam kernel event console\x1b[0m (read-only stream from /api/events)"
+      );
+      term.writeln("");
       lastCountRef.current = 0;
     }
     for (let i = lastCountRef.current; i < lines.length; i++) {
       term.writeln(lines[i]);
     }
     lastCountRef.current = lines.length;
-  }, [lines]);
+  }, [lines, readyTick, isLight]);
 
   return (
     <div

@@ -73,6 +73,11 @@ pub struct WarkamConfig {
     pub openai_compat_endpoint: Option<String>,
     pub openai_compat_model: Option<String>,
     #[serde(default)]
+    pub allow_cloud_inference: bool,
+    /// Opt-in zero-execution isolated Python AST syntax verification inside Observer.
+    #[serde(default)]
+    pub enable_python_ast_check: bool,
+    #[serde(default)]
     pub pocketnpu_endpoint: Option<String>,
     #[serde(default)]
     pub pocketnpu_binary: Option<PathBuf>,
@@ -115,12 +120,14 @@ impl Default for WarkamConfig {
             offline_only: true,
             max_parallel_agents: 2,
             max_retries: 2,
-            default_context_budget_bytes: 16_384,
+            default_context_budget_bytes: 32_768,
             default_cost_limit_usd: 0.0,
             ollama_endpoint: "http://127.0.0.1:11434".to_string(),
             ollama_model: None,
             openai_compat_endpoint: None,
             openai_compat_model: None,
+            allow_cloud_inference: false,
+            enable_python_ast_check: false,
             pocketnpu_endpoint: Some("http://127.0.0.1:8080".to_string()),
             pocketnpu_binary: None,
             pocketnpu_model: None,
@@ -160,6 +167,20 @@ impl WarkamConfig {
             let trimmed = model.trim();
             if !trimmed.is_empty() {
                 self.openai_compat_model = Some(trimmed.to_string());
+            }
+        }
+        if let Ok(raw) = std::env::var("WARKAM_TASK_BUDGET_USD") {
+            self.default_cost_limit_usd = raw
+                .parse::<f64>()
+                .ok()
+                .filter(|amount| amount.is_finite() && *amount > 0.0)
+                .unwrap_or(0.0);
+        }
+        if let Ok(flag) = std::env::var("WARKAM_ALLOW_CLOUD") {
+            let lower = flag.trim().to_ascii_lowercase();
+            if matches!(lower.as_str(), "1" | "true" | "yes") {
+                self.allow_cloud_inference = true;
+                self.offline_only = false;
             }
         }
         if let Ok(ep) = std::env::var("WARKAM_POCKETNPU_ENDPOINT") {

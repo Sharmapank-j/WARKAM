@@ -1,7 +1,20 @@
 # Changelog
 
-## v0.2 multi-agent harness upgrade · Unreleased
+## v0.2.0-beta.1
 
+- Added portable desktop launchers, an additional Android package with two local engines and a seven-package manifest check before release.
+- Added session-scoped cloud budget controls, optional API login, project restrictions, browser origin checks, media worker limits and clearer professional review status.
+- Restricted actions to user instructions. Model output and attached text cannot independently authorize a chat action. Sensitive work skips experience reuse.
+- Extended the 50 automatic guides with Hindi and Hinglish triggers. Added labelled regression fixtures and negative tests.
+- Updated Rust dependencies and pinned Android setup actions. Added cross-platform version checks.
+
+### Runtime and interface
+
+- **WASM sandbox, PDF/media ingest & image backend adapter (`warkam-capabilities`, `warkam-cognition`, `warkam-inference`, `warkam-cli`, `web/`):** Added pure-Rust `wasmi` `0.42.1` fuel-metered air-gapped WebAssembly sandbox (`POST /api/sandbox/wasm`), `lopdf` `0.42.0` PDF text extraction and audio/video/image container metadata ingestion (`POST /api/multimodal/ingest`), OpenAI-compatible `/v1/images/generations` backend adapter (`POST /api/images/generate`), and chat routing for image requests to an active raster backend or instant SVG preview (never fabricating fake raster images).
+- **Grounded multi-source web search & headless CDP browser (`warkam-inference`, `warkam-cli`, `web/`):** Added opt-in Wikipedia/DuckDuckGo/Google CSE web search grounding (`search.rs`), fixed cross-topic query carry-forward, and added a localhost Chrome/Edge CDP browser bridge (`POST /api/browser/{start,stop,navigate,action,agent-step}` and `browser.browse` read-only chat tool) with an interactive `BrowserView` panel.
+- **Native multi-turn/project context, profile injection & memory controls (`warkam-knowledge`, `warkam-kernel`, `warkam-cli`, `web/`):** Wired native multi-turn & project-scoped context handling, injected `UserKnowledgeProfile::format_for_prompt()` into non-greeting chats, added pinned-always memory retrieval plus `MemoryStore::update()`, `KnowledgeGraph::remove_node()`, stopped boilerplate unverified-task memory spam, and added `PATCH /api/memory/{id}`, `GET /api/memory/export`, `DELETE /api/knowledge/{id}`, `GET /api/user-profile/export`, and `GET /api/context/preview`.
+- **Repetition controls, static code checks, opt-in Python AST check & llama.cpp GPU offload (`warkam-inference`, `warkam-observer`, `warkam-kernel`, `warkam-cli`, `web/`):** Added decode repetition controls, pure-Rust static code checks with 1-retry Observer auto-repair, opt-in isolated zero-execution Python AST checking (`syntax_check.rs`), fixed `InferenceRequest::native_context()` omitting `DEFAULT_SYSTEM_PROMPT`, added opt-in `WARKAM_LLAMA_NGL` Vulkan/GPU offload support for `llama.cpp`, and added an opt-in CSP-sandboxed `Run Interactive` HTML preview and `Truncated / incomplete` badge.
+- Chat now supports direct user intents, progressive steps and visual diagram blocks. The model can use tool results as data. Follow-up requests from generated text do not run.
 - Expanded automatic routing for everyday requests and images. Chat now shows applied guides linked to Observer.
 
 - Added 50 built-in skills, automatic and manual composition, a per-message skills picker, CLI controls and Observer trace metadata.
@@ -18,17 +31,17 @@
 - **Closed-loop streaming Observer & evolution feedback (`warkam-observer`, `warkam-evolution`, `warkam-kernel`):** Added `DeterministicStreamMonitor`, cooldown-guarded `ClosedLoopObserver` (`DirectiveDeduplicator`), `EventStreamHub` (persist-before-broadcast), cancel-drain `JoinSet` safety on `PruneBranch`/`EmergencyStop`, verified-only blackboard fusion, and deduplicated `TeamRunFeedback` meta-learning + governance-checked evolution proposals.
 - **Lock-free SSE streaming & live operator controls (`warkam-cli`, `web/`, `frontend/`):** Upgraded `GET /api/tasks/{id}/stream` with `Last-Event-ID` / `?after_sequence=` replay, `?project=` scoping, and 10s keep-alive; added lock-free `POST /api/tasks/{id}/directives` and `GET /api/tasks/{id}/blackboard`; added live `Throttle Workers`, `Increase worker effort`, and `Cancel Run` controls in `ObserverView.tsx` and `frontend/app.js`.
 
-## v0.2 foundation · Unreleased
+### Execution controls
 
 Added an optional per-task inference limit, budget-aware specialist planning and a project-scoped Observer trace. A reduced call budget now leaves room for the primary answer. Existing release identifiers remain unchanged.
 
 
-## Unreleased integration branch
+### Project integration
 
 Added project selection and saved chat recovery, two configurable local reviewers, PocketNPU GGUF selection, reversible project format learning, advisory human review, and portable desktop packages. HTTP file tools now start inside each runtime data directory under workspace. Move only intended working files there.
 
 
-## [0.1.1] - Unreleased
+### Changes carried forward from 0.1.1 development
 
 ### Added
 - **Definition seams & provider decoupling (`warkam-core`, `warkam-capabilities`, `warkam-inference`, `warkam-kernel`):** Added pure definition traits (`ToolProvider`, `SandboxRunner`, `EnvironmentAdapter`, `VerifierPolicy`, `LifecycleHook`), `WorkspaceSandboxRunner`, `ProviderRegistry`, `verify_adapter_descriptor`, and `WarkamKernel::initialize_with_providers` to replace hardcoded adapter construction in the kernel and honor `disabled_providers` (retaining `deterministic-local` as offline fallback).

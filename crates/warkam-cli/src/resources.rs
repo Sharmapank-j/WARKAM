@@ -105,12 +105,26 @@ pub fn binary(k: &WarkamKernel, id: &str) -> Result<Option<PathBuf>> {
         .filter(|path| path.is_file())
         .or_else(|| executable(&p, id)))
 }
+pub fn mtmd_binary(k: &WarkamKernel) -> Result<Option<PathBuf>> {
+    let Some(base) = binary(k, "llama-cpp")? else {
+        return Ok(None);
+    };
+    let Some(parent) = base.parent() else {
+        return Ok(None);
+    };
+    let candidate = parent.join(format!("llama-mtmd-cli{}", std::env::consts::EXE_SUFFIX));
+    Ok((!candidate.is_symlink() && candidate.is_file()).then_some(candidate))
+}
+
 pub fn engines(k: &WarkamKernel) -> Vec<Value> {
+    let mtmd_ready = mtmd_binary(k).is_ok_and(|o| o.is_some());
     ["llama-cpp","pocketnpu"].iter().map(|id|{
         let result=binary(k,id);
         let installed=managed(k,id).is_ok_and(|d|d.join(".warkam-managed").is_file());
-        let active=k.gateway.list_providers().into_iter().find(|p|p.id==*id && p.available).map(|p|p.model_name);
-        json!({"id":id,"installed":installed,"ready":matches!(&result,Ok(Some(_))),"disabled":result.is_err(),"active":active,"package":package(id)})
+        let active_desc=k.gateway.list_providers().into_iter().find(|p|p.id==*id && p.available);
+        let vision=active_desc.as_ref().is_some_and(|p|p.supported_capabilities.contains(&warkam_inference::ModelCapabilityKind::Vision));
+        let active=active_desc.map(|p|p.model_name);
+        json!({"id":id,"installed":installed,"ready":matches!(&result,Ok(Some(_))),"disabled":result.is_err(),"active":active,"vision":vision,"mtmd_ready":(*id=="llama-cpp" && mtmd_ready),"package":package(id)})
     }).collect()
 }
 
@@ -218,16 +232,17 @@ async fn import(
     let mut stream = body.into_data_stream();
     let mut total = 0u64;
     let mut digest = Sha256::new();
-    while let Some(frame) = stream.next().await {
+    while let Some(frame) = tokio::time::timeout(Duration::from_secs(60), stream.next())
+        .await
+        .map_err(|_| invalid("Resource transfer stalled for 60 seconds"))?
+    {
         stop.check("import")?;
         let bytes = frame.map_err(|_| invalid("Transfer interrupted"))?;
         total += bytes.len() as u64;
         if total > length {
             return Err(invalid("Incorrect size"));
         }
-        if !model {
-            digest.update(&bytes);
-        }
+        digest.update(&bytes);
         file.write_all(&bytes).await?;
     }
     file.flush().await?;
@@ -236,8 +251,9 @@ async fn import(
     if total != length {
         return Err(invalid("Incomplete transfer"));
     }
+    let sha256 = hex::encode(digest.finalize());
     let ready = if let Some(pkg) = pkg {
-        if hex::encode(digest.finalize()) != pkg.sha256 {
+        if sha256 != pkg.sha256 {
             return Err(invalid(
                 "Runtime verification failed. Download the pinned release again.",
             ));
@@ -279,7 +295,7 @@ async fn import(
     } else {
         fs::rename(ready, &target)?;
     }
-    Ok(json!({"name":name,"bytes":total}))
+    Ok(json!({"name":name,"bytes":total,"sha256":sha256}))
 }
 
 #[derive(Deserialize)]
@@ -301,6 +317,11 @@ fn change(k: &mut WarkamKernel, kind: &str, name: &str) -> Result<()> {
     let providers = k.gateway.list_providers();
     match kind {
         "models" if valid_name(name) => {
+            if crate::models::is_projector_file(name)
+                && providers.iter().any(|p| p.available && p.id == "llama-cpp")
+            {
+                return Err(invalid("Unload llama.cpp before removing a projector"));
+            }
             if providers
                 .iter()
                 .any(|p| p.available && p.model_name == name)

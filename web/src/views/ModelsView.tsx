@@ -1,5 +1,7 @@
 import { ModelLibrary } from "./ModelLibrary";
 import { LocalRouting } from "./LocalRouting";
+import { CloudModelsPanel } from "./CloudModelsPanel";
+import { ImageGenPanel } from "./ImageGenPanel";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, RefreshCw, Sparkles } from "lucide-react";
@@ -16,7 +18,7 @@ import {
   PageHeading,
 } from "@/components/shared/StateBlocks";
 
-type ProviderFilter = "all" | "ready" | "local" | "unconfigured";
+type ProviderFilter = "all" | "ready" | "local" | "cloud" | "unconfigured";
 
 export function ModelsView() {
   const { preferredProvider, setPreferredProvider } = useWarkamStore();
@@ -35,17 +37,22 @@ export function ModelsView() {
   });
   const providers = statusQuery.data?.providers ?? [];
   const vision = useQuery({
-    queryKey:["vision", load.data?.model],
-    queryFn:warkamApi.vision, enabled:!!load.data, retry:false, staleTime:0,
+    queryKey: ["vision", "ollama-local", load.data?.model],
+    queryFn: () => warkamApi.vision("ollama-local"),
+    enabled: !!load.data,
+    retry: false,
+    staleTime: 0,
   });
   const activeObj = providers.find((p) => p.id === preferredProvider);
   const readyCount = providers.filter((p) => p.available).length;
   const localCount = providers.filter((p) => p.local).length;
+  const cloudCount = providers.filter((p) => !p.local).length;
   const unconfiguredCount = providers.filter((p) => !p.available).length;
 
   const filtered = providers.filter((p) => {
     if (filter === "ready") return p.available;
     if (filter === "local") return p.local;
+    if (filter === "cloud") return !p.local;
     if (filter === "unconfigured") return !p.available;
     return true;
   });
@@ -54,12 +61,15 @@ export function ModelsView() {
     { id: "all", label: "All", count: providers.length },
     { id: "ready", label: "Ready", count: readyCount },
     { id: "local", label: "Local", count: localCount },
+    { id: "cloud", label: "Cloud / Remote", count: cloudCount },
     { id: "unconfigured", label: "Not connected", count: unconfiguredCount },
   ];
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
       <ModelLibrary />
+      <CloudModelsPanel emergencyStopActive={statusQuery.data?.emergency_stop_active} />
+      <ImageGenPanel emergencyStopActive={statusQuery.data?.emergency_stop_active} />
       <section className="rounded-card border border-border bg-surface p-5" aria-label="Local model setup">
         <h2 className="font-semibold">Ollama</h2>
         <p className="my-2 text-sm text-muted">Choose a model installed in local Ollama. WARKAM sends a short test prompt before switching this runtime. Loading can use significant memory.</p>

@@ -44,6 +44,8 @@ export function ModelLibrary() {
   const {setPreferredProvider, preferredProvider, setActiveView} = useWarkamStore();
   const chosen = info?.engines.find(e => e.id === runtime) ?? info?.engines.find(e => e.ready) ?? info?.engines[0];
   const file = info?.models.find(m => m === selected) ?? info?.models[0];
+  const isProjector = Boolean(file && info?.projectors?.includes(file));
+  const matchedProjector = file ? info?.projector_pairs?.[file] : undefined;
   const refresh = () => Promise.all(["gguf","status"].map(key => qc.invalidateQueries({queryKey:[key]})));
   const action = useMutation({
     mutationFn: (fn: () => Promise<void>) => fn(),
@@ -101,7 +103,7 @@ export function ModelLibrary() {
       <select aria-label="Local GGUF file" className="h-10 min-w-0 max-w-full flex-1 basis-52 truncate rounded-xl border border-border bg-bg px-3" disabled={busy || !file}
         value={file ?? ""} onChange={e => { useTransfer.setState({selected:e.target.value}); action.reset(); setMessage(""); }}>
         {!file && <option value="">No GGUF files imported</option>}
-        {info?.models.map(m => <option key={m} value={m}>{m} · {size(info.sizes[m])}</option>)}
+        {info?.models.map(m => <option key={m} value={m}>{m} · {size(info.sizes[m])}{info.projectors?.includes(m) ? " (vision projector)" : ""}</option>)}
       </select>
       <Button aria-label="Rescan files" size="icon" disabled={busy} onClick={() => void refresh()}><RefreshCw className="h-4 w-4"/></Button>
       {file && !busy && <a className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-xs font-medium text-accent hover:bg-accent/10"
@@ -110,11 +112,19 @@ export function ModelLibrary() {
       </a>}
       {file && <Button variant="ghost" size="icon" aria-label="Delete model file" disabled={busy} onClick={() => remove("models",file)}><Trash2 className="h-4 w-4"/></Button>}
     </div>
+    {matchedProjector && !isProjector && info?.mtmd_ready && (
+      <p className="text-xs text-verified">
+        Auto-paired with {matchedProjector} for local CPU vision via llama-mtmd-cli.
+      </p>
+    )}
     <div className="grid gap-3 md:grid-cols-2">
       {info?.engines.map(e => <div key={e.id} className={"min-w-0 rounded-xl border p-4 " + (chosen?.id === e.id ? "border-accent/60 bg-accent/5" : "border-border bg-bg/50")}>
         <button className="flex w-full flex-wrap items-center gap-2 text-left" aria-pressed={chosen?.id===e.id}
           disabled={busy || e.disabled} onClick={() => {setRuntime(e.id); action.reset(); setMessage("");}}>
-          <Cpu className="h-4 w-4 text-accent"/><strong>{titles[e.id]}</strong><span className="text-xs text-muted">Text only</span>
+          <Cpu className="h-4 w-4 text-accent"/><strong>{titles[e.id]}</strong>
+          <span className="text-xs text-muted">
+            {e.id === "llama-cpp" && (e.vision || (info.mtmd_ready && matchedProjector)) ? "Text + images" : "Text only"}
+          </span>
           <span className={"ml-auto text-xs " + (e.ready ? "text-verified" : "text-muted")}>{e.disabled ? "Disabled by policy" : e.ready ? "Ready" : "Setup required"}</span>
         </button>
         {e.active && <div className="mt-2 flex items-center gap-1 text-xs"><span className="min-w-0 flex-1 truncate text-verified">{e.active}</span>
@@ -134,16 +144,19 @@ export function ModelLibrary() {
       </div>)}
     </div>
     <div className="flex flex-wrap items-center gap-3">
-      <Button variant="default" disabled={busy || !file || !chosen?.ready} onClick={() => {
-        if (!file || !chosen) return;
+      <Button variant="default" disabled={busy || !file || isProjector || !chosen?.ready} onClick={() => {
+        if (!file || isProjector || !chosen) return;
         action.mutate(async () => {
-          await warkamApi.loadGGUF(file,chosen.id);
+          const res = await warkamApi.loadGGUF(file, chosen.id, chosen.id === "llama-cpp" ? matchedProjector : undefined);
           setPreferredProvider(chosen.id);
-          setMessage(file + " passed the test with " + titles[chosen.id] + ".");
+          setMessage(
+            file + " passed the test with " + titles[chosen.id] +
+            (res.vision && res.mmproj ? ` (vision paired: ${res.mmproj}).` : ".")
+          );
         });
-      }}>{action.isPending ? "Working…" : "Test & use " + (chosen ? titles[chosen.id] : "model")}</Button>
+      }}>{action.isPending ? "Working…" : isProjector ? "Projector only" : "Test & use " + (chosen ? titles[chosen.id] : "model")}</Button>
       {chosen && chosen.active === file && file && <Button onClick={() => {setPreferredProvider(chosen.id); setActiveView("chat");}}>Chat with model</Button>}
-      <span className="text-xs text-muted">Runs a short local test before switching. Weights load on each call.</span>
+      <span className="text-xs text-muted">{isProjector ? "Vision projector (mmproj) files pair with a vision model and cannot run standalone as text." : "Runs a short local test before switching. Weights load on each call."}</span>
     </div>
     {(issue || message) && <p role={issue ? "alert" : "status"} className={"break-words text-sm "+(issue?"text-danger":"text-verified")}>{issue || message}</p>}
   </section>;

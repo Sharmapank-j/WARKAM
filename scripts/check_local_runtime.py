@@ -19,6 +19,7 @@ seen_images = []
 waiting = threading.Event()
 release = threading.Event()
 prompts = []
+all_turns = []
 models = []
 
 
@@ -45,10 +46,13 @@ class Fixture(BaseHTTPRequestHandler):
             self.respond({"capabilities": ["completion", "vision"] if body["model"] == "first" else ["completion"]})
             return
         assert self.path == "/api/chat"
-        prompt = next(m["content"] for m in body["messages"] if m["role"] == "user")
+        user_messages = [m for m in body["messages"] if m["role"] == "user"]
+        last_user = user_messages[-1]
+        prompt = last_user["content"]
         prompts.append(prompt)
+        all_turns.append("\n".join(m["content"] for m in body["messages"] if m["role"] in ("user", "assistant")))
         models.append(body["model"])
-        images = next(m.get("images", []) for m in body["messages"] if m["role"] == "user")
+        images = last_user.get("images", [])
         if images:
             seen_images.append(images)
         if body.get("stream") and ("live-answers" in prompt or images):
@@ -92,6 +96,17 @@ def call(path, payload=None, expected=200, project="default"):
 
 
 def run_checks():
+    for key, value in [("Origin", "https://other.invalid"), ("Host", "other.invalid"),
+                       ("Sec-Fetch-Site", "cross-site"), ("Origin", "null")]:
+        try:
+            urlopen(Request(url + "/api/status", headers={key: value}), timeout=5)
+            raise AssertionError(f"accepted unexpected {key}")
+        except HTTPError as exc:
+            assert exc.code == 403
+    call("models/cloud/policy", {"allow_cloud": True}, 400)
+    call("models/cloud/policy", {"allow_cloud": True, "cost_limit_usd": -1}, 400)
+    assert not call("models/cloud")["allow_cloud"]
+    print("PASS same-origin API and zero spend")
     assert call("models/local")["models"] == ["first", "second", "wrong"]
     call("models/local", {"name": "absent"}, 404)
     assert call("models/local", {"name": "second"})["model"] == "second"
@@ -140,7 +155,7 @@ def run_checks():
     assert trace["steps"][0]["sequence"] == trace["total"]
     assert "prior-message" not in json.dumps(trace) and "fixture reply" not in json.dumps(trace)
     call("models/specialists", {"models": []})
-    assert "prior-message" in prompts[-1] and "fixture reply" in prompts[-1]
+    assert "prior-message" in all_turns[-1] and "fixture reply" in prompts[-1]
     assert "prior-message" not in result["task"]["objective"]
     print("PASS model switch, invalid selection, two role calls, synthesis and history")
     task = result["task"]
@@ -150,6 +165,8 @@ def run_checks():
     call("projects", {"name": "../other"}, 400)
     call("projects", {"name": "studio"})
     assert "studio" in call("projects")["names"]
+    call("models/cloud/policy", {"allow_cloud": True, "cost_limit_usd": 1}, 400, "studio")
+    call("browser/state", expected=403, project="studio")
     assert call("conversations", project="studio")["messages"] == []
     call("tasks", dict(req, session=session), 400, "studio")
     assert not call("status", project="studio")["memory_count"]

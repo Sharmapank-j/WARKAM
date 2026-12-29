@@ -17,30 +17,30 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0-beta.1"
 edition = "2021"
 rust-version = "1.82"
 license = "Apache-2.0"
 
 [workspace.dependencies]
 # Internal crates
-warkam-core = { path = "crates/warkam-core", version = "0.1.0" }
-warkam-security = { path = "crates/warkam-security", version = "0.1.0" }
-warkam-state = { path = "crates/warkam-state", version = "0.1.0" }
-warkam-resources = { path = "crates/warkam-resources", version = "0.1.0" }
-warkam-knowledge = { path = "crates/warkam-knowledge", version = "0.1.0" }
-warkam-inference = { path = "crates/warkam-inference", version = "0.1.0" }
-warkam-capabilities = { path = "crates/warkam-capabilities", version = "0.1.0" }
-warkam-environment = { path = "crates/warkam-environment", version = "0.1.0" }
-warkam-cognition = { path = "crates/warkam-cognition", version = "0.1.0" }
-warkam-observer = { path = "crates/warkam-observer", version = "0.1.0" }
-warkam-evolution = { path = "crates/warkam-evolution", version = "0.1.0" }
-warkam-kernel = { path = "crates/warkam-kernel", version = "0.1.0" }
+warkam-core = { path = "crates/warkam-core", version = "0.2.0-beta.1" }
+warkam-security = { path = "crates/warkam-security", version = "0.2.0-beta.1" }
+warkam-state = { path = "crates/warkam-state", version = "0.2.0-beta.1" }
+warkam-resources = { path = "crates/warkam-resources", version = "0.2.0-beta.1" }
+warkam-knowledge = { path = "crates/warkam-knowledge", version = "0.2.0-beta.1" }
+warkam-inference = { path = "crates/warkam-inference", version = "0.2.0-beta.1" }
+warkam-capabilities = { path = "crates/warkam-capabilities", version = "0.2.0-beta.1" }
+warkam-environment = { path = "crates/warkam-environment", version = "0.2.0-beta.1" }
+warkam-cognition = { path = "crates/warkam-cognition", version = "0.2.0-beta.1" }
+warkam-observer = { path = "crates/warkam-observer", version = "0.2.0-beta.1" }
+warkam-evolution = { path = "crates/warkam-evolution", version = "0.2.0-beta.1" }
+warkam-kernel = { path = "crates/warkam-kernel", version = "0.2.0-beta.1" }
 
 # Pure-Rust external dependencies (zero C-toolchain requirement on windows-gnu/musl/android)
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-toml = "0.8"
+toml = "1.2"
 thiserror = "2.0"
 uuid = { version = "1.11", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }

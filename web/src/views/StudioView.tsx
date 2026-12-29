@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
-import { Download, Trash2 } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Code2, Download, Eye, Image as ImageIcon, Trash2 } from "lucide-react";
+import { warkamApi } from "@/lib/api";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/controls";
 import {
+  buildSafePreviewDoc,
   CapabilityTag,
   PageHeading,
   SafeProse,
@@ -36,6 +39,42 @@ export function StudioView() {
   ]);
 
   const [mediaInfo, setMediaInfo] = useState<{ name: string; type: string; size: number; url: string } | null>(null);
+  const [ingestResult, setIngestResult] = useState<Awaited<ReturnType<typeof warkamApi.ingestMultimodal>> | null>(null);
+  const [ingestError, setIngestError] = useState<string | null>(null);
+  const [imgPrompt, setImgPrompt] = useState("");
+  const [imgSize, setImgSize] = useState("512x512");
+  const imgCfgQuery = useQuery({ queryKey: ["image-config"], queryFn: warkamApi.imageConfig });
+  const imgGenMut = useMutation({
+    mutationFn: (estimated_usd: number) => warkamApi.generateImage({
+      prompt: imgPrompt.trim(), size: imgSize, estimated_usd, confirmed_endpoint: imgCfgQuery.data?.backend?.endpoint,
+    }),
+  });
+  const ingestMut = useMutation({
+    mutationFn: async (file: File) => {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < buf.length; i += 0x8000) {
+        bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      }
+      return warkamApi.ingestMultimodal({
+        filename: file.name,
+        mime_type: file.type || undefined,
+        data_base64: btoa(bin),
+      });
+    },
+    onSuccess: (res) => {
+      setIngestError(null);
+      setIngestResult(res);
+    },
+    onError: (e: Error) => {
+      setIngestResult(null);
+      setIngestError(e.message);
+    },
+  });
+  const [codePreview, setCodePreview] = useState(false);
+  const canPreviewCode =
+    studioLanguage === "html" ||
+    (studioLanguage === "xml" && /<svg[\s>]/i.test(studioCode));
 
   useEffect(() => {
     return () => {
@@ -72,13 +111,22 @@ export function StudioView() {
               <div className="flex items-center gap-2">
                 <NativeSelect
                   value={studioLanguage}
-                  onChange={(e) => setStudioLanguage(e.target.value)}
+                  onChange={(e) => {
+                    setStudioLanguage(e.target.value);
+                    setCodePreview(false);
+                  }}
                   className="h-7 text-xs"
                 >
-                  {["typescript", "rust", "python", "json", "markdown", "html", "css"].map((l) => (
-                    <option key={l} value={l}>{l}</option>
+                  {["typescript", "javascript", "rust", "python", "json", "markdown", "html", "xml", "css"].map((l) => (
+                    <option key={l} value={l}>{l === "xml" ? "xml / svg" : l}</option>
                   ))}
                 </NativeSelect>
+                {canPreviewCode && (
+                  <Button size="sm" variant="secondary" onClick={() => setCodePreview((p) => !p)}>
+                    {codePreview ? <Code2 className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    {codePreview ? "Editor" : "Preview"}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   onClick={() => downloadTextFile(`artifact.${studioLanguage === "typescript" ? "ts" : studioLanguage}`, studioCode)}
@@ -88,19 +136,37 @@ export function StudioView() {
               </div>
             </CardHeader>
             <CardContent>
-              <CodeArtifactEditor
-                value={studioCode}
-                language={studioLanguage}
-                onChange={setStudioCode}
-                height="440px"
-              />
+              {canPreviewCode && codePreview ? (
+                <div className="space-y-1.5">
+                  <iframe
+                    title="Sandboxed Studio preview"
+                    sandbox=""
+                    referrerPolicy="no-referrer"
+                    srcDoc={buildSafePreviewDoc(
+                      studioLanguage === "xml" ? "svg" : "html",
+                      studioCode
+                    )}
+                    className="h-[440px] w-full rounded-control border border-border bg-bg"
+                  />
+                  <div className="text-[11px] text-muted">
+                    Sandboxed static preview · scripts, network &amp; storage disabled
+                  </div>
+                </div>
+              ) : (
+                <CodeArtifactEditor
+                  value={studioCode}
+                  language={studioLanguage}
+                  onChange={setStudioCode}
+                  height="440px"
+                />
+              )}
             </CardContent>
           </Card>
         </TabsContent>
 
         <TabsContent value="doc">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Card className="min-w-0">
               <CardHeader>
                 <CardTitle>Markdown Source</CardTitle>
                 <Button size="sm" onClick={() => downloadTextFile("warkam-doc.md", studioMarkdown)}>
@@ -116,11 +182,11 @@ export function StudioView() {
                 />
               </CardContent>
             </Card>
-            <Card>
+            <Card className="min-w-0">
               <CardHeader>
                 <CardTitle>Live Preview</CardTitle>
               </CardHeader>
-              <CardContent>
+              <CardContent className="min-w-0 overflow-x-auto">
                 <SafeProse content={studioMarkdown} />
               </CardContent>
             </Card>
@@ -247,21 +313,24 @@ export function StudioView() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="media">
+        <TabsContent value="media" className="space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle>Local Multimedia Inspector</CardTitle>
-              <CapabilityTag kind="local" text="No External Upload" />
+              <CardTitle>Multimodal Inspector (Local + Pure-Rust Backend Parser)</CardTitle>
+              <CapabilityTag kind="local" text="PDF / Image / Audio / Video" />
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
               <input
                 type="file"
-                accept="image/*,audio/*,video/*"
+                accept="image/*,audio/*,video/*,application/pdf,.pdf"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (!f) return;
                   if (mediaInfo?.url) URL.revokeObjectURL(mediaInfo.url);
                   setMediaInfo({ name: f.name, type: f.type, size: f.size, url: URL.createObjectURL(f) });
+                  setIngestResult(null);
+                  setIngestError(null);
+                  if (f.size <= 10 * 1024 * 1024) ingestMut.mutate(f);
                 }}
               />
               {mediaInfo ? (
@@ -276,7 +345,99 @@ export function StudioView() {
                   {mediaInfo.type.startsWith("video/") && <video controls src={mediaInfo.url} className="max-h-72 w-full rounded-control border border-border" />}
                 </div>
               ) : (
-                <p className="text-muted">Select a local image, audio, or video file to inspect locally in the browser.</p>
+                <p className="text-muted">Select a PDF, image, audio, or video file (≤ 10 MiB) to inspect headers and extract PDF text locally.</p>
+              )}
+              {ingestMut.isPending && <div className="text-muted">Inspecting file metadata on backend…</div>}
+              {ingestError && <div role="alert" className="rounded-control border border-danger/40 bg-danger/10 p-2 text-danger">{ingestError}</div>}
+              {ingestResult && (
+                <div className="space-y-2 rounded-control border border-border bg-bg p-3">
+                  <div className="font-mono text-[11px] text-accent">
+                    {ingestResult.artifact.modality} · {ingestResult.artifact.mime_type} · sha256={ingestResult.artifact.sha256_digest.slice(0, 16)}…
+                  </div>
+                  <pre className="overflow-x-auto font-mono text-[11px] text-muted">
+                    {JSON.stringify(ingestResult.artifact.metadata, null, 2)}
+                  </pre>
+                  {ingestResult.notes.map((n, i) => (
+                    <div key={i} className="text-[11px] text-warn">{n}</div>
+                  ))}
+                  {ingestResult.extracted_text && (
+                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded border border-border p-2 font-mono text-[11px] text-text">
+                      {ingestResult.extracted_text}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <ImageIcon className="h-4 w-4 text-accent" />
+                <span>Generate Raster Image</span>
+              </CardTitle>
+              <CapabilityTag
+                kind={imgCfgQuery.data?.backend?.available ? "live" : "unavailable"}
+                text={imgCfgQuery.data?.backend?.available ? imgCfgQuery.data.backend.model : "No Backend Configured"}
+              />
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  value={imgPrompt}
+                  onChange={(e) => setImgPrompt(e.target.value)}
+                  placeholder="Describe the raster image to generate…"
+                  className="min-w-0 flex-1 text-xs"
+                />
+                <NativeSelect value={imgSize} onChange={(e) => setImgSize(e.target.value)} className="h-9 w-32 text-xs">
+                  {(imgCfgQuery.data?.allowed_sizes ?? ["512x512", "1024x1024"]).map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </NativeSelect>
+                <Button
+                  size="sm"
+                  variant="default"
+                  disabled={!imgPrompt.trim() || imgGenMut.isPending || !imgCfgQuery.data?.backend?.available}
+                  onClick={() => {
+                    const backend = imgCfgQuery.data?.backend;
+                    if (!backend?.available) return;
+                    if (backend.is_local) return imgGenMut.mutate(0);
+                    const estimate = Number(window.prompt("Send to " + backend.endpoint + "? Enter estimated price in USD for one image."));
+                    if (Number.isFinite(estimate) && estimate > 0) imgGenMut.mutate(estimate);
+                  }}
+                  className="h-9"
+                >
+                  {imgGenMut.isPending ? "Generating…" : "Generate"}
+                </Button>
+              </div>
+              {!imgCfgQuery.data?.backend?.available && (
+                <p className="text-muted">
+                  No local or cloud image backend is active. Configure <code className="font-mono">sd-server</code>, LocalAI, or an opt-in cloud endpoint under <strong>Models → Image Generation Backend</strong>.
+                </p>
+              )}
+              {imgGenMut.isError && (
+                <div role="alert" className="rounded-control border border-danger/40 bg-danger/10 p-2 text-danger">
+                  {(imgGenMut.error as Error).message}
+                </div>
+              )}
+              {imgGenMut.data && (
+                <div className="space-y-2">
+                  <img
+                    src={`data:${imgGenMut.data.mime_type};base64,${imgGenMut.data.image_base64}`}
+                    alt={imgPrompt}
+                    className="max-h-96 rounded-control border border-border"
+                  />
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted">
+                    <span>{imgGenMut.data.provider} · {imgGenMut.data.model} · {imgGenMut.data.latency_ms}ms</span>
+                    <a
+                      download="warkam-generated.png"
+                      href={`data:${imgGenMut.data.mime_type};base64,${imgGenMut.data.image_base64}`}
+                      className="text-accent hover:underline"
+                    >
+                      Download image
+                    </a>
+                  </div>
+                </div>
               )}
             </CardContent>
           </Card>

@@ -29,21 +29,76 @@ fn candidates(kernel: &WarkamKernel) -> Result<Vec<(String, PathBuf)>> {
     Ok(found)
 }
 
+pub(crate) fn is_projector_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".gguf")
+        && (lower.starts_with("mmproj-")
+            || lower.starts_with("mmproj_")
+            || lower.contains("-mmproj-"))
+}
+
+fn normalized_model_stem(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".gguf").unwrap_or(&lower);
+    let mut parts: Vec<&str> = stem.split('-').collect();
+    if let Some(last) = parts.last().copied() {
+        let is_quant = matches!(last, "f16" | "f32" | "bf16" | "fp16" | "fp32")
+            || ((last.starts_with('q') || last.starts_with("iq"))
+                && last.chars().nth(1).is_some_and(|c| c.is_ascii_digit()));
+        if is_quant && parts.len() > 1 {
+            parts.pop();
+        }
+    }
+    parts.join("-")
+}
+
+pub(crate) fn find_matching_projector(
+    entries: &[(String, PathBuf)],
+    model_name: &str,
+) -> Option<(String, PathBuf)> {
+    if is_projector_file(model_name) {
+        return None;
+    }
+    let stem = normalized_model_stem(model_name);
+    if stem.len() < 4 {
+        return None;
+    }
+    entries
+        .iter()
+        .find(|(name, path)| {
+            is_projector_file(name)
+                && !path.is_symlink()
+                && path.is_file()
+                && name.to_ascii_lowercase().contains(&stem)
+        })
+        .cloned()
+}
+
 pub async fn gguf(Extension(k): Extension<SharedKernel>) -> ApiResult {
     let kernel = k.lock().await;
-    let cfg = &kernel.config;
     let entries = candidates(&kernel).map_err(err_response)?;
     let sizes: std::collections::HashMap<_, _> = entries
         .iter()
         .map(|(name, p)| (name, fs::metadata(p).map_or(0, |m| m.len())))
         .collect();
     let models: Vec<_> = entries.iter().map(|p| &p.0).collect();
-    let ready = cfg.pocketnpu_binary.as_ref().is_some_and(|p| p.is_file())
-        && !cfg.disabled_providers.iter().any(|id| id == "pocketnpu");
+    let projectors: Vec<_> = entries
+        .iter()
+        .filter(|(name, _)| is_projector_file(name))
+        .map(|(name, _)| name)
+        .collect();
+    let projector_pairs: std::collections::HashMap<_, _> = entries
+        .iter()
+        .filter_map(|(name, _)| {
+            find_matching_projector(&entries, name).map(|(proj, _)| (name.clone(), proj))
+        })
+        .collect();
+    let mtmd_ready = crate::resources::mtmd_binary(&kernel).is_ok_and(|o| o.is_some());
+    let ready = crate::resources::binary(&kernel, "pocketnpu").is_ok_and(|o| o.is_some());
     Ok((
         StatusCode::OK,
         Json(
-            json!({"models": models, "sizes":sizes,"ready": ready,"engines":crate::resources::engines(&kernel),"platform":format!("{} · {}",std::env::consts::OS,std::env::consts::ARCH)}),
+            json!({"models": models, "projectors": projectors, "projector_pairs": projector_pairs, "mtmd_ready": mtmd_ready, "sizes":sizes,"ready": ready,"engines":crate::resources::engines(&kernel),"platform":format!("{} · {}",std::env::consts::OS,std::env::consts::ARCH)}),
         ),
     ))
 }
@@ -103,6 +158,7 @@ pub async fn download(
 pub struct Selection {
     engine: Option<String>,
     name: String,
+    mmproj: Option<String>,
 }
 
 pub async fn load(
@@ -114,35 +170,79 @@ pub async fn load(
     stop.check("load GGUF").map_err(err_response)?;
     let id = input.engine.as_deref().unwrap_or("pocketnpu");
     let binary = crate::resources::binary(&kernel, id).map_err(err_response)?;
-    let (_, path) = candidates(&kernel)
-        .map_err(err_response)?
-        .into_iter()
+    let entries = candidates(&kernel).map_err(err_response)?;
+    let (_, path) = entries
+        .iter()
         .find(|(name, _)| name == &input.name)
+        .cloned()
         .ok_or_else(|| err_response(WarkamError::NotFound("Select a local GGUF".into())))?;
+    if is_projector_file(&input.name) {
+        return Err(err_response(WarkamError::Validation(
+            "Vision projector (mmproj) files cannot be loaded as standalone text models.".into(),
+        )));
+    }
     crate::resources::valid_header(&path).map_err(err_response)?;
     let bin = binary.ok_or_else(|| {
         err_response(WarkamError::Validation(
             "Install the selected runtime first".into(),
         ))
     })?;
+    let paired_mmproj = if id == "llama-cpp" {
+        match input.mmproj.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(explicit) => {
+                if !is_projector_file(explicit) {
+                    return Err(err_response(WarkamError::Validation(
+                        "Selected projector must be an mmproj GGUF file.".into(),
+                    )));
+                }
+                let matched = entries
+                    .iter()
+                    .find(|(name, _)| name == explicit)
+                    .cloned()
+                    .ok_or_else(|| {
+                        err_response(WarkamError::NotFound(
+                            "Selected vision projector not found.".into(),
+                        ))
+                    })?;
+                crate::resources::valid_header(&matched.1).map_err(err_response)?;
+                Some(matched)
+            }
+            None => find_matching_projector(&entries, &input.name)
+                .filter(|(_, p)| crate::resources::valid_header(p).is_ok()),
+        }
+    } else {
+        None
+    };
+    let mtmd_binary = if id == "llama-cpp" {
+        crate::resources::mtmd_binary(&kernel).map_err(err_response)?
+    } else {
+        None
+    };
+    let extra_bytes = paired_mmproj
+        .as_ref()
+        .and_then(|(_, p)| fs::metadata(p).ok().map(|m| m.len()))
+        .unwrap_or(0);
     let free = kernel
         .telemetry
         .collect(&kernel.config.data_dir)
         .free_ram_mb;
-    if free > 0
-        && fs::metadata(&path)
-            .map_err(|e| err_response(e.into()))?
-            .len()
-            > free.saturating_mul(1048576)
-    {
+    let total_bytes = fs::metadata(&path)
+        .map_err(|e| err_response(e.into()))?
+        .len()
+        .saturating_add(extra_bytes);
+    if free > 0 && total_bytes > free.saturating_mul(1048576) {
         return Err(err_response(WarkamError::Validation(
             "The model exceeds free RAM. Choose a smaller GGUF.".into(),
         )));
     }
+    let has_vision = id == "llama-cpp" && mtmd_binary.is_some() && paired_mmproj.is_some();
+    let paired_name = paired_mmproj.as_ref().map(|(name, _)| name.clone());
     let adapter: Arc<dyn InferenceAdapter> = if id == "llama-cpp" {
         Arc::new(warkam_inference::LlamaCppAdapter {
             binary: bin,
             model: path.clone(),
+            mtmd_binary,
+            mmproj: paired_mmproj.map(|(_, p)| p),
         })
     } else {
         let mut a = PocketNpuAdapter::new(None, Some(bin), Some(path.clone()), true);
@@ -180,7 +280,10 @@ pub async fn load(
     if id == "pocketnpu" {
         kernel.config.pocketnpu_model = Some(path);
     }
-    Ok((StatusCode::OK, Json(json!({"model": input.name}))))
+    Ok((
+        StatusCode::OK,
+        Json(json!({"model": input.name, "mmproj": paired_name, "vision": has_vision})),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -216,4 +319,57 @@ pub async fn specialists(
         kernel.specialists = Some([adapter, other]);
     }
     Ok((StatusCode::OK, Json(json!({"models": input.models}))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_matching_projector, is_projector_file};
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn identifies_mmproj_vision_projectors() {
+        assert!(is_projector_file(
+            "mmproj-Ministral-3-3B-Instruct-2512-F16.gguf"
+        ));
+        assert!(is_projector_file("mmproj_model.gguf"));
+        assert!(is_projector_file("Qwen2-VL-mmproj-f16.GGUF"));
+        assert!(!is_projector_file("Ministral-3-3B-Instruct-2512-Q6_K.gguf"));
+        assert!(!is_projector_file("rnj-1-instruct-Q4_K_M.gguf"));
+    }
+
+    #[test]
+    fn matches_projector_by_model_stem_without_false_pairing() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("warkam_proj_test_{nanos}"));
+        if fs::create_dir_all(&dir).is_err() {
+            panic!("create temp dir failed");
+        }
+        let mk = |name: &str| -> (String, PathBuf) {
+            let p = dir.join(name);
+            let _ = fs::write(&p, b"");
+            (name.to_string(), p)
+        };
+        let entries = vec![
+            mk("Ministral-3-3B-Instruct-2512-Q6_K.gguf"),
+            mk("mmproj-Ministral-3-3B-Instruct-2512-F16.gguf"),
+            mk("rnj-1-instruct-Q4_K_M.gguf"),
+        ];
+        let matched = find_matching_projector(&entries, "Ministral-3-3B-Instruct-2512-Q6_K.gguf");
+        assert_eq!(
+            matched.map(|(n, _)| n).as_deref(),
+            Some("mmproj-Ministral-3-3B-Instruct-2512-F16.gguf")
+        );
+        assert!(find_matching_projector(&entries, "rnj-1-instruct-Q4_K_M.gguf").is_none());
+        assert!(
+            find_matching_projector(&entries, "mmproj-Ministral-3-3B-Instruct-2512-F16.gguf")
+                .is_none()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

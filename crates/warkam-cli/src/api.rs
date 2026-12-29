@@ -7,7 +7,7 @@ use axum::{
     http::{header, HeaderValue, StatusCode, Uri},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,7 @@ pub(crate) fn err_response(err: WarkamError) -> (StatusCode, Json<Value>) {
     let status = match &err {
         WarkamError::Validation(_) => StatusCode::BAD_REQUEST,
         WarkamError::NotFound(_) => StatusCode::NOT_FOUND,
+        WarkamError::BudgetExhausted(_) => StatusCode::UNPROCESSABLE_ENTITY,
         WarkamError::Unauthorized(_)
         | WarkamError::PolicyViolation(_)
         | WarkamError::ProtectedBoundary(_) => StatusCode::FORBIDDEN,
@@ -174,6 +175,12 @@ struct RunTaskPayload {
     images: Vec<String>,
     max_inference_calls: Option<u32>,
     history: Option<String>,
+    #[serde(default)]
+    messages: Vec<warkam_inference::ChatMessage>,
+    #[serde(default)]
+    project_context: Option<String>,
+    #[serde(default)]
+    cross_chats: Vec<warkam_kernel::CrossChatEntry>,
     session: Option<String>,
     objective: String,
     mode: Option<String>,
@@ -183,6 +190,12 @@ struct RunTaskPayload {
     intelligence_depth: Option<String>,
     #[serde(default)]
     output_format: Option<String>,
+    #[serde(default)]
+    syntax_check: Option<bool>,
+    #[serde(default)]
+    web_research: bool,
+    #[serde(default)]
+    search_provider: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,6 +205,16 @@ struct AddMemoryPayload {
     kind: Option<String>,
     pinned: Option<bool>,
     epistemic_status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateMemoryPayload {
+    title: Option<String>,
+    content: Option<String>,
+    kind: Option<String>,
+    pinned: Option<bool>,
+    epistemic_status: Option<String>,
+    retention_days: Option<Option<u32>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -289,6 +312,63 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
             "/api/models/local",
             get(local_models).post(load_local_model),
         )
+        .route(
+            "/api/models/cloud",
+            get(crate::cloud::list).post(crate::cloud::upsert),
+        )
+        .route("/api/models/cloud/policy", post(crate::cloud::set_policy))
+        .route(
+            "/api/models/cloud/test",
+            post(crate::cloud::test_connection),
+        )
+        .route(
+            "/api/models/cloud/list-models",
+            post(crate::cloud::list_remote_models),
+        )
+        .route("/api/models/cloud/{id}", delete(crate::cloud::remove))
+        .route(
+            "/api/models/cloud/{id}/clear-key",
+            post(crate::cloud::clear_key),
+        )
+        .route(
+            "/api/sandbox/wasm",
+            post(crate::extensions::run_wasm)
+                .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
+        .route(
+            "/api/multimodal/ingest",
+            post(crate::extensions::ingest_multimodal)
+                .layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024)),
+        )
+        .route(
+            "/api/images/config",
+            get(crate::extensions::image_config_get)
+                .post(crate::extensions::image_config_set)
+                .delete(crate::extensions::image_config_delete),
+        )
+        .route(
+            "/api/images/config/clear-key",
+            post(crate::extensions::image_clear_key),
+        )
+        .route(
+            "/api/images/generate",
+            post(crate::extensions::image_generate),
+        )
+        .route(
+            "/api/search/providers",
+            get(|| async {
+                Json(json!({ "providers": warkam_inference::search_provider_infos() }))
+            }),
+        )
+        .route(
+            "/api/browser/state",
+            get(crate::browser::status_or_start_info),
+        )
+        .route("/api/browser/start", post(crate::browser::start))
+        .route("/api/browser/stop", post(crate::browser::stop))
+        .route("/api/browser/navigate", post(crate::browser::navigate))
+        .route("/api/browser/action", post(crate::browser::action))
+        .route("/api/browser/agent-step", post(crate::browser::agent_step))
         .route("/api/hardware", get(api_hardware))
         .route("/api/skills", get(api_skills))
         .route("/api/capabilities", get(api_capabilities))
@@ -317,12 +397,19 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         )
         .route("/api/tasks/{id}/blackboard", get(crate::live::blackboard))
         .route("/api/memory", get(api_list_memory).post(api_add_memory))
-        .route("/api/memory/{id}", delete(api_delete_memory))
+        .route("/api/memory/export", get(api_export_memory))
+        .route(
+            "/api/memory/{id}",
+            patch(api_update_memory).delete(api_delete_memory),
+        )
         .route("/api/knowledge", get(api_knowledge).post(api_add_knowledge))
+        .route("/api/knowledge/{id}", delete(api_delete_knowledge))
+        .route("/api/context/preview", get(api_context_preview))
         .route(
             "/api/user-profile",
             get(api_get_user_profile).post(api_upsert_user_profile),
         )
+        .route("/api/user-profile/export", get(api_export_user_profile))
         .route(
             "/api/user-profile/{category}/{key}",
             delete(api_delete_user_profile),
@@ -348,8 +435,65 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         .layer(middleware::from_fn(security_headers_middleware))
 }
 
+fn same_origin(req: &Request) -> bool {
+    let headers = req.headers();
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    if host.contains('@') || !matches!(authority.host(), "localhost" | "127.0.0.1" | "[::1]") {
+        return false;
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        if origin.as_bytes() != format!("http://{host}").as_bytes() {
+            return false;
+        }
+    }
+    headers
+        .get("sec-fetch-site")
+        .is_none_or(|v| v == "same-origin" || v == "none")
+}
+
+fn authenticated(req: &Request, token: &str) -> bool {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let Some(value) = req.headers().get(header::AUTHORIZATION) else {
+        return false;
+    };
+    let Ok(value) = value.to_str() else {
+        return false;
+    };
+    if let Some(raw) = value.strip_prefix("Bearer ") {
+        return raw == token;
+    }
+    if let Some(raw) = value.strip_prefix("Basic ") {
+        return STANDARD
+            .decode(raw)
+            .is_ok_and(|bytes| bytes == format!("warkam:{token}").as_bytes());
+    }
+    false
+}
+
 async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let api = req.uri().path().starts_with("/api/");
+    if api && !same_origin(&req) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Ok(token) = std::env::var("WARKAM_API_TOKEN") {
+        if token.trim().is_empty() || !authenticated(&req, &token) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Basic realm=\"WARKAM\"")],
+            )
+                .into_response();
+        }
+    }
     let mut resp = next.run(req).await;
+    if api {
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     let headers = resp.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -380,6 +524,10 @@ pub async fn serve_http(kernel: WarkamKernel, bind: &str, web_dir: Option<PathBu
     let mut kernel = kernel;
     kernel.config.workspace_root = kernel.config.data_dir.join("workspace");
     std::fs::create_dir_all(&kernel.config.workspace_root)?;
+    kernel.browse_callback = Some(Arc::new(|url, scroll| {
+        Box::pin(crate::browser::browse_for_chat(url, scroll))
+    }));
+    crate::cloud::sync_into_kernel(&mut kernel);
     let config = kernel.config.clone();
     let live = Live::new(&kernel);
     let shared = (Arc::new(Mutex::new(kernel)), live);
@@ -446,6 +594,7 @@ pub fn snapshot(kernel: &WarkamKernel) -> Value {
         "disabled_capabilities": kernel.config.disabled_capabilities,
         "disabled_providers": kernel.config.disabled_providers,
         "offline_only": kernel.config.offline_only,
+        "allow_cloud_inference": kernel.config.allow_cloud_inference,
         "privacy_strict": kernel.config.privacy_strict,
         "emergency_stop_active": kernel.emergency_stop.is_active(),
 
@@ -672,17 +821,25 @@ async fn api_run_task(
     } else {
         k.lock_owned().await
     };
-    let objective = match payload.output_format.as_deref().map(str::trim) {
-        Some(fmt) if !fmt.is_empty() && fmt != "auto" => {
-            format!(
-                "{} (requested output format: {fmt})",
-                payload.objective.trim()
-            )
-        }
-        _ => payload.objective,
+    let output_format = payload
+        .output_format
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto")
+        .map(str::to_string);
+    let objective = match output_format.as_deref() {
+        Some(fmt) => format!(
+            "{} (requested output format: {fmt})",
+            payload.objective.trim()
+        ),
+        None => payload.objective,
     };
     let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
+    req.output_format = output_format;
+    req.syntax_check = payload.syntax_check;
     req.skills = payload.skills;
+    req.web_research = payload.web_research;
+    req.search_provider = payload.search_provider;
     if let Some(session) = payload.session {
         let tasks = kernel.state_store.list_tasks().map_err(err_response)?;
         let previous = tasks
@@ -700,6 +857,9 @@ async fn api_run_task(
         req.budget.max_inference_calls = limit;
     }
     req.history = payload.history.unwrap_or_default();
+    req.messages = payload.messages;
+    req.project_context = payload.project_context;
+    req.cross_chats = payload.cross_chats;
     req.mode = kernel.config.mode;
     req.budget.max_retries = kernel.config.max_retries;
     req.budget.max_context_bytes = kernel.config.default_context_budget_bytes;
@@ -727,29 +887,55 @@ async fn api_run_task(
     if !req.generation.images().is_empty() {
         let unsupported = || {
             err_response(WarkamError::Validation(
-                "Images require a local Ollama vision model. Select one in Models and try again."
+                "Images require a local Ollama vision model or llama.cpp with llama-mtmd-cli and a matching mmproj GGUF. Configure one in Models and try again."
                     .into(),
             ))
         };
-        if req
-            .preferred_provider
-            .as_deref()
-            .is_some_and(|id| id != "ollama-local")
-        {
+        let requested = req.preferred_provider.as_deref();
+        if requested.is_some_and(|id| !matches!(id, "ollama-local" | "llama-cpp")) {
             return Err(unsupported());
         }
-        let selected = kernel
-            .gateway
-            .list_providers()
-            .into_iter()
-            .find(|p| p.id == "ollama-local" && p.available && p.local)
-            .ok_or_else(unsupported)?;
-        let mut adapter = local_adapter(&kernel).map_err(err_response)?;
-        adapter.model_name = selected.model_name;
-        if !adapter.supports_vision().await {
+        let providers = kernel.gateway.list_providers();
+        let llama_vision = providers.iter().find(|p| {
+            p.id == "llama-cpp"
+                && p.available
+                && p.local
+                && p.supported_capabilities
+                    .contains(&warkam_inference::ModelCapabilityKind::Vision)
+        });
+        let ollama_candidate = providers
+            .iter()
+            .find(|p| p.id == "ollama-local" && p.available && p.local);
+        let chosen = match requested {
+            Some("llama-cpp") => llama_vision.map(|_| "llama-cpp"),
+            Some("ollama-local") => {
+                if let Some(provider) = ollama_candidate {
+                    let mut adapter = local_adapter(&kernel).map_err(err_response)?;
+                    adapter.model_name = provider.model_name.clone();
+                    adapter.supports_vision().await.then_some("ollama-local")
+                } else {
+                    None
+                }
+            }
+            _ => {
+                let mut ollama_ok = false;
+                if let Some(provider) = ollama_candidate {
+                    if let Ok(mut adapter) = local_adapter(&kernel) {
+                        adapter.model_name = provider.model_name.clone();
+                        ollama_ok = adapter.supports_vision().await;
+                    }
+                }
+                if ollama_ok {
+                    Some("ollama-local")
+                } else {
+                    llama_vision.map(|_| "llama-cpp")
+                }
+            }
+        };
+        let Some(selected_provider) = chosen else {
             return Err(unsupported());
-        }
-        req.preferred_provider = Some("ollama-local".into());
+        };
+        req.preferred_provider = Some(selected_provider.into());
     }
     let task = kernel.prepare_task(&req).map_err(err_response)?;
     let id = task.id.clone();
@@ -837,6 +1023,118 @@ async fn api_add_memory(
         StatusCode::CREATED,
         Json(serde_json::to_value(entry).unwrap_or_else(|_| json!({}))),
     ))
+}
+
+async fn api_update_memory(
+    Extension(k): Extension<SharedKernel>,
+    Path(id): Path<String>,
+    Json(payload): Json<UpdateMemoryPayload>,
+) -> ApiResult {
+    let kind = payload.kind.as_deref().map(|raw| match raw {
+        "episodic" => MemoryKind::Episodic,
+        "procedural" => MemoryKind::Procedural,
+        "project" => MemoryKind::Project,
+        "failure" => MemoryKind::Failure,
+        "evidence" => MemoryKind::Evidence,
+        "creative" => MemoryKind::Creative,
+        "research" => MemoryKind::Research,
+        "device" => MemoryKind::Device,
+        "performance" => MemoryKind::Performance,
+        "evolutionary" => MemoryKind::Evolutionary,
+        _ => MemoryKind::Semantic,
+    });
+    let epistemic = payload
+        .epistemic_status
+        .as_deref()
+        .map(|s| parse_epistemic(Some(s), EpistemicStatus::UserBelief));
+    let mut kernel = k.lock().await;
+    let entry = kernel
+        .memory
+        .update(
+            &MemoryId::from_raw(id),
+            payload.title,
+            payload.content,
+            kind,
+            epistemic,
+            payload.pinned,
+            payload.retention_days,
+        )
+        .map_err(err_response)?;
+    kernel.reindex_hybrid_stores().await.map_err(err_response)?;
+    Ok((
+        StatusCode::OK,
+        Json(serde_json::to_value(entry).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn api_export_memory(Extension(k): Extension<SharedKernel>) -> ApiResult {
+    let kernel = k.lock().await;
+    let exported = kernel.memory.export_json().map_err(err_response)?;
+    let parsed: Value = serde_json::from_str(&exported).unwrap_or_else(|_| json!([]));
+    Ok((
+        StatusCode::OK,
+        Json(json!({ "schema": "warkam-memory-v1", "entries": parsed })),
+    ))
+}
+
+async fn api_delete_knowledge(
+    Extension(k): Extension<SharedKernel>,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let mut kernel = k.lock().await;
+    let removed = kernel
+        .knowledge
+        .remove_node(&warkam_core::KnowledgeNodeId::from_raw(id.clone()))
+        .map_err(err_response)?;
+    if !removed {
+        return Err(err_response(WarkamError::NotFound(format!(
+            "knowledge node {id}"
+        ))));
+    }
+    kernel.reindex_hybrid_stores().await.map_err(err_response)?;
+    Ok((StatusCode::OK, Json(json!({ "deleted": true, "id": id }))))
+}
+
+async fn api_export_user_profile(Extension(k): Extension<SharedKernel>) -> ApiResult {
+    let kernel = k.lock().await;
+    let exported = kernel.user_profile.export_json().map_err(err_response)?;
+    let parsed: Value = serde_json::from_str(&exported).unwrap_or_else(|_| json!([]));
+    Ok((
+        StatusCode::OK,
+        Json(json!({ "schema": "warkam-user-profile-v1", "items": parsed })),
+    ))
+}
+
+async fn api_context_preview(Extension(k): Extension<SharedKernel>) -> Json<Value> {
+    let kernel = k.lock().await;
+    let (core_directive, background) = kernel.user_profile.format_for_prompt();
+    let pinned_memories: Vec<_> = kernel
+        .memory
+        .list(None)
+        .into_iter()
+        .filter(|m| m.pinned)
+        .map(|m| json!({ "id": m.id, "title": m.title, "kind": m.kind, "bytes": m.content.len() }))
+        .collect();
+    Json(json!({
+        "context_budget_bytes": kernel.config.default_context_budget_bytes,
+        "offline_only": kernel.config.offline_only,
+        "privacy_strict": kernel.config.privacy_strict,
+        "profile_directive": core_directive,
+        "profile_background": background,
+        "profile_items_count": kernel.user_profile.items.len(),
+        "pinned_memories": pinned_memories,
+        "total_memories": kernel.memory.list(None).len(),
+        "knowledge_nodes": kernel.knowledge.nodes.len(),
+        "tools_available": [
+            "chats.list", "chats.search", "chats.read", "projects.list",
+            "profile.get", "profile.update", "memory.search", "memory.save", "memory.delete",
+            "automation.list", "automation.add_objective", "automation.add_schedule",
+            "hardware.telemetry", "device.discover", "fs.list", "fs.read",
+            "compute.eval_math", "compute.sha256", "json.inspect", "text.analyze",
+            "env.probe_os", "web.search", "browser.browse",
+            "diagram.mindmap", "diagram.flowchart", "diagram.timeline", "actions.extract"
+        ],
+    }))
 }
 
 async fn api_delete_memory(
@@ -1194,24 +1492,100 @@ pub(crate) fn local_adapter(kernel: &WarkamKernel) -> Result<warkam_inference::O
     ))
 }
 
-async fn vision_status(Extension(k): Extension<SharedKernel>) -> ApiResult {
+#[derive(Deserialize)]
+struct VisionQuery {
+    provider: Option<String>,
+}
+
+async fn vision_status(
+    Extension(k): Extension<SharedKernel>,
+    Query(query): Query<VisionQuery>,
+) -> ApiResult {
     let kernel = k.lock().await;
-    let mut adapter = local_adapter(&kernel).map_err(err_response)?;
-    let selected = kernel
-        .gateway
-        .list_providers()
-        .into_iter()
-        .find(|p| p.id == "ollama-local" && p.available && p.local);
+    let providers = kernel.gateway.list_providers();
+    let requested = query
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto");
+    let llama_vision = providers
+        .iter()
+        .find(|p| {
+            p.id == "llama-cpp"
+                && p.available
+                && p.local
+                && p.supported_capabilities
+                    .contains(&warkam_inference::ModelCapabilityKind::Vision)
+        })
+        .map(|p| p.model_name.clone());
+    let ollama_selected = providers
+        .iter()
+        .find(|p| p.id == "ollama-local" && p.available && p.local)
+        .map(|p| p.model_name.clone());
+    let maybe_ollama = local_adapter(&kernel).ok();
     drop(kernel);
-    if let Some(provider) = selected {
-        adapter.model_name = provider.model_name;
-        let vision = adapter.supports_vision().await;
+
+    if requested == Some("llama-cpp") {
+        if let Some(model) = llama_vision {
+            return Ok((
+                StatusCode::OK,
+                Json(json!({"model": model, "provider": "llama-cpp", "vision": true})),
+            ));
+        }
         return Ok((
             StatusCode::OK,
-            Json(json!({"model":adapter.model_name, "vision":vision})),
+            Json(json!({"model": "", "provider": "llama-cpp", "vision": false})),
         ));
     }
-    Ok((StatusCode::OK, Json(json!({"model":"","vision":false}))))
+
+    if let Some(other) = requested.filter(|id| *id != "ollama-local") {
+        let model = providers
+            .iter()
+            .find(|p| p.id == other && p.available)
+            .map(|p| p.model_name.clone())
+            .unwrap_or_default();
+        return Ok((
+            StatusCode::OK,
+            Json(json!({"model": model, "provider": other, "vision": false})),
+        ));
+    }
+
+    if let (Some(mut adapter), Some(model_name)) = (maybe_ollama, ollama_selected) {
+        adapter.model_name = model_name;
+        let vision = adapter.supports_vision().await;
+        if vision || requested == Some("ollama-local") {
+            return Ok((
+                StatusCode::OK,
+                Json(
+                    json!({"model": adapter.model_name, "provider": "ollama-local", "vision": vision}),
+                ),
+            ));
+        }
+        if let Some(llama_model) = llama_vision {
+            return Ok((
+                StatusCode::OK,
+                Json(json!({"model": llama_model, "provider": "llama-cpp", "vision": true})),
+            ));
+        }
+        return Ok((
+            StatusCode::OK,
+            Json(json!({"model": adapter.model_name, "provider": "ollama-local", "vision": false})),
+        ));
+    }
+
+    if requested.is_none() {
+        if let Some(llama_model) = llama_vision {
+            return Ok((
+                StatusCode::OK,
+                Json(json!({"model": llama_model, "provider": "llama-cpp", "vision": true})),
+            ));
+        }
+    }
+
+    Ok((
+        StatusCode::OK,
+        Json(json!({"model": "", "provider": "", "vision": false})),
+    ))
 }
 
 async fn local_models(Extension(k): Extension<SharedKernel>) -> ApiResult {
@@ -1264,4 +1638,21 @@ async fn load_local_model(
     kernel.gateway.set_local_model(adapter);
     kernel.config.ollama_model = Some(input.name.clone());
     Ok((StatusCode::OK, Json(json!({ "model": input.name }))))
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+
+    #[test]
+    fn optional_local_login_accepts_only_matching_credentials() {
+        let mut req = Request::new(axum::body::Body::empty());
+        assert!(!authenticated(&req, "test"));
+        for value in ["Bearer test", "Basic d2Fya2FtOnRlc3Q="] {
+            req.headers_mut()
+                .insert(header::AUTHORIZATION, HeaderValue::from_static(value));
+            assert!(authenticated(&req, "test"));
+            assert!(!authenticated(&req, "different"));
+        }
+    }
 }

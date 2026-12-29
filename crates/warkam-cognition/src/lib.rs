@@ -3,6 +3,7 @@
 
 pub mod agents;
 pub mod intelligence;
+pub mod multimodal;
 
 pub use agents::{
     DividedWorkItem, DynamicAgentFactory, ExecutionPlanner, FusionBrief,
@@ -12,4 +13,7 @@ pub use intelligence::{
     CreativeIdea, CreativeIntelligenceEngine, Hypothesis, HypothesisGenerationEngine,
     PersonalIntelligenceStore, PersonalObjective, ScheduledTask, ScientificResearchEngine,
     ScientificStage, ScientificStudy, SyntheticSimulation, SyntheticSimulationEngine,
+};
+pub use multimodal::{
+    ingest_bytes, MultimodalIngestionResult, MAX_EXTRACTED_TEXT_BYTES, MAX_INGEST_BYTES,
 };

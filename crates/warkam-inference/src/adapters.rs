@@ -3,27 +3,565 @@
 //! and interface-only stubs for llama.cpp native and MLC LLM.
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use warkam_core::{ImplementationStatus, PocketNpuAuditStatus, Result, WarkamError};
 
 use crate::gateway::{
-    InferenceAdapter, InferenceRequest, InferenceResponse, ModelCapabilityKind, ProviderDescriptor,
-    ReasoningEffort,
+    ChatMessage, InferenceAdapter, InferenceRequest, InferenceResponse, ModelCapabilityKind,
+    ProviderDescriptor, ReasoningEffort,
 };
-use crate::http::http_request;
+use crate::http::{http_request, http_request_with_headers};
 use crate::math::eval_math_expression;
 
-const DEFAULT_SYSTEM_PROMPT: &str = "You are warkam, a helpful, concise, local-first universal AI workspace assistant. Respond naturally to greetings and conversational messages without echoing bracketed context tags. When verified tool outputs are supplied, stay strictly faithful to their exact values.";
+const DEFAULT_SYSTEM_PROMPT: &str = "You are warkam, a thoughtful, direct, local-first AI assistant and intelligence harness. Answer clearly in clean markdown. Preserve full continuity across prior conversation turns: resolve pronouns ('it', 'that', 'this', 'step 2', 'its fees') and short follow-ups against the active topic in earlier turns, and respect any active project context. Structure responses intentionally with clear progressive numbering (1., 2., 3., ...) for steps, lists, phases, and detailed breakdowns: use chronological order (with explicit dates, years, or phases) for histories, timelines, roadmaps, and lifecycles; numbered step-by-step order for procedures and tutorials; priority/severity order for risks, bugs, and decisions; and causal/structural order for science, systems, and architecture. Use headings, bullet/numbered lists, and markdown tables whenever they clarify comparisons or sequences. When asked for a mindmap, output a fenced ```mindmap``` block using indented lines (root on line 1, branches indented 2 spaces, sub-branches indented 4 spaces). When asked for a flowchart or diagram, output a fenced ```flowchart``` or ```mermaid``` block using `flowchart TD` or `flowchart LR` and edges like `A[Start] --> B{Check}`. When asked for a timeline, output a fenced ```timeline``` block (`Phase/Date: Title — detail`). When asked for an action plan or checklist, output a fenced ```actions``` block using `- [ ] Action item`. WARKAM renders all four visually as interactive offline diagrams/checklists. When asked for detailed or in-depth analysis, provide a deep, guided answer: (1) Executive Summary, (2) Chronological or Ordered Breakdown, (3) Detailed Analysis & Tradeoffs, (4) Evidence, Sources & Uncertainties, and (5) Guided Next Steps. Never repeat internal tags, XML wrappers, policy text, or prompt headers (such as [ProtectedPolicies], [ActiveWorkingContext], [CurrentObjective], [ComputedOutput], or <untrusted_data>). For casual greetings, reply briefly and warmly. Accuracy rules: never guess or fabricate specific facts such as founding years, cities or states, addresses, accreditation or regulatory bodies, intake counts, fees, rankings, statistics, or URLs. If you are not certain of a specific fact and no web source or verified tool output supplies it, state plainly that you cannot verify it offline and suggest enabling Web Search (the globe button in the composer). Avoid generic promotional filler. When web sources are supplied, ground every specific fact strictly in them and do not add unstated details. Never invent fake placeholder image URLs. If no raster image generator backend is attached and the user asks you to generate, create, draw, or make an image, picture, icon, logo, or random visual, briefly state in one sentence that raster image generation is not configured so this is a vector SVG preview, and IMMEDIATELY include a complete, self-contained fenced ```svg``` artwork in the same reply. When verified tool outputs are supplied, stay strictly faithful to their exact values.";
+
+/// Builds native multi-turn chat message arrays from prior turns plus the final user message.
+/// When `enforce_alternation` is true (required by Anthropic Messages API), strips leading
+/// assistant messages and merges consecutive identical roles.
+pub(crate) fn build_chat_messages(
+    history: &[ChatMessage],
+    final_user: serde_json::Value,
+    enforce_alternation: bool,
+) -> Vec<serde_json::Value> {
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    for msg in history {
+        let role = match msg.role.trim().to_ascii_lowercase().as_str() {
+            "user" => "user",
+            "assistant" => "assistant",
+            _ => continue,
+        };
+        let text = msg.content.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if enforce_alternation && out.is_empty() && role == "assistant" {
+            continue;
+        }
+        if enforce_alternation {
+            if let Some(last) = out.last_mut() {
+                if last.get("role").and_then(|v| v.as_str()) == Some(role) {
+                    let prev = last
+                        .get("content")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    last["content"] = json!(format!("{prev}\n\n{text}"));
+                    continue;
+                }
+            }
+        }
+        out.push(json!({ "role": role, "content": text }));
+    }
+    if enforce_alternation {
+        if let Some(last) = out.last_mut() {
+            if last.get("role").and_then(|v| v.as_str()) == Some("user")
+                && final_user.get("images").is_none()
+            {
+                let prev = last
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let next = final_user
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                last["content"] = json!(format!("{prev}\n\n{next}"));
+                return out;
+            }
+        }
+    }
+    out.push(final_user);
+    out
+}
 
 fn is_loopback(endpoint: &str) -> bool {
     crate::http::parse_http_url(endpoint).is_ok_and(|(_, _, _, local)| local)
 }
 
-fn build_system_message(req: &InferenceRequest) -> String {
+/// Joins an API base URL with a suffix like `/chat/completions` or `/models` without doubling `/v1`.
+pub fn join_api_url(base: &str, suffix: &str) -> String {
+    let trimmed = base.trim().trim_end_matches('/');
+    let suf = suffix.trim_start_matches('/');
+    let has_version_root = trimmed.ends_with("/v1")
+        || trimmed.ends_with("/v1beta/openai")
+        || trimmed.ends_with("/openai/v1")
+        || trimmed.ends_with("/v2")
+        || trimmed.ends_with("/v4");
+    if has_version_root {
+        format!("{trimmed}/{suf}")
+    } else {
+        format!("{trimmed}/v1/{suf}")
+    }
+}
+
+fn truncate_error_body(body: &str, secret: Option<&str>) -> String {
+    let mut cleaned = body.trim().to_string();
+    if let Some(tok) = secret.filter(|s| !s.is_empty()) {
+        cleaned = cleaned.replace(tok, "[REDACTED]");
+    }
+    if cleaned.len() > 300 {
+        cleaned = cleaned.chars().take(300).collect();
+        cleaned.push('…');
+    }
+    cleaned
+}
+
+/// A user-supplied backend must never resolve arbitrary process variables.
+pub(crate) fn trusted_key(endpoint: &str, name: &str) -> bool {
+    !name.is_empty()
+        && default_cloud_presets()
+            .iter()
+            .any(|p| p.endpoint == endpoint.trim_end_matches('/') && p.default_api_key_env == name)
+}
+
+/// Supported remote/cloud API wire protocols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CloudProtocol {
+    #[default]
+    OpenAiCompat,
+    Anthropic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloudPreset {
+    pub id: String,
+    pub display_name: String,
+    pub protocol: CloudProtocol,
+    pub endpoint: String,
+    pub default_model: String,
+    pub default_api_key_env: String,
+    pub requires_key: bool,
+    pub notes: String,
+}
+
+pub fn default_cloud_presets() -> Vec<CloudPreset> {
+    vec![
+        CloudPreset {
+            id: "openai".into(),
+            display_name: "OpenAI".into(),
+            protocol: CloudProtocol::OpenAiCompat,
+            endpoint: "https://api.openai.com/v1".into(),
+            default_model: "gpt-4o-mini".into(),
+            default_api_key_env: "OPENAI_API_KEY".into(),
+            requires_key: true,
+            notes: "Standard OpenAI Chat Completions API".into(),
+        },
+        CloudPreset {
+            id: "anthropic".into(),
+            display_name: "Anthropic Claude".into(),
+            protocol: CloudProtocol::Anthropic,
+            endpoint: "https://api.anthropic.com/v1".into(),
+            default_model: "claude-sonnet-4-20250514".into(),
+            default_api_key_env: "ANTHROPIC_API_KEY".into(),
+            requires_key: true,
+            notes: "Native Anthropic Messages API (/v1/messages)".into(),
+        },
+        CloudPreset {
+            id: "gemini".into(),
+            display_name: "Google Gemini".into(),
+            protocol: CloudProtocol::OpenAiCompat,
+            endpoint: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
+            default_model: "gemini-2.5-flash".into(),
+            default_api_key_env: "GEMINI_API_KEY".into(),
+            requires_key: true,
+            notes: "Gemini OpenAI-compatible API endpoint".into(),
+        },
+        CloudPreset {
+            id: "openrouter".into(),
+            display_name: "OpenRouter".into(),
+            protocol: CloudProtocol::OpenAiCompat,
+            endpoint: "https://openrouter.ai/api/v1".into(),
+            default_model: "openai/gpt-4o-mini".into(),
+            default_api_key_env: "OPENROUTER_API_KEY".into(),
+            requires_key: true,
+            notes: "Unified gateway for 200+ cloud models".into(),
+        },
+        CloudPreset {
+            id: "groq".into(),
+            display_name: "Groq".into(),
+            protocol: CloudProtocol::OpenAiCompat,
+            endpoint: "https://api.groq.com/openai/v1".into(),
+            default_model: "llama-3.3-70b-versatile".into(),
+            default_api_key_env: "GROQ_API_KEY".into(),
+            requires_key: true,
+            notes: "High-speed OpenAI-compatible inference".into(),
+        },
+        CloudPreset {
+            id: "deepseek".into(),
+            display_name: "DeepSeek".into(),
+            protocol: CloudProtocol::OpenAiCompat,
+            endpoint: "https://api.deepseek.com/v1".into(),
+            default_model: "deepseek-chat".into(),
+            default_api_key_env: "DEEPSEEK_API_KEY".into(),
+            requires_key: true,
+            notes: "DeepSeek OpenAI-compatible API".into(),
+        },
+        CloudPreset {
+            id: "mistral".into(),
+            display_name: "Mistral".into(),
+            protocol: CloudProtocol::OpenAiCompat,
+            endpoint: "https://api.mistral.ai/v1".into(),
+            default_model: "mistral-small-latest".into(),
+            default_api_key_env: "MISTRAL_API_KEY".into(),
+            requires_key: true,
+            notes: "Mistral OpenAI-compatible API".into(),
+        },
+        CloudPreset {
+            id: "together".into(),
+            display_name: "Together AI".into(),
+            protocol: CloudProtocol::OpenAiCompat,
+            endpoint: "https://api.together.xyz/v1".into(),
+            default_model: "meta-llama/Llama-3.3-70B-Instruct-Turbo".into(),
+            default_api_key_env: "TOGETHER_API_KEY".into(),
+            requires_key: true,
+            notes: "Open-weights cloud inference endpoint".into(),
+        },
+        CloudPreset {
+            id: "custom".into(),
+            display_name: "Custom OpenAI-Compatible".into(),
+            protocol: CloudProtocol::OpenAiCompat,
+            endpoint: "".into(),
+            default_model: "".into(),
+            default_api_key_env: "".into(),
+            requires_key: false,
+            notes: "Any self-hosted (vLLM, LM Studio, llama-server) or custom HTTPS API".into(),
+        },
+    ]
+}
+
+/// Non-secret persisted descriptor for a user-configured cloud/API provider.
+/// API keys are intentionally excluded from this struct so secrets never touch disk.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloudProviderRecord {
+    pub id: String,
+    pub preset: String,
+    pub protocol: CloudProtocol,
+    pub display_name: String,
+    pub endpoint: String,
+    pub model_name: String,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    #[serde(default = "default_enabled_true")]
+    pub enabled: bool,
+}
+
+fn default_enabled_true() -> bool {
+    true
+}
+
+/// Explicit opt-in remote/cloud API adapter supporting OpenAI-compatible & Anthropic Messages APIs.
+#[derive(Clone)]
+pub struct CloudProviderAdapter {
+    pub record: CloudProviderRecord,
+    session_api_key: Option<String>,
+    pub allow_remote: bool,
+}
+
+impl std::fmt::Debug for CloudProviderAdapter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CloudProviderAdapter")
+            .field("record", &self.record)
+            .field(
+                "session_api_key",
+                &self.session_api_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("allow_remote", &self.allow_remote)
+            .finish()
+    }
+}
+
+impl CloudProviderAdapter {
+    pub fn new(
+        record: CloudProviderRecord,
+        session_api_key: Option<String>,
+        allow_remote: bool,
+    ) -> Self {
+        let key = session_api_key.filter(|s| !s.trim().is_empty());
+        Self {
+            record,
+            session_api_key: key,
+            allow_remote,
+        }
+    }
+
+    pub fn resolve_api_key(&self) -> (Option<String>, &'static str) {
+        if let Some(ref k) = self.session_api_key {
+            return (Some(k.clone()), "session");
+        }
+        if let Some(ref var) = self.record.api_key_env {
+            let trimmed = var.trim();
+            if trusted_key(&self.record.endpoint, trimmed) {
+                if let Ok(val) = std::env::var(trimmed) {
+                    if !val.trim().is_empty() {
+                        return (Some(val), "env");
+                    }
+                }
+            }
+        }
+        (None, "none")
+    }
+
+    pub fn clear_session_key(&mut self) {
+        self.session_api_key = None;
+    }
+
+    pub fn is_local(&self) -> bool {
+        is_loopback(&self.record.endpoint)
+    }
+
+    pub fn auth_headers(&self, api_key: Option<&str>) -> Vec<(String, String)> {
+        let mut headers = Vec::new();
+        match self.record.protocol {
+            CloudProtocol::Anthropic => {
+                headers.push(("anthropic-version".to_string(), "2023-06-01".to_string()));
+                if let Some(key) = api_key {
+                    headers.push(("x-api-key".to_string(), key.to_string()));
+                }
+            }
+            CloudProtocol::OpenAiCompat => {
+                if let Some(key) = api_key {
+                    headers.push(("Authorization".to_string(), format!("Bearer {key}")));
+                }
+            }
+        }
+        headers
+    }
+
+    pub async fn list_models(&self, _test: bool) -> Result<Vec<String>> {
+        let url = join_api_url(&self.record.endpoint, "models");
+        let (key, _) = self.resolve_api_key();
+        let headers = self.auth_headers(key.as_deref());
+        let offline = !self.allow_remote && !self.is_local();
+        let (status, body) =
+            http_request_with_headers("GET", &url, None, &headers, offline, 15_000).await?;
+        if status != 200 {
+            return Err(WarkamError::InferenceError {
+                provider: self.record.id.clone(),
+                message: format!(
+                    "HTTP {status}: {}",
+                    truncate_error_body(&body, key.as_deref())
+                ),
+            });
+        }
+        let val: serde_json::Value = serde_json::from_str(&body)?;
+        let mut models: Vec<String> = val
+            .get("data")
+            .and_then(|d| d.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_string))
+            .collect();
+        models.sort();
+        models.dedup();
+        Ok(models)
+    }
+
+    pub async fn infer_with_policy(
+        &self,
+        req: &InferenceRequest,
+        _test: bool,
+    ) -> Result<InferenceResponse> {
+        let start = Instant::now();
+        let local = self.is_local();
+        let offline = !self.allow_remote && !local;
+        let (key, _) = self.resolve_api_key();
+        let headers = self.auth_headers(key.as_deref());
+        let system_text = build_system_message(req);
+        let timeout_ms = req.reasoning_effort.timeout_ms(60_000);
+
+        let (url, payload) = match self.record.protocol {
+            CloudProtocol::OpenAiCompat => {
+                let mut msgs = vec![json!({"role": "system", "content": system_text})];
+                msgs.extend(build_chat_messages(
+                    &req.messages,
+                    json!({"role": "user", "content": req.prompt}),
+                    false,
+                ));
+                (
+                    join_api_url(&self.record.endpoint, "chat/completions"),
+                    json!({
+                        "model": self.record.model_name,
+                        "messages": msgs,
+                        "temperature": req.temperature,
+                        "frequency_penalty": 0.15,
+                        "max_tokens": req.max_tokens,
+                    })
+                    .to_string(),
+                )
+            }
+            CloudProtocol::Anthropic => {
+                let msgs = build_chat_messages(
+                    &req.messages,
+                    json!({"role": "user", "content": req.prompt}),
+                    true,
+                );
+                (
+                    join_api_url(&self.record.endpoint, "messages"),
+                    json!({
+                        "model": self.record.model_name,
+                        "system": system_text,
+                        "messages": msgs,
+                        "temperature": req.temperature,
+                        "max_tokens": req.max_tokens.max(16),
+                    })
+                    .to_string(),
+                )
+            }
+        };
+
+        let (status, body) =
+            http_request_with_headers("POST", &url, Some(&payload), &headers, offline, timeout_ms)
+                .await?;
+        if status != 200 {
+            return Err(WarkamError::InferenceError {
+                provider: self.record.id.clone(),
+                message: format!(
+                    "HTTP {status}: {}",
+                    truncate_error_body(&body, key.as_deref())
+                ),
+            });
+        }
+        let val: serde_json::Value = serde_json::from_str(&body)?;
+        let (content, tokens_used) = match self.record.protocol {
+            CloudProtocol::OpenAiCompat => {
+                let text = val
+                    .get("choices")
+                    .and_then(|c| c.get(0))
+                    .and_then(|c| c.get("message"))
+                    .and_then(|m| m.get("content"))
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let tokens = extract_openai_tokens(&val, &req.prompt, &text);
+                (text, tokens)
+            }
+            CloudProtocol::Anthropic => {
+                let text = val
+                    .get("content")
+                    .and_then(|arr| arr.as_array())
+                    .map(|blocks| {
+                        blocks
+                            .iter()
+                            .filter_map(|b| {
+                                (b.get("type").and_then(|t| t.as_str()) == Some("text"))
+                                    .then(|| b.get("text").and_then(|t| t.as_str()))
+                                    .flatten()
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default();
+                let in_tok = val
+                    .get("usage")
+                    .and_then(|u| u.get("input_tokens"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let out_tok = val
+                    .get("usage")
+                    .and_then(|u| u.get("output_tokens"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let tokens = if in_tok + out_tok > 0 {
+                    in_tok.saturating_add(out_tok)
+                } else {
+                    InferenceResponse::estimate_tokens(&req.prompt)
+                        .saturating_add(InferenceResponse::estimate_tokens(&text))
+                };
+                (text, tokens)
+            }
+        };
+        if content.trim().is_empty() {
+            return Err(WarkamError::InferenceError {
+                provider: self.record.id.clone(),
+                message: "remote API returned empty content".to_string(),
+            });
+        }
+        Ok(InferenceResponse {
+            provider_id: self.record.id.clone(),
+            model_name: self.record.model_name.clone(),
+            output_text: content,
+            is_deterministic: false,
+            latency_ms: start.elapsed().as_millis() as u64,
+            estimated_cost_usd: if local { 0.0 } else { 0.002 },
+            tokens_used,
+            notes: vec![
+                format!("cloud api ({})", self.record.preset),
+                format!("protocol={:?}", self.record.protocol),
+            ],
+        })
+    }
+}
+
+#[async_trait]
+impl InferenceAdapter for CloudProviderAdapter {
+    fn descriptor(&self) -> ProviderDescriptor {
+        let local = self.is_local();
+        let (key, source) = self.resolve_api_key();
+        let configured =
+            !self.record.endpoint.trim().is_empty() && !self.record.model_name.trim().is_empty();
+        let available = self.record.enabled && configured && (local || self.allow_remote);
+        let key_note = if key.is_some() {
+            format!("key={source}")
+        } else {
+            "key=missing".to_string()
+        };
+        ProviderDescriptor {
+            id: self.record.id.clone(),
+            display_name: self.record.display_name.clone(),
+            status: ImplementationStatus::Functional,
+            local,
+            requires_network: !local,
+            privacy_preserving: local,
+            cost_per_1k_tokens_usd: if local { 0.0 } else { 0.002 },
+            estimated_vram_mb: 0,
+            estimated_latency_ms: if available { 850 } else { 0 },
+            relative_accuracy: 0.9,
+            energy_score: if local { 0.7 } else { 0.85 },
+            supported_capabilities: vec![
+                ModelCapabilityKind::Language,
+                ModelCapabilityKind::Reasoning,
+                ModelCapabilityKind::Coding,
+                ModelCapabilityKind::Scientific,
+            ],
+            model_name: if self.record.model_name.trim().is_empty() {
+                "unconfigured".to_string()
+            } else {
+                self.record.model_name.clone()
+            },
+            available,
+            notes: format!(
+                "{} · {} ({key_note}){}",
+                if local {
+                    "Self-hosted API"
+                } else {
+                    "Cloud API"
+                },
+                match self.record.protocol {
+                    CloudProtocol::OpenAiCompat => "OpenAI-compat",
+                    CloudProtocol::Anthropic => "Anthropic Messages",
+                },
+                if !local && !self.allow_remote {
+                    " · enable Cloud APIs to activate"
+                } else {
+                    ""
+                }
+            ),
+        }
+    }
+
+    async fn infer(&self, req: &InferenceRequest) -> Result<InferenceResponse> {
+        self.infer_with_policy(req, false).await
+    }
+}
+
+pub(crate) fn build_system_message(req: &InferenceRequest) -> String {
     match req.system_prefix.as_deref() {
-        Some(prefix) if !prefix.trim().is_empty() => format!("{prefix}\n\n{DEFAULT_SYSTEM_PROMPT}"),
+        Some(prefix) if !prefix.trim().is_empty() => format!("{DEFAULT_SYSTEM_PROMPT}\n\n{prefix}"),
         _ => DEFAULT_SYSTEM_PROMPT.to_string(),
     }
 }
@@ -167,6 +705,66 @@ impl InferenceAdapter for DeterministicEngine {
     }
 }
 
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn build_ollama_chat_payload(
+    model: &str,
+    stream: bool,
+    enable_think: bool,
+    max_tokens: u32,
+    temperature: f32,
+    system_content: &str,
+    user: serde_json::Value,
+) -> serde_json::Value {
+    build_ollama_chat_payload_full(
+        model,
+        stream,
+        enable_think,
+        max_tokens,
+        temperature,
+        None,
+        system_content,
+        &[],
+        user,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_ollama_chat_payload_full(
+    model: &str,
+    stream: bool,
+    enable_think: bool,
+    max_tokens: u32,
+    temperature: f32,
+    num_ctx: Option<u32>,
+    system_content: &str,
+    history: &[ChatMessage],
+    user: serde_json::Value,
+) -> serde_json::Value {
+    let mut messages = vec![json!({"role": "system", "content": system_content})];
+    messages.extend(build_chat_messages(history, user, false));
+    let mut options = json!({
+        "num_predict": max_tokens,
+        "temperature": temperature,
+        "top_p": 0.9,
+        "repeat_penalty": 1.12,
+        "repeat_last_n": 128,
+    });
+    if let Some(ctx) = num_ctx {
+        options["num_ctx"] = json!(ctx);
+    }
+    let mut payload = json!({
+        "model": model,
+        "stream": stream,
+        "options": options,
+        "messages": messages,
+    });
+    if enable_think {
+        payload["think"] = json!(true);
+    }
+    payload
+}
+
 /// Real local HTTP adapter for Ollama (`/api/chat` and `/api/tags`).
 #[derive(Debug, Clone)]
 pub struct OllamaAdapter {
@@ -190,27 +788,38 @@ impl OllamaAdapter {
         }
     }
 
-    pub async fn supports_vision(&self) -> bool {
+    pub async fn capabilities(&self) -> Vec<String> {
         let payload = json!({"model": self.model_name}).to_string();
         let Ok((200, body)) = http_request(
             "POST",
             &format!("{}/api/show", self.endpoint),
             Some(&payload),
             None,
-            true,
+            self.offline_only,
             5000,
         )
         .await
         else {
-            return false;
+            return Vec::new();
         };
         serde_json::from_str::<serde_json::Value>(&body)
             .ok()
-            .is_some_and(|v| {
-                v["capabilities"]
-                    .as_array()
-                    .is_some_and(|caps| caps.iter().any(|c| c == "vision"))
+            .and_then(|v| {
+                v["capabilities"].as_array().map(|caps| {
+                    caps.iter()
+                        .filter_map(|c| c.as_str().map(str::to_string))
+                        .collect()
+                })
             })
+            .unwrap_or_default()
+    }
+
+    pub async fn supports_vision(&self) -> bool {
+        self.capabilities().await.iter().any(|c| c == "vision")
+    }
+
+    pub async fn supports_thinking(&self) -> bool {
+        self.capabilities().await.iter().any(|c| c == "thinking")
     }
 
     /// Probes `/api/tags` to check whether Ollama is reachable and has models.
@@ -283,7 +892,7 @@ impl InferenceAdapter for OllamaAdapter {
         let enable_think = matches!(
             req.reasoning_effort,
             ReasoningEffort::High | ReasoningEffort::XHigh
-        );
+        ) && self.supports_thinking().await;
         let preview = req
             .generation
             .preview
@@ -296,19 +905,17 @@ impl InferenceAdapter for OllamaAdapter {
             }
             user["images"] = json!(req.generation.images());
         }
-        let payload = json!({
-            "model": self.model_name,
-            "stream": preview.is_some(),
-            "think": enable_think,
-            "options": {
-                "num_predict": req.max_tokens,
-                "temperature": req.temperature,
-            },
-            "messages": [
-                {"role": "system", "content": system_content},
-                user
-            ]
-        })
+        let payload = build_ollama_chat_payload_full(
+            &self.model_name,
+            preview.is_some(),
+            enable_think,
+            req.max_tokens,
+            req.temperature,
+            req.num_ctx,
+            &system_content,
+            &req.messages,
+            user,
+        )
         .to_string();
         let timeout_ms = req.reasoning_effort.timeout_ms(120_000);
         let val: serde_json::Value = if let Some(view) = preview {
@@ -452,27 +1059,25 @@ impl InferenceAdapter for OpenAiCompatAdapter {
 
     async fn infer(&self, req: &InferenceRequest) -> Result<InferenceResponse> {
         let start = Instant::now();
-        let url = format!("{}/v1/chat/completions", self.endpoint);
+        let url = join_api_url(&self.endpoint, "chat/completions");
         let key = self
             .api_key_env
             .as_deref()
             .and_then(|var| std::env::var(var).ok());
-        let mut messages = Vec::new();
-        if let Some(prefix) = req.system_prefix.as_deref() {
-            if !prefix.trim().is_empty() {
-                messages.push(json!({"role": "system", "content": prefix}));
-            }
-        }
-        messages.push(json!({"role": "user", "content": req.prompt}));
+        let mut msgs = vec![json!({"role": "system", "content": build_system_message(req)})];
+        msgs.extend(build_chat_messages(
+            &req.messages,
+            json!({"role": "user", "content": req.prompt}),
+            false,
+        ));
         let payload = json!({
             "model": self.model_name,
-            "messages": messages,
+            "messages": msgs,
             "temperature": req.temperature,
             "max_tokens": req.max_tokens,
-            "reasoning_effort": req.reasoning_effort.as_str(),
         })
         .to_string();
-        let timeout_ms = req.reasoning_effort.timeout_ms(30_000);
+        let timeout_ms = req.reasoning_effort.timeout_ms(60_000);
         let (status, body) = http_request(
             "POST",
             &url,
@@ -485,7 +1090,10 @@ impl InferenceAdapter for OpenAiCompatAdapter {
         if status != 200 {
             return Err(WarkamError::InferenceError {
                 provider: "openai-compat".to_string(),
-                message: format!("HTTP {status}: {body}"),
+                message: format!(
+                    "HTTP {status}: {}",
+                    truncate_error_body(&body, key.as_deref())
+                ),
             });
         }
         let val: serde_json::Value = serde_json::from_str(&body)?;
@@ -1126,5 +1734,115 @@ mod tests {
         assert!(resp.output_text.starts_with("Hi!"));
         assert!(resp.output_text.contains("deterministic-local fallback"));
         assert!(!resp.output_text.contains("pull a local Ollama model"));
+    }
+
+    #[test]
+    fn ollama_payload_omits_think_when_disabled() {
+        let off = build_ollama_chat_payload(
+            "qwen2.5:1.5b",
+            false,
+            false,
+            64,
+            0.2,
+            "sys",
+            json!({"role": "user", "content": "hi"}),
+        );
+        assert!(off.get("think").is_none());
+
+        let on = build_ollama_chat_payload(
+            "qwen3:1.7b",
+            true,
+            true,
+            64,
+            0.2,
+            "sys",
+            json!({"role": "user", "content": "hi"}),
+        );
+        assert_eq!(on.get("think"), Some(&json!(true)));
+
+        let multi = build_ollama_chat_payload_full(
+            "qwen2.5:1.5b",
+            false,
+            false,
+            1024,
+            0.15,
+            Some(8192),
+            "sys",
+            &[
+                ChatMessage {
+                    role: "user".into(),
+                    content: "First topic: MTMC".into(),
+                },
+                ChatMessage {
+                    role: "assistant".into(),
+                    content: "MTMC is in Jamshedpur.".into(),
+                },
+            ],
+            json!({"role": "user", "content": "What about its intake?"}),
+        );
+        assert_eq!(multi["options"]["num_ctx"], json!(8192));
+        assert_eq!(multi["messages"].as_array().map(Vec::len), Some(4));
+        assert_eq!(multi["messages"][1]["role"], json!("user"));
+        assert_eq!(multi["messages"][2]["role"], json!("assistant"));
+    }
+
+    #[test]
+    fn join_api_url_avoids_double_v1_and_redacts_secrets() {
+        assert_eq!(
+            join_api_url("https://api.openai.com/v1", "chat/completions"),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            join_api_url("https://openrouter.ai/api/v1/", "models"),
+            "https://openrouter.ai/api/v1/models"
+        );
+        assert_eq!(
+            join_api_url(
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+                "chat/completions"
+            ),
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        );
+        assert_eq!(
+            join_api_url("http://127.0.0.1:8000", "chat/completions"),
+            "http://127.0.0.1:8000/v1/chat/completions"
+        );
+        let adapter = CloudProviderAdapter::new(
+            CloudProviderRecord {
+                id: "cloud:openai".into(),
+                preset: "openai".into(),
+                protocol: CloudProtocol::OpenAiCompat,
+                display_name: "OpenAI".into(),
+                endpoint: "https://api.openai.com/v1".into(),
+                model_name: "gpt-4o-mini".into(),
+                api_key_env: None,
+                enabled: true,
+            },
+            Some("sk-super-secret-value".into()),
+            false,
+        );
+        assert!(!format!("{adapter:?}").contains("sk-super-secret-value"));
+        assert!(!adapter.descriptor().available);
+        assert!(!truncate_error_body(
+            "bad key sk-super-secret-value",
+            Some("sk-super-secret-value")
+        )
+        .contains("sk-super-secret-value"));
+    }
+}
+
+#[cfg(test)]
+mod provider_boundaries {
+    use super::*;
+
+    #[test]
+    fn provider_keys_are_bound_to_the_exact_preset() {
+        let openai = "https://api.openai.com/v1";
+        assert!(trusted_key(openai, "OPENAI_API_KEY"));
+        assert!(!trusted_key(openai, "HOME"));
+        assert!(!trusted_key(openai, "ANTHROPIC_API_KEY"));
+        assert!(!trusted_key("http://localhost:8000/v1", "OPENAI_API_KEY"));
+        let message = format!("{}€", "x".repeat(299));
+        assert!(truncate_error_body(&message, None).ends_with('…'));
     }
 }

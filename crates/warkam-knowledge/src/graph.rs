@@ -196,6 +196,22 @@ impl KnowledgeGraph {
         self.persist()
     }
 
+    pub fn remove_node(&mut self, id: &KnowledgeNodeId) -> Result<bool> {
+        let before = self.nodes.len();
+        self.nodes.retain(|n| &n.id != id);
+        if self.nodes.len() == before {
+            return Ok(false);
+        }
+        self.edges.retain(|e| &e.from != id && &e.to != id);
+        let archive = self
+            .root_dir
+            .join("cold_archive")
+            .join(format!("{}.txt", id.as_str()));
+        let _ = fs::remove_file(archive);
+        self.persist()?;
+        Ok(true)
+    }
+
     /// Detects factual contradictions sharing the same subject & predicate with differing verified content.
     pub fn detect_contradictions(&self) -> Vec<Contradiction> {
         let mut by_key: HashMap<(String, String), Vec<&KnowledgeNode>> = HashMap::new();

@@ -2,6 +2,10 @@ import type {
   AuditResponse,
   AutomationResponse,
   CapabilityManifest,
+  CloudProtocol,
+  CloudStateResponse,
+  ContextPreviewResponse,
+  CrossChatEntry,
   EnvResponse,
   EventsResponse,
   EvolutionResponse,
@@ -63,10 +67,12 @@ const post = (body: unknown) => ({method: "POST", headers: {"Content-Type": "app
 export type EngineId = "llama-cpp" | "pocketnpu";
 export type Engine = {
   id: EngineId; ready: boolean; installed: boolean; disabled: boolean; active: string | null;
+  vision?: boolean; mtmd_ready?: boolean;
   package: { url: string; sha256: string; size: number } | null;
 };
 type ModelLibrary = {
-  platform: string; models: string[]; ready: boolean; engines: Engine[]; sizes: Record<string, number>;
+  platform: string; models: string[]; projectors?: string[]; projector_pairs?: Record<string, string>;
+  mtmd_ready?: boolean; ready: boolean; engines: Engine[]; sizes: Record<string, number>;
 };
 
 export function transferResource(file: File, engine: EngineId | undefined, progress: (n: number) => void) {
@@ -94,11 +100,58 @@ type RunInput = {
     mode?: string;
     preferred_provider?: string;
     history?: string;
+    messages?: Array<{ role: "user" | "assistant"; content: string }>;
+    project_context?: string;
+    cross_chats?: CrossChatEntry[];
     session?: string;
     intelligence_depth?: IntelligenceDepth;
     max_inference_calls?: number;
     output_format?: OutputFormat;
+    syntax_check?: boolean;
+    web_research?: boolean;
+    search_provider?: string;
 };
+
+export interface SearchProviderInfo {
+  id: "auto" | "wikipedia" | "duckduckgo" | "google_cse";
+  display_name: string;
+  available: boolean;
+  requires_key: boolean;
+  free_tier: boolean;
+  notes: string;
+}
+
+export interface BrowserElement {
+  ref: number;
+  tag: string;
+  role: string;
+  text: string;
+  href?: string | null;
+  input_type?: string | null;
+  placeholder?: string | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface BrowserSnapshot {
+  running: boolean;
+  browser_binary: string | null;
+  url: string;
+  title: string;
+  scroll_x: number;
+  scroll_y: number;
+  scroll_height: number;
+  inner_height: number;
+  viewport_width: number;
+  viewport_height: number;
+  text_excerpt: string;
+  elements: BrowserElement[];
+  screenshot_png_base64: string | null;
+  captcha_detected: boolean;
+  captcha_reason: string | null;
+}
 
 export const warkamApi = {
   projects: () => apiJson<{names: string[]}>("/api/projects"),
@@ -107,15 +160,171 @@ export const warkamApi = {
   reviews: (id: string) => apiJson<{entries: Entry[]}>(`/api/tasks/${encodeURIComponent(id)}/reviews`),
   review: (id: string, body: unknown) => apiJson<Entry>(`/api/tasks/${encodeURIComponent(id)}/reviews`,post(body)),
   gguf: () => apiJson<ModelLibrary>("/api/models/gguf"),
-  loadGGUF: (name: string, engine: EngineId) => apiJson<{model: string}>("/api/models/gguf",post({name,engine})),
+  loadGGUF: (name: string, engine: EngineId, mmproj?: string) =>
+    apiJson<{model: string; mmproj?: string | null; vision?: boolean}>("/api/models/gguf", post({name, engine, mmproj})),
   remove: (kind: "models" | "runtimes" | "active", name: string) =>
     apiJson<{removed: string}>("/api/resources/" + kind, {...post({name}), method: "DELETE"}),
   specialists: (models: string[]) => apiJson<{models: string[]}>("/api/models/specialists",post({models})),
-  vision: () => apiJson<{model:string;vision:boolean}>("/api/models/vision"),
+  vision: (provider?: string) =>
+    apiJson<{model: string; provider?: string; vision: boolean}>(
+      `/api/models/vision${provider && provider !== "auto" ? `?provider=${encodeURIComponent(provider)}` : ""}`
+    ),
   localModels: () => apiJson<{models: string[]}>("/api/models/local"),
   loadModel: (name: string) => apiJson<{model: string}>("/api/models/local", {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name}),
   }),
+  cloudModels: () => apiJson<CloudStateResponse>("/api/models/cloud"),
+  setCloudPolicy: (allow_cloud: boolean, cost_limit_usd: number) =>
+    apiJson<CloudStateResponse>("/api/models/cloud/policy", post({ allow_cloud, cost_limit_usd })),
+  saveCloudModel: (payload: {
+    id?: string;
+    preset: string;
+    protocol: CloudProtocol;
+    display_name: string;
+    endpoint: string;
+    model: string;
+    api_key_env?: string;
+    api_key?: string;
+    enabled: boolean;
+  }) => apiJson<{ id: string; state: CloudStateResponse }>("/api/models/cloud", post(payload)),
+  testCloudModel: (payload: {
+    id?: string;
+    preset?: string;
+    protocol?: CloudProtocol;
+    endpoint?: string;
+    model?: string;
+    api_key_env?: string;
+    api_key?: string;
+  }) =>
+    apiJson<{ ok: boolean; model: string; latency_ms: number; tokens_used: number; reply: string }>(
+      "/api/models/cloud/test",
+      post(payload)
+    ),
+  fetchCloudRemoteModels: (payload: {
+    id?: string;
+    preset?: string;
+    protocol?: CloudProtocol;
+    endpoint?: string;
+    api_key_env?: string;
+    api_key?: string;
+  }) => apiJson<{ models: string[] }>("/api/models/cloud/list-models", post(payload)),
+  removeCloudModel: (id: string) =>
+    apiJson<CloudStateResponse>(`/api/models/cloud/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  clearCloudKey: (id: string) =>
+    apiJson<CloudStateResponse>(`/api/models/cloud/${encodeURIComponent(id)}/clear-key`, {
+      method: "POST",
+    }),
+  runWasmSandbox: (payload: {
+    module_base64?: string;
+    wat?: string;
+    export: string;
+    args?: number[];
+    fuel_limit?: number;
+  }) =>
+    apiJson<{
+      module_sha256: string;
+      export: string;
+      results: Array<number | null>;
+      fuel_limit: number;
+      fuel_consumed: number;
+      duration_ms: number;
+    }>("/api/sandbox/wasm", post(payload)),
+  ingestMultimodal: (payload: { filename: string; mime_type?: string; data_base64: string }) =>
+    apiJson<{
+      artifact: {
+        id: string;
+        modality: string;
+        mime_type: string;
+        source_ref: string;
+        sha256_digest: string;
+        byte_len: number;
+        metadata: Record<string, unknown>;
+        preview_text: string | null;
+      };
+      extracted_text: string | null;
+      truncated: boolean;
+      notes: string[];
+      capabilities_missing: string[];
+    }>("/api/multimodal/ingest", post(payload)),
+  imageConfig: () =>
+    apiJson<{
+      allow_cloud: boolean;
+      backend: {
+        preset: string;
+        display_name: string;
+        endpoint: string;
+        model: string;
+        api_key_env: string | null;
+        is_local: boolean;
+        key_configured: boolean;
+        key_source: "session" | "env" | "none";
+        available: boolean;
+      } | null;
+      presets: Array<{
+        id: string;
+        display_name: string;
+        endpoint: string;
+        default_model: string;
+        default_api_key_env: string;
+        is_local: boolean;
+        notes: string;
+      }>;
+      allowed_sizes: string[];
+    }>("/api/images/config"),
+  saveImageConfig: (payload: {
+    preset: string;
+    display_name: string;
+    endpoint: string;
+    model: string;
+    api_key_env?: string;
+    api_key?: string;
+  }) => apiJson<ReturnType<typeof warkamApi.imageConfig> extends Promise<infer T> ? T : never>("/api/images/config", post(payload)),
+  removeImageConfig: () =>
+    apiJson<ReturnType<typeof warkamApi.imageConfig> extends Promise<infer T> ? T : never>("/api/images/config", { method: "DELETE" }),
+  clearImageKey: () =>
+    apiJson<ReturnType<typeof warkamApi.imageConfig> extends Promise<infer T> ? T : never>("/api/images/config/clear-key", { method: "POST" }),
+  generateImage: (payload: { prompt: string; size?: string; confirmed_endpoint?: string; estimated_usd?: number }) =>
+    apiJson<{
+      mime_type: string;
+      image_base64: string;
+      provider: string;
+      model: string;
+      latency_ms: number;
+      revised_prompt?: string | null;
+    }>("/api/images/generate", post(payload)),
+  searchProviders: () =>
+    apiJson<{ providers: SearchProviderInfo[] }>("/api/search/providers"),
+  browserState: () =>
+    apiJson<{ available: boolean; privacy_strict: boolean; state: BrowserSnapshot }>(
+      "/api/browser/state"
+    ),
+  browserStart: () => apiJson<BrowserSnapshot>("/api/browser/start", post({})),
+  browserStop: () => apiJson<{ running: boolean }>("/api/browser/stop", post({})),
+  browserNavigate: (url: string) =>
+    apiJson<BrowserSnapshot>("/api/browser/navigate", post({ url })),
+  browserAction: (payload: {
+    action: "navigate" | "scroll" | "click" | "type" | "key" | "back" | "forward" | "reload" | "screenshot";
+    direction?: "up" | "down" | "top" | "bottom";
+    amount?: number;
+    ref?: number;
+    x?: number;
+    y?: number;
+    text?: string;
+    submit?: boolean;
+    key?: string;
+    url?: string;
+  }) => apiJson<{ summary: string; state: BrowserSnapshot }>("/api/browser/action", post(payload)),
+  browserAgentStep: (payload: { goal: string; provider?: string }) =>
+    apiJson<{
+      done: boolean;
+      paused_for_captcha?: boolean;
+      action_taken: string;
+      provider?: string;
+      reason: string;
+      state: BrowserSnapshot;
+    }>("/api/browser/agent-step", post(payload)),
   health: () => apiJson<{ status: string; version: string; ui_bundle: string }>("/api/health"),
   status: () => apiJson<StatusResponse>("/api/status"),
   hardware: () => apiJson<HardwareResponse>("/api/hardware"),
@@ -182,10 +391,35 @@ export const warkamApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+  updateMemory: (
+    id: string,
+    payload: {
+      title?: string;
+      content?: string;
+      kind?: string;
+      pinned?: boolean;
+      epistemic_status?: string;
+      retention_days?: number | null;
+    }
+  ) =>
+    apiJson<MemoryEntry>(`/api/memory/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  exportMemory: () =>
+    apiJson<{ schema: string; entries: MemoryEntry[] }>("/api/memory/export"),
   deleteMemory: (id: string) =>
     apiJson<{ deleted: boolean; id: string }>(`/api/memory/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
+  deleteKnowledge: (id: string) =>
+    apiJson<{ deleted: boolean; id: string }>(`/api/knowledge/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  contextPreview: () => apiJson<ContextPreviewResponse>("/api/context/preview"),
+  exportUserProfile: () =>
+    apiJson<{ schema: string; items: UserProfileResponse["items"] }>("/api/user-profile/export"),
   knowledge: (q?: string) =>
     apiJson<KnowledgeResponse>(`/api/knowledge${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   addKnowledge: (payload: {

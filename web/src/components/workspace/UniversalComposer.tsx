@@ -39,12 +39,16 @@ export function UniversalComposer({
   providers,
   busy, onStop,
   offline,
+  offlineOnly,
+  contextSummary,
   skills, onSkillsChange,
   onSubmit,
 }: {
   providers: ProviderDescriptor[];
   busy: boolean; onStop?: () => void;
   offline: boolean;
+  offlineOnly?: boolean;
+  contextSummary?: string;
   skills?: Skill[];
   onSkillsChange: (skills: Skill[] | undefined) => void;
   onSubmit: (text: string) => void;
@@ -60,6 +64,8 @@ export function UniversalComposer({
     setOutputFormat,
     webResearchRequested,
     setWebResearchRequested,
+    searchProvider,
+    setSearchProvider,
     deviceActionPreview,
     setDeviceActionPreview,
     attachments,
@@ -172,15 +178,27 @@ export function UniversalComposer({
   const [loadingFiles, setLoadingFiles] = useState(0);
   const images = attachments.filter(a => !!a.image);
   const localModel = providers.find(p => p.id === "ollama-local" && p.available)?.model_name;
+  const llamaModel = providers.find(p => p.id === "llama-cpp" && p.available)?.model_name;
   const vision = useQuery({
-    queryKey: ["vision", localModel],
-    queryFn: warkamApi.vision,
+    queryKey: ["vision", preferredProvider, localModel, llamaModel],
+    queryFn: () => warkamApi.vision(preferredProvider),
     enabled: images.length > 0 && !busy,
     retry: false,
     staleTime: 0,
   });
-  const incompatible = images.length > 0 && (!vision.data?.vision || vision.isFetching ||
-    !["auto", "ollama-local"].includes(preferredProvider));
+  const searchProvidersQuery = useQuery({
+    queryKey: ["search-providers"],
+    queryFn: warkamApi.searchProviders,
+    enabled: webResearchRequested || showControls,
+    staleTime: 60_000,
+  });
+  const providerAllowsVision = ["auto", "ollama-local", "llama-cpp"].includes(preferredProvider);
+  const incompatible = images.length > 0 && (!vision.data?.vision || vision.isFetching || vision.isError || !providerAllowsVision);
+  const handleFiles = async (files: File[]) => {
+    for (const file of files) {
+      await handleFile(file);
+    }
+  };
   const handleFile = async (file: File) => {
     if (busy) return;
     setFileError("");
@@ -209,12 +227,28 @@ export function UniversalComposer({
           throw Error("Use up to three images. Try a smaller image or remove one.");
         }
         attachment = {...meta, kind:"image", image};
+      } else if (file.type === "application/pdf" || /\.pdf$/i.test(file.name) || /^(audio|video)\//i.test(file.type) || /\.(wav|flac|mp3|ogg|mp4|webm|mkv)$/i.test(file.name)) {
+        if (file.size > 10 * 1024 * 1024) throw Error("Choose a PDF, audio, or video file under 10 MB.");
+        const buf = new Uint8Array(await file.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < buf.length; i += 0x8000) {
+          bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+        }
+        const ingested = await warkamApi.ingestMultimodal({
+          filename: file.name,
+          mime_type: file.type || undefined,
+          data_base64: btoa(bin),
+        });
+        const textContent = ingested.extracted_text
+          ? ingested.extracted_text.slice(0, 6000)
+          : `[${ingested.artifact.modality} metadata: ${JSON.stringify(ingested.artifact.metadata)}]${ingested.notes.length ? ` Note: ${ingested.notes.join(" ")}` : ""}`;
+        attachment = { ...meta, kind: ingested.artifact.modality, textContent };
       } else if (file.type.startsWith("text/") || /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log)$/i.test(file.name)) {
         if (file.size > 64 * 1024) throw Error("Choose a text file under 64 KB.");
         const textContent = await file.text();
         if (!textContent.trim() || textContent.length > 6000) throw Error("Attach a text excerpt of 1–6,000 characters.");
         attachment = {...meta, kind:"text", textContent};
-      } else throw Error("Choose a JPEG, PNG, WebP or text file.");
+      } else throw Error("Choose a JPEG, PNG, WebP, PDF, audio, video, or text file.");
       if (activeSessionId === useWarkamStore.getState().activeSessionId) addAttachment(attachment);
     } catch (e) {
       setFileError(e instanceof Error ? e.message : "Could not read file.");
@@ -223,7 +257,10 @@ export function UniversalComposer({
 
   function attachFrame() {
     const video = videoRef.current;
-    if (!video?.videoWidth) return;
+    if (!video?.videoWidth || !video?.videoHeight) {
+      setMediaError("Preview frame is not ready yet. Wait a moment and try again.");
+      return;
+    }
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
@@ -231,6 +268,7 @@ export function UniversalComposer({
     const name = mediaDialog + "-frame.jpg";
     canvas.toBlob(blob => {
       if (blob) void handleFile(new File([blob], name, {type:"image/jpeg"}));
+      else setFileError("Could not capture frame from preview.");
     }, "image/jpeg", .95);
     stopMedia();
     setMediaDialog(null);
@@ -249,9 +287,13 @@ export function UniversalComposer({
       {fileError && <div role="alert" className="text-xs text-danger">{fileError}</div>}
       {!!loadingFiles && <div role="status" className="text-xs text-muted">Preparing attachments…</div>}
       {images.length > 0 && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-        {vision.isFetching ? "Checking vision support…" : incompatible ?
-          <>Select a local Ollama vision model to send images.<Button size="sm" onClick={() => setActiveView("models")}>Models</Button></> :
-          <>Vision · {vision.data?.model} · Up to 1600 px · Sent locally on submit</>}
+        {vision.isFetching ? "Checking vision support…" : !providerAllowsVision ?
+          <>Images require Auto, Ollama Local, or llama.cpp (with mmproj) routing (currently {preferredProvider}).<Button size="sm" onClick={() => setPreferredProvider("auto")}>Use Auto</Button></> :
+          vision.isError ?
+          <>Could not check vision support: {(vision.error as Error).message}</> :
+          !vision.data?.vision ?
+          <>{vision.data?.model ? `Active model (${vision.data.model}) does not report vision support. ` : ""}Select a local Ollama vision model or a llama.cpp GGUF paired with mmproj.<Button size="sm" onClick={() => setActiveView("models")}>Models</Button></> :
+          <>Vision · {vision.data?.model} ({vision.data?.provider === "llama-cpp" ? "llama.cpp CPU" : "Ollama"}) · Up to 1600 px · Sent locally on submit</>}
       </div>}
       {/* Attachments & active tags */}
       {(attachments.length > 0 || webResearchRequested || deviceActionPreview) && (
@@ -263,7 +305,10 @@ export function UniversalComposer({
               <button
                 type="button"
                 aria-label={`Remove ${att.name}`}
-                onClick={() => removeAttachment(att.id)}
+                onClick={() => {
+                  removeAttachment(att.id);
+                  setFileError("");
+                }}
                 className="rounded-full p-0.5 hover:bg-bg/50"
               >
                 <X className="h-2.5 w-2.5" />
@@ -271,7 +316,45 @@ export function UniversalComposer({
             </Badge>
           ))}
           {webResearchRequested && (
-            <Badge variant="warn">Web research requested (blocked in offline mode)</Badge>
+            <>
+              <Badge variant={offline || offlineOnly ? "warn" : "verified"}>
+                {offline || offlineOnly
+                  ? "Web search paused (offline mode)"
+                  : `Web search ON · ${
+                      searchProvider === "auto"
+                        ? "Auto (Wiki + DDG)"
+                        : searchProvider === "wikipedia"
+                          ? "Wikipedia"
+                          : searchProvider === "duckduckgo"
+                            ? "DuckDuckGo"
+                            : "Google CSE (legacy)"
+                    }`}
+              </Badge>
+              {!(offline || offlineOnly) && (
+                <NativeSelect
+                  aria-label="Search engine"
+                  value={searchProvider}
+                  onChange={(e) =>
+                    setSearchProvider(
+                      e.target.value as "auto" | "wikipedia" | "duckduckgo" | "google_cse"
+                    )
+                  }
+                  className="h-6 w-auto rounded-full px-2 py-0 text-[10.5px]"
+                  title="Choose free zero-key web search provider (Google CSE accepts legacy keys only; closed Jan 2026, retiring Jan 2027)"
+                >
+                  {(searchProvidersQuery.data?.providers ?? [
+                    { id: "auto", display_name: "Auto (Wikipedia + DuckDuckGo)", available: true, notes: "" },
+                    { id: "wikipedia", display_name: "Wikipedia (free)", available: true, notes: "" },
+                    { id: "duckduckgo", display_name: "DuckDuckGo Instant Answer (free)", available: true, notes: "" },
+                    { id: "google_cse", display_name: "Google CSE (legacy key)", available: false, notes: "" },
+                  ]).map((sp) => (
+                    <option key={sp.id} value={sp.id} disabled={!sp.available}>
+                      {sp.display_name}{!sp.available ? " (env key unset)" : ""}
+                    </option>
+                  ))}
+                </NativeSelect>
+              )}
+            </>
           )}
           {deviceActionPreview && (
             <Badge variant="outline">Device action preview enabled</Badge>
@@ -289,7 +372,7 @@ export function UniversalComposer({
         onDrop={(e) => {
           e.preventDefault();
           setDraggingFile(false);
-          Array.from(e.dataTransfer.files).forEach(handleFile);
+          void handleFiles(Array.from(e.dataTransfer.files));
         }}
         className={`wk-composer rounded-[24px] border bg-surface px-3.5 pb-3 pt-4 shadow-[var(--wk-shadow-composer)] transition-all duration-150 focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15 ${
           draggingFile ? "border-accent ring-2 ring-accent/30" : "border-border/90"
@@ -300,7 +383,7 @@ export function UniversalComposer({
           onPaste={e => {
             if (e.clipboardData.files.length) {
               e.preventDefault();
-              Array.from(e.clipboardData.files).forEach(handleFile);
+              void handleFiles(Array.from(e.clipboardData.files));
             }
           }}
           value={text}
@@ -357,7 +440,7 @@ export function UniversalComposer({
                 <option value="auto">Auto (adaptive routing)</option>
                 {providers.map((p) => (
                   <option key={p.id} value={p.id} disabled={!p.available}>
-                    {p.display_name} ({p.available ? "ready" : p.status})
+                    {p.display_name} ({p.local ? "local" : "cloud"} · {p.available ? "ready" : p.status})
                   </option>
                 ))}
               </NativeSelect>
@@ -381,16 +464,26 @@ export function UniversalComposer({
                 <option value="summary">Concise Summary</option>
               </NativeSelect>
             </div>
-            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 sm:col-span-3">
-              <label htmlFor="call-limit" className="text-xs font-medium">Model calls per task</label>
-              <NativeSelect id="call-limit" className="h-9 w-auto text-xs" value={callLimit}
-                onChange={e => setCallLimit(Number(e.target.value))}>
-                <option value={0}>Runtime default</option>
-                <option value={1}>1 · Answer only</option>
-                <option value={2}>2 · Up to one review</option>
-                <option value={3}>3 · Up to two reviews</option>
-              </NativeSelect>
-              <span className="text-[11px] text-muted">Reviews need an eligible local model in Deep or Maximum mode.</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 sm:col-span-3">
+              <div className="flex items-center gap-2">
+                <label htmlFor="call-limit" className="text-[11px] text-muted">
+                  Model calls per task
+                </label>
+                <NativeSelect
+                  id="call-limit"
+                  className="h-8 w-auto py-0 text-xs"
+                  value={callLimit}
+                  onChange={e => setCallLimit(Number(e.target.value))}
+                >
+                  <option value={0}>Runtime default</option>
+                  <option value={1}>1 · Answer only</option>
+                  <option value={2}>2 · Up to one review</option>
+                  <option value={3}>3 · Up to two reviews</option>
+                </NativeSelect>
+              </div>
+              <span className="text-[11px] text-muted/85">
+                Reviews apply in Deep / Maximum mode on eligible local models.
+              </span>
             </div>
           </div>
         )}
@@ -405,7 +498,7 @@ export function UniversalComposer({
               multiple
               hidden
               onChange={(e) => {
-                Array.from(e.target.files ?? []).forEach(handleFile);
+                void handleFiles(Array.from(e.target.files ?? []));
                 e.target.value = "";
               }}
             />
@@ -431,6 +524,22 @@ export function UniversalComposer({
             <SkillPicker value={skills} onChange={onSkillsChange} disabled={busy || offline}
               ready={providers.some(p => p.available && p.id !== "deterministic-local" &&
                 (preferredProvider === "auto" || p.id === preferredProvider))} />
+            <Button
+              variant={webResearchRequested ? (offline || offlineOnly ? "secondary" : "verified") : "ghost"}
+              size="icon"
+              aria-pressed={webResearchRequested}
+              aria-label="Toggle web search"
+              title={
+                offline || offlineOnly
+                  ? "Web search unavailable in offline mode"
+                  : webResearchRequested
+                    ? "Web search ON — click to turn off"
+                    : "Web search OFF — click to ground answers (Wikipedia, DuckDuckGo, optional legacy Google CSE)"
+              }
+              onClick={() => setWebResearchRequested(!webResearchRequested)}
+            >
+              <Globe className="h-4 w-4" />
+            </Button>
             {showControls && <>
             <Button
               variant="ghost"
@@ -449,15 +558,6 @@ export function UniversalComposer({
               onClick={() => openMediaCapture("screen")}
             >
               <MonitorUp className="h-4 w-4" />
-            </Button>
-            <Button
-              variant={webResearchRequested ? "verified" : "ghost"}
-              size="icon"
-              aria-label="Toggle web research flag"
-              title="Web research (local offline mode blocks external egress)"
-              onClick={() => setWebResearchRequested(!webResearchRequested)}
-            >
-              <Globe className="h-4 w-4" />
             </Button>
             <Button
               variant={deviceActionPreview ? "verified" : "ghost"}
@@ -483,6 +583,14 @@ export function UniversalComposer({
           <div className="flex flex-wrap items-center gap-1.5">
             {offline && (
               <span className="text-[11px] text-warn">Offline</span>
+            )}
+            {contextSummary && (
+              <span
+                className="hidden rounded-full border border-border/70 bg-bg/70 px-2 py-0.5 font-mono text-[10px] text-muted sm:inline"
+                title="Active conversation and project context sent natively to the model"
+              >
+                {contextSummary}
+              </span>
             )}
             {!showControls && (preferredProvider !== "auto" || outputFormat !== "auto") && (
               <span className="hidden rounded border border-border bg-bg px-1.5 py-0.5 font-mono text-[10px] text-muted sm:inline">

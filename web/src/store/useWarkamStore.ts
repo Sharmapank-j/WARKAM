@@ -32,7 +32,26 @@ export interface ChatTurn {
   runId?: string;
   error?: string;
   errorStatus?: number;
+  steps?: Array<{
+    sequence: number;
+    kind: string;
+    severity?: string;
+    source?: string;
+    message?: string;
+    role?: string;
+    model?: string;
+    timestamp?: string;
+  }>;
   outcome?: TaskOutcome;
+  generatedImage?: {
+    mime_type: string;
+    image_base64: string;
+    provider: string;
+    model: string;
+    latency_ms: number;
+    revised_prompt?: string | null;
+  };
+  svgFallback?: boolean;
   attachments?: Array<{ name: string; size: number; kind: string }>;
   meta?: {
     depth: IntelligenceDepth;
@@ -45,6 +64,8 @@ export interface UserProject {
   id: string;
   name: string;
   description: string;
+  instructions?: string;
+  shareContext?: boolean;
   color: string;
   createdAt: string;
   updatedAt: string;
@@ -133,6 +154,7 @@ interface WarkamState {
   workspaceLayout: WorkspaceLayout;
   autoWorkspace: boolean;
   requireApprovalForWrite: boolean;
+  pythonSyntaxCheck: boolean;
 
   callLimit: number;
   setCallLimit: (value: number) => void;
@@ -142,6 +164,7 @@ interface WarkamState {
   preferredProvider: string;
   outputFormat: OutputFormat;
   webResearchRequested: boolean;
+  searchProvider: "auto" | "wikipedia" | "duckduckgo" | "google_cse";
   deviceActionPreview: boolean;
   attachments: LocalAttachment[];
 
@@ -187,11 +210,13 @@ interface WarkamState {
   setWorkspaceLayout: (l: WorkspaceLayout) => void;
   setAutoWorkspace: (v: boolean) => void;
   setRequireApprovalForWrite: (v: boolean) => void;
+  setPythonSyntaxCheck: (v: boolean) => void;
 
   setIntelligenceDepth: (d: IntelligenceDepth) => void;
   setPreferredProvider: (p: string) => void;
   setOutputFormat: (f: OutputFormat) => void;
   setWebResearchRequested: (v: boolean) => void;
+  setSearchProvider: (p: "auto" | "wikipedia" | "duckduckgo" | "google_cse") => void;
   setDeviceActionPreview: (v: boolean) => void;
   addAttachment: (att: LocalAttachment) => void;
   removeAttachment: (id: string) => void;
@@ -208,10 +233,22 @@ interface WarkamState {
   assignSessionProject: (sessionId: string, projectId: string | null) => void;
   deleteSavedSession: (id: string) => void;
   clearSavedSessions: () => void;
-  createProject: (input: { name: string; description?: string; color?: string }) => string;
+  createProject: (input: {
+    name: string;
+    description?: string;
+    instructions?: string;
+    shareContext?: boolean;
+    color?: string;
+  }) => string;
   updateProject: (
     id: string,
-    patch: { name?: string; description?: string; color?: string }
+    patch: {
+      name?: string;
+      description?: string;
+      instructions?: string;
+      shareContext?: boolean;
+      color?: string;
+    }
   ) => void;
   deleteProject: (id: string, deleteChats?: boolean) => void;
   setSelectedProjectId: (id: string | null) => void;
@@ -293,6 +330,7 @@ export const useWarkamStore = create<WarkamState>()(
       workspaceLayout: "conversational",
       autoWorkspace: true,
       requireApprovalForWrite: true,
+      pythonSyntaxCheck: false,
 
       callLimit: 0,
       setCallLimit: (callLimit) => set({ callLimit }),
@@ -300,6 +338,7 @@ export const useWarkamStore = create<WarkamState>()(
       preferredProvider: "auto",
       outputFormat: "auto",
       webResearchRequested: false,
+      searchProvider: "auto",
       deviceActionPreview: false,
       attachments: [],
 
@@ -375,11 +414,13 @@ export const useWarkamStore = create<WarkamState>()(
       setWorkspaceLayout: (workspaceLayout) => set({ workspaceLayout }),
       setAutoWorkspace: (autoWorkspace) => set({ autoWorkspace }),
       setRequireApprovalForWrite: (requireApprovalForWrite) => set({ requireApprovalForWrite }),
+      setPythonSyntaxCheck: (pythonSyntaxCheck) => set({ pythonSyntaxCheck }),
 
       setIntelligenceDepth: (intelligenceDepth) => set({ intelligenceDepth }),
       setPreferredProvider: (preferredProvider) => set({ preferredProvider }),
       setOutputFormat: (outputFormat) => set({ outputFormat }),
       setWebResearchRequested: (webResearchRequested) => set({ webResearchRequested }),
+      setSearchProvider: (searchProvider) => set({ searchProvider }),
       setDeviceActionPreview: (deviceActionPreview) => set({ deviceActionPreview }),
       addAttachment: (att) => set((s) => ({ attachments: [...s.attachments, att] })),
       removeAttachment: (id) =>
@@ -510,6 +551,8 @@ export const useWarkamStore = create<WarkamState>()(
           id,
           name: input.name.trim().slice(0, 60),
           description: (input.description ?? "").trim().slice(0, 240),
+          instructions: (input.instructions ?? "").trim().slice(0, 4000),
+          shareContext: input.shareContext ?? true,
           color: input.color ?? "#A5BAFF",
           createdAt: now,
           updatedAt: now,
@@ -531,6 +574,12 @@ export const useWarkamStore = create<WarkamState>()(
                     patch.description !== undefined
                       ? patch.description.trim().slice(0, 240)
                       : p.description,
+                  instructions:
+                    patch.instructions !== undefined
+                      ? patch.instructions.trim().slice(0, 4000)
+                      : p.instructions,
+                  shareContext:
+                    patch.shareContext !== undefined ? patch.shareContext : p.shareContext,
                   color: patch.color ?? p.color,
                   updatedAt: new Date().toISOString(),
                 }
@@ -758,13 +807,17 @@ export const useWarkamStore = create<WarkamState>()(
         showAllNav: s.showAllNav,
         sidebarCollapsed: s.sidebarCollapsed,
         requireApprovalForWrite: s.requireApprovalForWrite,
+        pythonSyntaxCheck: s.pythonSyntaxCheck,
         intelligenceDepth: s.intelligenceDepth,
         preferredProvider: s.preferredProvider,
         outputFormat: s.outputFormat,
         projects: s.projects,
         selectedProjectId: s.selectedProjectId,
         savedSessions: s.savedSessions.map(session => ({
-          ...session, turns:session.turns.filter(t => !t.pending || !!t.runId)
+          ...session,
+          turns: session.turns
+            .filter(t => !t.pending || !!t.runId)
+            .map(t => t.generatedImage ? { ...t, generatedImage: undefined, text: t.text || "[Generated raster image — transient, not persisted in browser storage]" } : t),
         })),
         studioCode: s.studioCode,
         studioLanguage: s.studioLanguage,

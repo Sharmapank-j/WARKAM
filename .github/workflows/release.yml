@@ -3,6 +3,8 @@ name: Release
 on:
   workflow_dispatch:
   push:
+    branches: [main]
+    paths: ["releases/prerelease.txt"]
     tags:
       - "v*.*.*"
 
@@ -11,15 +13,32 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-web:
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || startsWith(github.event.head_commit.message, 'chore: release WARKAM v')
     name: Build Web SPA Bundle
+    outputs:
+      version: ${{ steps.version.outputs.tag }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check release version and intent
+        id: version
+        env:
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          TAG=$(python3 scripts/verify_release.py)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$TAG" = "$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "${SUBJECT%%$'\n'*}" = "chore: release WARKAM $TAG"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -37,7 +56,7 @@ jobs:
 
       - name: Archive web/dist bundle
         env:
-          REF_NAME: ${{ github.ref_name }}
+          REF_NAME: ${{ steps.version.outputs.tag }}
         run: |
           mkdir -p release-web
           tar -czf "release-web/warkam-${REF_NAME}-web-dist.tar.gz" -C web dist
@@ -60,13 +79,10 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            archive: tar.gz
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            archive: zip
           - os: macos-latest
             target: aarch64-apple-darwin
-            archive: tar.gz
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -89,32 +105,16 @@ jobs:
       - name: Build release binary
         run: cargo build -p warkam-cli --release --locked
 
-      - name: Package Unix archive
-        if: matrix.archive == 'tar.gz'
+      - name: Extract and smoke-test the portable runtime and launcher bundle
+        shell: bash
         env:
-          REF_NAME: ${{ github.ref_name }}
+          REF_NAME: ${{ needs.build-web.outputs.version }}
           TARGET: ${{ matrix.target }}
         run: |
-          PKG="warkam-${REF_NAME}-${TARGET}"
-          mkdir -p "stage/${PKG}/web" release-out
-          cp target/release/warkam "stage/${PKG}/"
-          cp -r _web_artifact/web/dist "stage/${PKG}/web/dist"
-          cp README.md SECURITY.md CHANGELOG.md "stage/${PKG}/"
-          tar -czf "release-out/${PKG}.tar.gz" -C stage "${PKG}"
-
-      - name: Package Windows archive
-        if: matrix.archive == 'zip'
-        shell: pwsh
-        env:
-          REF_NAME: ${{ github.ref_name }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          $pkg = "warkam-$env:REF_NAME-$env:TARGET"
-          New-Item -ItemType Directory -Force -Path "stage/$pkg/web", "release-out" | Out-Null
-          Copy-Item "target/release/warkam.exe" "stage/$pkg/"
-          Copy-Item -Recurse "_web_artifact/web/dist" "stage/$pkg/web/dist"
-          Copy-Item "README.md", "SECURITY.md", "CHANGELOG.md" "stage/$pkg/"
-          Compress-Archive -Path "stage/$pkg" -DestinationPath "release-out/$pkg.zip" -Force
+          python -c "import shutil; shutil.copytree('_web_artifact/web/dist', 'web/dist', dirs_exist_ok=True)"
+          python scripts/package_desktop.py
+          mkdir -p release-out
+          mv warkam-*.zip "release-out/warkam-${REF_NAME}-${TARGET}.zip"
 
       - name: Upload packaged app artifact (7-day retention)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -156,7 +156,7 @@ jobs:
 
       - name: Package standalone Android ARM64 tarball & stage APK assets
         env:
-          REF_NAME: ${{ github.ref_name }}
+          REF_NAME: ${{ needs.build-web.outputs.version }}
         run: |
           PKG="warkam-${REF_NAME}-aarch64-linux-android"
           mkdir -p "stage/${PKG}/web" release-android android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/web
@@ -168,13 +168,13 @@ jobs:
           cp -r _web_artifact/web/dist/* android/app/src/main/assets/web/
 
       - name: Setup JDK 21
-        uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Setup Gradle 8.11.1
-        uses: gradle/actions/setup-gradle@94baf225fe0a508e581a564467443d0e2379123b # v4.3.0
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: "8.11.1"
 
@@ -184,8 +184,20 @@ jobs:
 
       - name: Copy debug APK with versioned filename
         env:
-          REF_NAME: ${{ github.ref_name }}
+          REF_NAME: ${{ needs.build-web.outputs.version }}
         run: cp android/app/build/outputs/apk/debug/app-debug.apk "release-android/warkam-${REF_NAME}-android-arm64-debug.apk"
+
+      - name: Stage both pinned local engines and inspect both APKs
+        env:
+          REF_NAME: ${{ needs.build-web.outputs.version }}
+        run: |
+          python3 scripts/stage_android_engines.py
+          (cd android && gradle assembleDebug --no-daemon)
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-android/warkam-${REF_NAME}-android-arm64-engines-debug.apk"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          for apk in release-android/*.apk; do
+            "$APKSIGNER" verify "$apk"
+          done
 
       - name: Upload Android release artifacts (7-day retention)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -197,10 +209,13 @@ jobs:
   publish-release:
     name: Publish GitHub Release & Checksums
     needs: [build-web, build-binaries, build-android]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push'
+    env:
+      TAG: ${{ needs.build-web.outputs.version }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -211,13 +226,12 @@ jobs:
           path: dist-assets
           merge-multiple: true
 
-      - name: Generate SHA256SUMS.txt
+      - name: Validate all seven packages and generate checksums
         run: |
-          mkdir -p final-assets
-          find dist-assets -maxdepth 2 -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.apk' \) -exec cp {} final-assets/ \;
+          python3 scripts/verify_release.py dist-assets
           cd final-assets
           sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
 
       - name: Upload checksums artifact (7-day retention)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -226,40 +240,24 @@ jobs:
           path: final-assets/SHA256SUMS.txt
           retention-days: 7
 
-      - name: Write honest release notes
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          cat > release-notes.md <<EOF
-          ## WARKAM ${TAG}
-
-          Local-first, observer-governed, resource-adaptive universal AI intelligence and action harness.
-
-          ### Included Assets
-          - **Linux (x86_64):** \`warkam-${TAG}-x86_64-unknown-linux-gnu.tar.gz\` (CLI + Axum API server + built React/TS SPA)
-          - **Windows (x86_64):** \`warkam-${TAG}-x86_64-pc-windows-msvc.zip\` (CLI + Axum API server + built React/TS SPA)
-          - **macOS (Apple Silicon):** \`warkam-${TAG}-aarch64-apple-darwin.tar.gz\` (CLI + Axum API server + built React/TS SPA)
-          - **Android (ARM64 APK, debug-signed):** \`warkam-${TAG}-android-arm64-debug.apk\` (Kotlin/Compose shell + embedded Rust runtime + React/TS SPA)
-          - **Android (ARM64 Termux/ADB):** \`warkam-${TAG}-aarch64-linux-android.tar.gz\`
-          - **Web SPA Only:** \`warkam-${TAG}-web-dist.tar.gz\`
-          - **Checksums:** \`SHA256SUMS.txt\`
-
-          ### Honest Scope Notes
-          - Default inference runs offline with zero cloud cost (\`deterministic-local\`); connect local engines such as **Ollama**, **vLLM**, **llama-server**, **LM Studio**, **PocketNPU**, or OpenAI-compatible APIs via \`WARKAM_*\` environment variables.
-          - Android APK is **debug-signed** (no production release keystore committed to Git).
-          - \`desktop/src-tauri/\` (Tauri 2 desktop shell) is an \`interface-only\` scaffold — native desktop installers are not yet shipped.
-          - Native iOS/iPadOS (SwiftUI) app is \`unimplemented\`.
-
-          See \`CHANGELOG.md\`, \`IMPLEMENTATION_STATUS.md\`, \`UI_IMPLEMENTATION_STATUS.md\`, and \`BLOCKERS.md\` for full details.
-          EOF
-
-      - name: Create or update GitHub Release
+      - name: Check main workflows and create a new prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" final-assets/* --clobber
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            for attempt in {1..60}; do
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push" > runs.json
+              if jq -e '[.workflow_runs[] | select(.conclusion=="success") | .name] as $done |
+                  (["CI","Docs","Security","Integration","Android","Desktop Matrix"] - $done) == []' runs.json; then
+                break
+              fi
+              if [[ "$attempt" == 60 ]]; then echo "Main validation incomplete"; exit 1; fi
+              sleep 15
+            done
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+            test -z "$(git ls-remote --tags origin "refs/tags/$TAG")"
           else
-            gh release create "$TAG" final-assets/* --verify-tag --title "WARKAM $TAG" --notes-file release-notes.md --prerelease
+            test "$GITHUB_REF_NAME" = "$TAG"
           fi
+          gh release create "$TAG" final-assets/* --target "$GITHUB_SHA" --prerelease \
+            --title "WARKAM $TAG" --notes-file "releases/$TAG.md"

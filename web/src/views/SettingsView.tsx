@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Plus, RotateCcw, Trash2, Upload, UserRound } from "lucide-react";
+import { Check, Download, Pencil, Plus, RotateCcw, Trash2, Upload, UserRound, X } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { NAV_ITEMS } from "@/lib/navigation";
 import {
@@ -66,6 +66,8 @@ export function SettingsView() {
     setShowRecentHistory,
     reduceMotion,
     setReduceMotion,
+    pythonSyntaxCheck,
+    setPythonSyntaxCheck,
     customStarters,
     addStarter,
     removeStarter,
@@ -89,6 +91,18 @@ export function SettingsView() {
   const [starterPrompt, setStarterPrompt] = useState("");
   const [profileCategory, setProfileCategory] = useState("interest");
   const [profileValue, setProfileValue] = useState("");
+  const [profileEpistemic, setProfileEpistemic] = useState("user_preference");
+  const [editingItem, setEditingItem] = useState<{
+    category: string;
+    key: string;
+    value: string;
+    epistemic_status: string;
+  } | null>(null);
+  const [roleDraft, setRoleDraft] = useState<string | null>(null);
+  const [langDraft, setLangDraft] = useState<string | null>(null);
+  const [toneDraft, setToneDraft] = useState<string | null>(null);
+  const [styleDraft, setStyleDraft] = useState<string | null>(null);
+  const [instructionsDraft, setInstructionsDraft] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -101,8 +115,10 @@ export function SettingsView() {
     mutationFn: warkamApi.upsertUserProfile,
     onSuccess: () => {
       setProfileValue("");
+      setEditingItem(null);
       qc.invalidateQueries({ queryKey: ["user-profile"] });
-      flash("Saved to your local profile");
+      qc.invalidateQueries({ queryKey: ["context-preview"] });
+      flash("Saved to your local profile (active in chat immediately)");
     },
   });
 
@@ -111,8 +127,70 @@ export function SettingsView() {
       warkamApi.deleteUserProfile(category, key),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["user-profile"] });
+      qc.invalidateQueries({ queryKey: ["context-preview"] });
     },
   });
+
+  const profileItems = userProfileQuery.data?.items ?? [];
+  const CORE_CATEGORIES = new Set([
+    "name",
+    "display_name",
+    "role",
+    "occupation",
+    "language",
+    "tone",
+    "response_style",
+    "style",
+    "custom_instructions",
+    "instructions",
+  ]);
+  const getCoreVal = (cat: string) =>
+    profileItems.find((i) => i.category === cat)?.value ?? "";
+
+  const saveCorePref = async (category: string, key: string, raw: string, epistemic = "user_preference") => {
+    const val = raw.trim();
+    if (!val) {
+      if (profileItems.some((i) => i.category === category && i.key === key)) {
+        await delProfileMut.mutateAsync({ category, key });
+      }
+      return;
+    }
+    await addProfileMut.mutateAsync({ category, key, value: val, epistemic_status: epistemic });
+  };
+
+  const handleSaveIdentityAndStyle = async () => {
+    try {
+      if (userDisplayName.trim()) {
+        await saveCorePref("name", "display_name", userDisplayName, "verified_fact");
+      } else {
+        await saveCorePref("name", "display_name", "");
+      }
+      await saveCorePref("role", "default", roleDraft ?? getCoreVal("role"), "verified_fact");
+      await saveCorePref("language", "default", langDraft ?? getCoreVal("language"));
+      await saveCorePref("tone", "default", toneDraft ?? getCoreVal("tone"));
+      await saveCorePref("response_style", "default", styleDraft ?? getCoreVal("response_style"));
+      await saveCorePref(
+        "custom_instructions",
+        "default",
+        instructionsDraft ?? getCoreVal("custom_instructions")
+      );
+      flash("Profile & response style saved and active in Chat");
+    } catch (e) {
+      flash(`Failed to save profile: ${(e as Error).message}`);
+    }
+  };
+
+  const handleExportProfile = async () => {
+    const data = await warkamApi.exportUserProfile();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "warkam-user-profile.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    flash("Exported warkam-user-profile.json");
+  };
 
   const handleAddProfileItem = () => {
     const val = profileValue.trim();
@@ -126,7 +204,7 @@ export function SettingsView() {
       category: profileCategory,
       key,
       value: val,
-      epistemic_status: profileCategory === "expertise" ? "user_belief" : "user_preference",
+      epistemic_status: profileEpistemic,
     });
   };
 
@@ -256,84 +334,272 @@ export function SettingsView() {
         </CardContent>
       </Card>
 
-      {/* About You — Real User Knowledge Profile driving Home Screen Suggestions */}
+      {/* About You — Real User Knowledge Profile driving Home Screen & Chat Responses */}
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
             <UserRound className="h-4 w-4 text-accent" />
-            <CardTitle>About You (Personalized Home Options)</CardTitle>
+            <CardTitle>Profile, Response Style &amp; About You</CardTitle>
           </div>
-          <Badge variant="outline">
-            {userProfileQuery.data?.items.length ?? 0} saved locally
-          </Badge>
-        </CardHeader>
-        <CardContent className="space-y-3 text-xs">
-          <p className="text-muted">
-            Add your real projects, interests, goals, or topics you want to learn. Saved locally in <code className="font-mono text-text">user_knowledge.json</code> and used directly to generate your home-screen options.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <NativeSelect
-              value={profileCategory}
-              onChange={(e) => setProfileCategory(e.target.value)}
-              aria-label="Profile category"
-              className="w-44 text-xs"
-            >
-              <option value="project">Project</option>
-              <option value="interest">Interest</option>
-              <option value="knowledge_gap">Want to learn</option>
-              <option value="research">Research focus</option>
-              <option value="goal">Goal</option>
-              <option value="expertise">Expertise</option>
-              <option value="preference">Preference</option>
-            </NativeSelect>
-            <Input
-              value={profileValue}
-              onChange={(e) => setProfileValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleAddProfileItem();
-              }}
-              placeholder="e.g. Embedded Rust, Pharmacology, Mobile UI…"
-              className="min-w-[200px] flex-1 text-xs"
-            />
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!profileValue.trim() || addProfileMut.isPending}
-              onClick={handleAddProfileItem}
-            >
-              <Plus className="h-3.5 w-3.5" /> Add
+          <div className="flex items-center gap-2">
+            <Badge variant="outline">
+              {profileItems.length} saved locally
+            </Badge>
+            <Button size="sm" variant="ghost" onClick={() => void handleExportProfile()}>
+              <Download className="h-3.5 w-3.5" /> Export
             </Button>
           </div>
-          {(addProfileMut.isError || delProfileMut.isError) && (
-            <ErrorState
-              message={((addProfileMut.error ?? delProfileMut.error) as Error).message}
-            />
-          )}
-          {(userProfileQuery.data?.items.length ?? 0) > 0 && (
-            <div className="flex flex-wrap gap-2 pt-1">
-              {userProfileQuery.data?.items.map((item) => (
-                <div
-                  key={`${item.category}:${item.key}`}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-bg px-2.5 py-1 text-xs"
-                >
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-accent">
-                    {item.category.replace("_", " ")}
-                  </span>
-                  <span className="text-text">{item.value}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${item.value}`}
-                    onClick={() =>
-                      delProfileMut.mutate({ category: item.category, key: item.key })
-                    }
-                    className="ml-0.5 text-muted hover:text-danger"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </div>
-              ))}
+        </CardHeader>
+        <CardContent className="space-y-4 text-xs">
+          <p className="text-muted">
+            Saved locally in <code className="font-mono text-text">user_knowledge.json</code> and injected into every non-greeting chat response (keeping facts, preferences, beliefs, and hypotheses strictly separate).
+          </p>
+
+          {/* Identity & Response Personalization */}
+          <div className="space-y-3 rounded-control border border-border bg-bg/70 p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-accent">
+              Identity &amp; Personalized Response Controls
             </div>
-          )}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted">Display name</label>
+                <Input
+                  value={userDisplayName}
+                  onChange={(e) => setUserDisplayName(e.target.value)}
+                  placeholder="e.g. Pankaj"
+                  className="text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted">Role / Focus</label>
+                <Input
+                  value={roleDraft ?? getCoreVal("role")}
+                  onChange={(e) => setRoleDraft(e.target.value)}
+                  placeholder="e.g. Medical student & builder"
+                  className="text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted">Preferred language</label>
+                <Input
+                  value={langDraft ?? getCoreVal("language")}
+                  onChange={(e) => setLangDraft(e.target.value)}
+                  placeholder="e.g. English"
+                  className="text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted">Tone</label>
+                <NativeSelect
+                  value={toneDraft ?? getCoreVal("tone")}
+                  onChange={(e) => setToneDraft(e.target.value)}
+                  className="text-xs"
+                >
+                  <option value="">Default balanced</option>
+                  <option value="concise and direct">Concise &amp; direct</option>
+                  <option value="warm and collaborative">Warm &amp; collaborative</option>
+                  <option value="rigorous and technical">Rigorous &amp; technical</option>
+                  <option value="step-by-step teacher">Step-by-step teacher</option>
+                  <option value="critical reviewer">Critical reviewer</option>
+                </NativeSelect>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted">Response style</label>
+                <NativeSelect
+                  value={styleDraft ?? getCoreVal("response_style")}
+                  onChange={(e) => setStyleDraft(e.target.value)}
+                  className="text-xs"
+                >
+                  <option value="">Adaptive default</option>
+                  <option value="bullet points first, minimal fluff">Bullets first, minimal fluff</option>
+                  <option value="structured sections with tables when comparing">Structured sections &amp; tables</option>
+                  <option value="deep first-principles explanation with examples">Deep first-principles &amp; examples</option>
+                  <option value="code-first with short usage notes">Code-first with short notes</option>
+                </NativeSelect>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted">Custom instructions (applied to every chat)</label>
+                <Input
+                  value={instructionsDraft ?? getCoreVal("custom_instructions")}
+                  onChange={(e) => setInstructionsDraft(e.target.value)}
+                  placeholder="e.g. Always cite exact units, flag uncertainty honestly..."
+                  className="text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="default"
+                disabled={addProfileMut.isPending || delProfileMut.isPending}
+                onClick={() => void handleSaveIdentityAndStyle()}
+              >
+                <Check className="h-3.5 w-3.5" /> Save profile &amp; response style
+              </Button>
+            </div>
+          </div>
+
+          {/* Background knowledge items */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+              Background Context (Interests, Projects, Goals, Beliefs)
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <NativeSelect
+                value={profileCategory}
+                onChange={(e) => setProfileCategory(e.target.value)}
+                aria-label="Profile category"
+                className="w-40 text-xs"
+              >
+                <option value="project">Project</option>
+                <option value="interest">Interest</option>
+                <option value="knowledge_gap">Want to learn</option>
+                <option value="research">Research focus</option>
+                <option value="goal">Goal</option>
+                <option value="expertise">Expertise</option>
+                <option value="preference">Preference</option>
+              </NativeSelect>
+              <NativeSelect
+                value={profileEpistemic}
+                onChange={(e) => setProfileEpistemic(e.target.value)}
+                aria-label="Epistemic status"
+                className="w-40 text-xs"
+              >
+                <option value="user_preference">preference</option>
+                <option value="user_belief">belief</option>
+                <option value="verified_fact">verified fact</option>
+                <option value="hypothesis">hypothesis</option>
+                <option value="assumption">assumption</option>
+              </NativeSelect>
+              <Input
+                value={profileValue}
+                onChange={(e) => setProfileValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleAddProfileItem();
+                }}
+                placeholder="e.g. Embedded Rust, Pharmacology, Mobile UI…"
+                className="min-w-[200px] flex-1 text-xs"
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!profileValue.trim() || addProfileMut.isPending}
+                onClick={handleAddProfileItem}
+              >
+                <Plus className="h-3.5 w-3.5" /> Add
+              </Button>
+            </div>
+            {(addProfileMut.isError || delProfileMut.isError) && (
+              <ErrorState
+                message={((addProfileMut.error ?? delProfileMut.error) as Error).message}
+              />
+            )}
+            {profileItems.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                {profileItems.map((item) => {
+                  const isEditing =
+                    editingItem?.category === item.category && editingItem?.key === item.key;
+                  const isCore = CORE_CATEGORIES.has(item.category);
+                  return (
+                    <div
+                      key={`${item.category}:${item.key}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border bg-bg px-2.5 py-1.5 text-xs"
+                    >
+                      {isEditing ? (
+                        <div className="flex flex-1 flex-wrap items-center gap-2">
+                          <Badge variant="outline">{item.category.replace("_", " ")}</Badge>
+                          <Input
+                            value={editingItem.value}
+                            onChange={(e) =>
+                              setEditingItem({ ...editingItem, value: e.target.value })
+                            }
+                            className="min-w-[180px] flex-1 text-xs"
+                          />
+                          <NativeSelect
+                            value={editingItem.epistemic_status}
+                            onChange={(e) =>
+                              setEditingItem({
+                                ...editingItem,
+                                epistemic_status: e.target.value,
+                              })
+                            }
+                            className="w-36 text-xs"
+                          >
+                            <option value="user_preference">preference</option>
+                            <option value="user_belief">belief</option>
+                            <option value="verified_fact">verified fact</option>
+                            <option value="hypothesis">hypothesis</option>
+                            <option value="assumption">assumption</option>
+                          </NativeSelect>
+                          <Button
+                            size="sm"
+                            variant="default"
+                            disabled={!editingItem.value.trim()}
+                            onClick={() => addProfileMut.mutate(editingItem)}
+                          >
+                            <Check className="h-3 w-3" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setEditingItem(null)}
+                          >
+                            <X className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-accent">
+                              {item.category.replace("_", " ")}
+                            </span>
+                            <span className="break-words text-text">{item.value}</span>
+                            <Badge variant="outline" className="text-[10px]">
+                              {item.epistemic_status.replace("_", " ")}
+                            </Badge>
+                            {isCore && (
+                              <Badge variant="verified" className="text-[10px]">
+                                always injected
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label={`Edit ${item.value}`}
+                              onClick={() =>
+                                setEditingItem({
+                                  category: item.category,
+                                  key: item.key,
+                                  value: item.value,
+                                  epistemic_status: item.epistemic_status,
+                                })
+                              }
+                              className="p-1 text-muted hover:text-accent"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${item.value}`}
+                              onClick={() =>
+                                delProfileMut.mutate({ category: item.category, key: item.key })
+                              }
+                              className="p-1 text-muted hover:text-danger"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </CardContent>
       </Card>
 
@@ -496,6 +762,20 @@ export function SettingsView() {
                 checked={reduceMotion}
                 onCheckedChange={setReduceMotion}
                 aria-label="Reduce motion"
+              />
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="font-medium text-text">Isolated Python AST syntax check (opt-in)</div>
+                <div className="text-muted">
+                  Parses generated Python via <code className="font-mono">python -I -S -B</code> <code className="font-mono">ast.parse</code> with zero code execution, cleared env, and 3s limit so Observer catches SyntaxErrors before returning.
+                </div>
+              </div>
+              <Switch
+                checked={pythonSyntaxCheck}
+                onCheckedChange={setPythonSyntaxCheck}
+                aria-label="Isolated Python AST syntax check"
               />
             </div>
 

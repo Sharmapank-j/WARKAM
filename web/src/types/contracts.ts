@@ -88,6 +88,7 @@ export interface StatusResponse {
   disabled_capabilities?: string[];
   disabled_providers?: string[];
   offline_only?: boolean;
+  allow_cloud_inference?: boolean;
   privacy_strict?: boolean;
   emergency_stop_active: boolean;
   audit_chain_entries: number;
@@ -196,9 +197,49 @@ export interface ExecutionEvent {
   task_id: string | null;
   severity: string;
   kind: string;
-  source: string;
+  source_subsystem: string;
+  source?: string;
   message: string;
   payload?: unknown;
+}
+
+export type CloudProtocol = "open_ai_compat" | "anthropic";
+
+export interface CloudPreset {
+  id: string;
+  display_name: string;
+  protocol: CloudProtocol;
+  endpoint: string;
+  default_model: string;
+  default_api_key_env: string;
+  requires_key: boolean;
+  notes: string;
+}
+
+export interface CloudProviderView {
+  id: string;
+  preset: string;
+  protocol: CloudProtocol;
+  display_name: string;
+  endpoint: string;
+  host: string;
+  model: string;
+  api_key_env: string | null;
+  key_configured: boolean;
+  key_source: "session" | "env" | "none";
+  enabled: boolean;
+  is_local: boolean;
+  available: boolean;
+}
+
+export interface CloudStateResponse {
+  cost_limit_usd: number;
+  allow_cloud: boolean;
+  offline_only: boolean;
+  privacy_strict: boolean;
+  providers: CloudProviderView[];
+  presets: CloudPreset[];
+  key_storage_notice: string;
 }
 
 export interface EventsResponse {
@@ -264,6 +305,7 @@ export interface EvidenceRecord {
   sha256_digest: string;
   epistemic_status: string;
   recorded_at: string;
+  source_artifact_ref?: string | null;
 }
 
 export interface UniversalTaskContract {
@@ -326,6 +368,35 @@ export interface TaskSummary {
   updated_at: string;
 }
 
+export interface ChatToolResult {
+  tool: string;
+  ok: boolean;
+  summary: string;
+  data: unknown;
+}
+
+export interface CrossChatEntry {
+  id: string;
+  title: string;
+  project_id?: string | null;
+  updated_at?: string;
+  snippet?: string;
+  messages_preview?: string;
+}
+
+export interface ContextPreviewResponse {
+  context_budget_bytes: number;
+  offline_only: boolean;
+  privacy_strict: boolean;
+  profile_directive: string | null;
+  profile_background: string | null;
+  profile_items_count: number;
+  pinned_memories: Array<{ id: string; title: string; kind: string; bytes: number }>;
+  total_memories: number;
+  knowledge_nodes: number;
+  tools_available: string[];
+}
+
 export interface TaskOutcome {
   task: UniversalTaskContract;
   proof: ProofOfCompletion;
@@ -338,6 +409,7 @@ export interface TaskOutcome {
   reused_experience_id?: string | null;
   knowledge_integrity_healthy?: boolean;
   tool_outputs?: unknown[];
+  chat_tool_results?: ChatToolResult[];
   inference_provider: string;
   inference_model: string;
   output_text: string;
@@ -352,6 +424,8 @@ export interface MemoryEntry {
   epistemic_status: string;
   source: string;
   pinned: boolean;
+  revision?: number;
+  retention_days?: number | null;
   created_at?: string;
   updated_at?: string;
 }

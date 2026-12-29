@@ -158,7 +158,7 @@ impl ElasticIntelligenceEngine {
                     ObserverDepth::Standard
                 },
                 preferred_model_tier: ModelTier::SmallLocal,
-                context_budget_bytes: 6_144,
+                context_budget_bytes: 12_288,
                 knowledge_tier: KnowledgeTierTarget::Warm,
                 allow_parallel_execution: false,
                 research_depth: 2,
@@ -193,7 +193,7 @@ impl ElasticIntelligenceEngine {
                         ObserverDepth::Standard
                     },
                     preferred_model_tier: ModelTier::SmallLocal,
-                    context_budget_bytes: 16_384,
+                    context_budget_bytes: 32_768,
                     knowledge_tier: KnowledgeTierTarget::Hot,
                     allow_parallel_execution: complexity >= 3,
                     research_depth: 3,
@@ -222,7 +222,7 @@ impl ElasticIntelligenceEngine {
                         ObserverDepth::Hierarchical
                     },
                     preferred_model_tier: ModelTier::MediumLocal,
-                    context_budget_bytes: 49_152,
+                    context_budget_bytes: 65_536,
                     knowledge_tier: KnowledgeTierTarget::Hot,
                     allow_parallel_execution: true,
                     research_depth: 5,
