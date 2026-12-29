@@ -71,8 +71,10 @@ pub struct TaskRequest {
     pub budget: TaskBudget,
     pub snapshot_override: Option<ResourceSnapshot>,
     pub preferred_provider: Option<String>,
-    /// Explicit opt-in for grounded Wikipedia lookup; ignored in Offline mode.
+    /// Explicit opt-in for grounded web search; ignored in Offline mode or strict privacy.
     pub web_research: bool,
+    /// Optional search provider (`auto`, `wikipedia`, `duckduckgo`, `google_cse`).
+    pub search_provider: Option<String>,
 }
 
 impl TaskRequest {
@@ -97,6 +99,7 @@ impl TaskRequest {
             snapshot_override: None,
             preferred_provider: None,
             web_research: false,
+            search_provider: None,
         }
     }
 }
@@ -1439,7 +1442,10 @@ impl WarkamKernel {
         {
             let query = warkam_inference::build_search_query(&task.objective, &request.history);
             let fallback = task.objective.trim();
-            match warkam_inference::search_wikipedia(
+            let provider =
+                warkam_inference::SearchProvider::parse_opt(request.search_provider.as_deref());
+            match warkam_inference::search_web(
+                provider,
                 &query,
                 if fallback.eq_ignore_ascii_case(&query) {
                     None
@@ -1452,7 +1458,10 @@ impl WarkamKernel {
                 Ok(sources) if !sources.is_empty() => {
                     let titles: Vec<&str> = sources.iter().map(|s| s.title.as_str()).collect();
                     for (idx, src) in sources.iter().enumerate() {
-                        let raw = format!("Source: {} ({})\n{}", src.title, src.url, src.extract);
+                        let raw = format!(
+                            "Source [{}]: {} ({})\n{}",
+                            src.provider, src.title, src.url, src.extract
+                        );
                         let guarded = PromptBoundaryGuard::wrap_untrusted(
                             "web-search",
                             &raw,
@@ -1479,7 +1488,7 @@ impl WarkamKernel {
                         });
                         task.evidence_references.push(EvidenceRecord::from_content(
                             &src.url,
-                            format!("Wikipedia: {}", src.title),
+                            format!("{}: {}", src.provider, src.title),
                             src.extract.as_bytes(),
                             EpistemicStatus::ProvisionalFinding,
                             Some("web_source".into()),
@@ -1491,11 +1500,12 @@ impl WarkamKernel {
                         EventKind::KnowledgeRetrieved,
                         "warkam-inference",
                         format!(
-                            "Fetched {} Wikipedia source(s) for '{query}': {}",
+                            "Fetched {} web source(s) via {:?} for '{query}': {}",
                             sources.len(),
+                            provider,
                             titles.join(", ")
                         ),
-                        json!({"query": query, "count": sources.len(), "titles": titles}),
+                        json!({"query": query, "provider": provider, "count": sources.len(), "titles": titles}),
                     ))?;
                     web_search_note = Some(
                         "Web sources are attached below under 'Web source'. Ground every specific fact (locations, dates, numbers, names, programs) strictly in those sources and do not add unstated details. Cite source titles when helpful.",
@@ -1507,11 +1517,11 @@ impl WarkamKernel {
                         EventSeverity::Warn,
                         EventKind::KnowledgeRetrieved,
                         "warkam-inference",
-                        format!("Web search returned no Wikipedia results for '{query}'"),
-                        json!({"query": query, "count": 0}),
+                        format!("Web search ({provider:?}) returned no results for '{query}'"),
+                        json!({"query": query, "provider": provider, "count": 0}),
                     ))?;
                     web_search_note = Some(
-                        "Web search was attempted for this query but returned no Wikipedia results. Do not guess specific dates, locations, rankings, fees, or accreditations; state clearly that they could not be verified.",
+                        "Web search was attempted for this query but returned no results. Do not guess specific dates, locations, rankings, fees, or accreditations; state clearly that they could not be verified.",
                     );
                 }
                 Err(err) => {
@@ -1520,8 +1530,8 @@ impl WarkamKernel {
                         EventSeverity::Warn,
                         EventKind::KnowledgeRetrieved,
                         "warkam-inference",
-                        format!("Web search failed for '{query}': {err}"),
-                        json!({"query": query, "error": err.to_string()}),
+                        format!("Web search ({provider:?}) failed for '{query}': {err}"),
+                        json!({"query": query, "provider": provider, "error": err.to_string()}),
                     ))?;
                     web_search_note = Some(
                         "Web search was attempted for this query but failed to retrieve sources. Do not guess specific dates, locations, rankings, fees, or accreditations; state clearly that they could not be verified.",

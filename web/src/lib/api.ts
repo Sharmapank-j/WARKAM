@@ -103,7 +103,49 @@ type RunInput = {
     max_inference_calls?: number;
     output_format?: OutputFormat;
     web_research?: boolean;
+    search_provider?: string;
 };
+
+export interface SearchProviderInfo {
+  id: "auto" | "wikipedia" | "duckduckgo" | "google_cse";
+  display_name: string;
+  available: boolean;
+  requires_key: boolean;
+  free_tier: boolean;
+  notes: string;
+}
+
+export interface BrowserElement {
+  ref: number;
+  tag: string;
+  role: string;
+  text: string;
+  href?: string | null;
+  input_type?: string | null;
+  placeholder?: string | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface BrowserSnapshot {
+  running: boolean;
+  browser_binary: string | null;
+  url: string;
+  title: string;
+  scroll_x: number;
+  scroll_y: number;
+  scroll_height: number;
+  inner_height: number;
+  viewport_width: number;
+  viewport_height: number;
+  text_excerpt: string;
+  elements: BrowserElement[];
+  screenshot_png_base64: string | null;
+  captcha_detected: boolean;
+  captcha_reason: string | null;
+}
 
 export const warkamApi = {
   projects: () => apiJson<{names: string[]}>("/api/projects"),
@@ -246,6 +288,37 @@ export const warkamApi = {
       latency_ms: number;
       revised_prompt?: string | null;
     }>("/api/images/generate", post(payload)),
+  searchProviders: () =>
+    apiJson<{ providers: SearchProviderInfo[] }>("/api/search/providers"),
+  browserState: () =>
+    apiJson<{ available: boolean; privacy_strict: boolean; state: BrowserSnapshot }>(
+      "/api/browser/state"
+    ),
+  browserStart: () => apiJson<BrowserSnapshot>("/api/browser/start", post({})),
+  browserStop: () => apiJson<{ running: boolean }>("/api/browser/stop", post({})),
+  browserNavigate: (url: string) =>
+    apiJson<BrowserSnapshot>("/api/browser/navigate", post({ url })),
+  browserAction: (payload: {
+    action: "navigate" | "scroll" | "click" | "type" | "key" | "back" | "forward" | "reload" | "screenshot";
+    direction?: "up" | "down" | "top" | "bottom";
+    amount?: number;
+    ref?: number;
+    x?: number;
+    y?: number;
+    text?: string;
+    submit?: boolean;
+    key?: string;
+    url?: string;
+  }) => apiJson<{ summary: string; state: BrowserSnapshot }>("/api/browser/action", post(payload)),
+  browserAgentStep: (payload: { goal: string; provider?: string }) =>
+    apiJson<{
+      done: boolean;
+      paused_for_captcha?: boolean;
+      action_taken: string;
+      provider?: string;
+      reason: string;
+      state: BrowserSnapshot;
+    }>("/api/browser/agent-step", post(payload)),
   health: () => apiJson<{ status: string; version: string; ui_bundle: string }>("/api/health"),
   status: () => apiJson<StatusResponse>("/api/status"),
   hardware: () => apiJson<HardwareResponse>("/api/hardware"),

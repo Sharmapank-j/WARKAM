@@ -144,6 +144,7 @@ export function ChatView({
     outputFormat,
     callLimit,
     webResearchRequested,
+    searchProvider,
     workspaceLayout,
     setWorkspaceLayout,
     autoWorkspace,
@@ -423,6 +424,7 @@ export function ChatView({
         preferred_provider: preferredProvider,
         output_format: outputFormat,
         web_research: webResearchRequested && !status?.privacy_strict ? true : undefined,
+        search_provider: webResearchRequested && !status?.privacy_strict ? searchProvider : undefined,
         history: turns
           .filter(
             (t) =>
@@ -953,7 +955,7 @@ export function ChatView({
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-surface/75 px-2.5 py-0.5 text-accent transition-colors hover:border-accent/40 hover:bg-elevated/70"
                           >
-                            <span>{ev.summary.replace(/^Wikipedia:\s*/i, "")}</span>
+                            <span>{ev.summary}</span>
                           </a>
                         ))}
                     </div>

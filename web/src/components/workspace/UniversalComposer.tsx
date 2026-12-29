@@ -62,6 +62,8 @@ export function UniversalComposer({
     setOutputFormat,
     webResearchRequested,
     setWebResearchRequested,
+    searchProvider,
+    setSearchProvider,
     deviceActionPreview,
     setDeviceActionPreview,
     attachments,
@@ -181,6 +183,12 @@ export function UniversalComposer({
     enabled: images.length > 0 && !busy,
     retry: false,
     staleTime: 0,
+  });
+  const searchProvidersQuery = useQuery({
+    queryKey: ["search-providers"],
+    queryFn: warkamApi.searchProviders,
+    enabled: webResearchRequested || showControls,
+    staleTime: 60_000,
   });
   const providerAllowsVision = ["auto", "ollama-local", "llama-cpp"].includes(preferredProvider);
   const incompatible = images.length > 0 && (!vision.data?.vision || vision.isFetching || vision.isError || !providerAllowsVision);
@@ -306,11 +314,45 @@ export function UniversalComposer({
             </Badge>
           ))}
           {webResearchRequested && (
-            <Badge variant={offline || offlineOnly ? "warn" : "verified"}>
-              {offline || offlineOnly
-                ? "Web search paused (offline mode)"
-                : "Web search ON (Wikipedia)"}
-            </Badge>
+            <>
+              <Badge variant={offline || offlineOnly ? "warn" : "verified"}>
+                {offline || offlineOnly
+                  ? "Web search paused (offline mode)"
+                  : `Web search ON · ${
+                      searchProvider === "auto"
+                        ? "Auto (Wiki + DDG)"
+                        : searchProvider === "wikipedia"
+                          ? "Wikipedia"
+                          : searchProvider === "duckduckgo"
+                            ? "DuckDuckGo"
+                            : "Google CSE (legacy)"
+                    }`}
+              </Badge>
+              {!(offline || offlineOnly) && (
+                <NativeSelect
+                  aria-label="Search engine"
+                  value={searchProvider}
+                  onChange={(e) =>
+                    setSearchProvider(
+                      e.target.value as "auto" | "wikipedia" | "duckduckgo" | "google_cse"
+                    )
+                  }
+                  className="h-6 w-auto rounded-full px-2 py-0 text-[10.5px]"
+                  title="Choose free zero-key web search provider (Google CSE accepts legacy keys only; closed Jan 2026, retiring Jan 2027)"
+                >
+                  {(searchProvidersQuery.data?.providers ?? [
+                    { id: "auto", display_name: "Auto (Wikipedia + DuckDuckGo)", available: true, notes: "" },
+                    { id: "wikipedia", display_name: "Wikipedia (free)", available: true, notes: "" },
+                    { id: "duckduckgo", display_name: "DuckDuckGo Instant Answer (free)", available: true, notes: "" },
+                    { id: "google_cse", display_name: "Google CSE (legacy key)", available: false, notes: "" },
+                  ]).map((sp) => (
+                    <option key={sp.id} value={sp.id} disabled={!sp.available}>
+                      {sp.display_name}{!sp.available ? " (env key unset)" : ""}
+                    </option>
+                  ))}
+                </NativeSelect>
+              )}
+            </>
           )}
           {deviceActionPreview && (
             <Badge variant="outline">Device action preview enabled</Badge>
@@ -474,13 +516,13 @@ export function UniversalComposer({
               variant={webResearchRequested ? (offline || offlineOnly ? "secondary" : "verified") : "ghost"}
               size="icon"
               aria-pressed={webResearchRequested}
-              aria-label="Toggle web search (Wikipedia)"
+              aria-label="Toggle web search"
               title={
                 offline || offlineOnly
                   ? "Web search unavailable in offline mode"
                   : webResearchRequested
-                    ? "Web search ON (Wikipedia) — click to turn off"
-                    : "Web search OFF — click to ground answers with Wikipedia"
+                    ? "Web search ON — click to turn off"
+                    : "Web search OFF — click to ground answers (Wikipedia, DuckDuckGo, optional legacy Google CSE)"
               }
               onClick={() => setWebResearchRequested(!webResearchRequested)}
             >

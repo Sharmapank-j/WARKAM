@@ -151,6 +151,7 @@ interface WarkamState {
   preferredProvider: string;
   outputFormat: OutputFormat;
   webResearchRequested: boolean;
+  searchProvider: "auto" | "wikipedia" | "duckduckgo" | "google_cse";
   deviceActionPreview: boolean;
   attachments: LocalAttachment[];
 
@@ -201,6 +202,7 @@ interface WarkamState {
   setPreferredProvider: (p: string) => void;
   setOutputFormat: (f: OutputFormat) => void;
   setWebResearchRequested: (v: boolean) => void;
+  setSearchProvider: (p: "auto" | "wikipedia" | "duckduckgo" | "google_cse") => void;
   setDeviceActionPreview: (v: boolean) => void;
   addAttachment: (att: LocalAttachment) => void;
   removeAttachment: (id: string) => void;
@@ -309,6 +311,7 @@ export const useWarkamStore = create<WarkamState>()(
       preferredProvider: "auto",
       outputFormat: "auto",
       webResearchRequested: false,
+      searchProvider: "auto",
       deviceActionPreview: false,
       attachments: [],
 
@@ -389,6 +392,7 @@ export const useWarkamStore = create<WarkamState>()(
       setPreferredProvider: (preferredProvider) => set({ preferredProvider }),
       setOutputFormat: (outputFormat) => set({ outputFormat }),
       setWebResearchRequested: (webResearchRequested) => set({ webResearchRequested }),
+      setSearchProvider: (searchProvider) => set({ searchProvider }),
       setDeviceActionPreview: (deviceActionPreview) => set({ deviceActionPreview }),
       addAttachment: (att) => set((s) => ({ attachments: [...s.attachments, att] })),
       removeAttachment: (id) =>

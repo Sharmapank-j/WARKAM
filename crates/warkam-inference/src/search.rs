@@ -1,20 +1,112 @@
-//! Opt-in, zero-API-key grounded web search using the public MediaWiki API (English Wikipedia).
-//! Invoked only when the user explicitly opts in and neither task mode nor runtime config is offline.
+//! Opt-in multi-source grounded web search:
+//! - Wikipedia (free, zero API key — MediaWiki API)
+//! - DuckDuckGo Instant Answer API (free, zero API key — summary/topic API, not HTML scraping)
+//! - Google Custom Search JSON API (optional legacy key via `GOOGLE_CSE_API_KEY` + `GOOGLE_CSE_CX`;
+//!   closed to new sign-ups Jan 20, 2026 and scheduled to retire Jan 1, 2027)
+//!
+//! Invoked only when the user explicitly opts in and neither task mode (`Offline`) nor
+//! `privacy_strict` forbids outbound requests. HTML scraping and CAPTCHA bypassing are excluded.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use warkam_core::{Result, WarkamError};
 
 use crate::http::http_request_with_headers;
 
 const WIKIPEDIA_API_BASE: &str = "https://en.wikipedia.org/w/api.php";
+const DUCKDUCKGO_API_BASE: &str = "https://api.duckduckgo.com/";
+const GOOGLE_CSE_API_BASE: &str = "https://www.googleapis.com/customsearch/v1";
 const USER_AGENT: &str = "WARKAM/0.1 (local-first research harness)";
 const SEARCH_TIMEOUT_MS: u64 = 8_000;
-const MAX_SOURCES: usize = 2;
+const MAX_WIKI_SOURCES: usize = 2;
+const MAX_TOTAL_SOURCES: usize = 3;
 const MAX_EXTRACT_CHARS: usize = 1_200;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchProvider {
+    #[default]
+    Auto,
+    Wikipedia,
+    DuckDuckGo,
+    GoogleCse,
+}
+
+impl SearchProvider {
+    pub fn parse_opt(raw: Option<&str>) -> Self {
+        match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+            "wikipedia" | "wiki" => Self::Wikipedia,
+            "duckduckgo" | "ddg" => Self::DuckDuckGo,
+            "google" | "google_cse" | "google-cse" => Self::GoogleCse,
+            _ => Self::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchProviderInfo {
+    pub id: String,
+    pub display_name: String,
+    pub available: bool,
+    pub requires_key: bool,
+    pub free_tier: bool,
+    pub notes: String,
+}
+
+fn read_google_cse_env() -> Option<(String, String)> {
+    let key = std::env::var("GOOGLE_CSE_API_KEY").ok()?;
+    let cx = std::env::var("GOOGLE_CSE_CX").ok()?;
+    let k = key.trim();
+    let c = cx.trim();
+    if k.is_empty() || c.is_empty() {
+        None
+    } else {
+        Some((k.to_string(), c.to_string()))
+    }
+}
+
+pub fn search_provider_infos() -> Vec<SearchProviderInfo> {
+    let google_ready = read_google_cse_env().is_some();
+    vec![
+        SearchProviderInfo {
+            id: "auto".into(),
+            display_name: "Auto (Wikipedia + DuckDuckGo)".into(),
+            available: true,
+            requires_key: false,
+            free_tier: true,
+            notes: "Runs Wikipedia first, includes Google CSE if legacy env keys are set, and augments with DuckDuckGo Instant Answer when fewer than 2 sources match.".into(),
+        },
+        SearchProviderInfo {
+            id: "wikipedia".into(),
+            display_name: "Wikipedia".into(),
+            available: true,
+            requires_key: false,
+            free_tier: true,
+            notes: "Free, zero API key (MediaWiki extracts API). Best for encyclopedic and institutional facts.".into(),
+        },
+        SearchProviderInfo {
+            id: "duckduckgo".into(),
+            display_name: "DuckDuckGo Instant Answer".into(),
+            available: true,
+            requires_key: false,
+            free_tier: true,
+            notes: "Free, zero API key (official JSON Instant Answer API; topic summaries, not full SERP scraping).".into(),
+        },
+        SearchProviderInfo {
+            id: "google_cse".into(),
+            display_name: "Google Custom Search (Legacy Key)".into(),
+            available: google_ready,
+            requires_key: true,
+            free_tier: true,
+            notes: "100 free queries/day for existing keys only (GOOGLE_CSE_API_KEY + GOOGLE_CSE_CX). Closed to new sign-ups Jan 20, 2026 and scheduled for shutdown Jan 1, 2027. Direct Google HTML scraping is intentionally excluded.".into(),
+        },
+    ]
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebSource {
+    pub provider: String,
     pub title: String,
     pub url: String,
     pub extract: String,
@@ -125,6 +217,14 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
+fn redact_secret(msg: &str, secret: &str) -> String {
+    if secret.is_empty() {
+        msg.to_string()
+    } else {
+        msg.replace(secret, "[REDACTED]")
+    }
+}
+
 async fn wikipedia_search_titles(query: &str) -> Result<Vec<String>> {
     let url = format!(
         "{WIKIPEDIA_API_BASE}?action=query&list=search&srsearch={}&utf8=&format=json&srlimit=3",
@@ -151,7 +251,7 @@ async fn wikipedia_search_titles(query: &str) -> Result<Vec<String>> {
                 if !clean.is_empty() && !titles.iter().any(|t: &String| t == clean) {
                     titles.push(clean.to_string());
                 }
-                if titles.len() >= MAX_SOURCES {
+                if titles.len() >= MAX_WIKI_SOURCES {
                     break;
                 }
             }
@@ -166,7 +266,7 @@ async fn wikipedia_fetch_extracts(titles: &[String]) -> Result<Vec<WebSource>> {
     }
     let joined = titles.join("|");
     let url = format!(
-        "{WIKIPEDIA_API_BASE}?action=query&prop=extracts&exintro=1&explaintext=1&exchars=1200&exlimit={MAX_SOURCES}&titles={}&redirects=1&format=json",
+        "{WIKIPEDIA_API_BASE}?action=query&prop=extracts&exintro=1&explaintext=1&exchars=1200&exlimit={MAX_WIKI_SOURCES}&titles={}&redirects=1&format=json",
         encode_query_component(&joined)
     );
     let headers = vec![("User-Agent".to_string(), USER_AGENT.to_string())];
@@ -199,6 +299,7 @@ async fn wikipedia_fetch_extracts(titles: &[String]) -> Result<Vec<WebSource>> {
                 continue;
             }
             by_title.push(WebSource {
+                provider: "Wikipedia".to_string(),
                 title: title.to_string(),
                 url: format!(
                     "https://en.wikipedia.org/wiki/{}",
@@ -219,7 +320,7 @@ async fn wikipedia_fetch_extracts(titles: &[String]) -> Result<Vec<WebSource>> {
         }
     }
     ordered.extend(by_title);
-    ordered.truncate(MAX_SOURCES);
+    ordered.truncate(MAX_WIKI_SOURCES);
     Ok(ordered)
 }
 
@@ -243,6 +344,225 @@ pub async fn search_wikipedia(
         }
     }
     wikipedia_fetch_extracts(&titles).await
+}
+
+fn parse_duckduckgo_json(body: &str) -> Result<Vec<WebSource>> {
+    let parsed: Value = serde_json::from_str(body).map_err(|e| WarkamError::InferenceError {
+        provider: "duckduckgo-search".into(),
+        message: format!("invalid JSON from DuckDuckGo Instant Answer API: {e}"),
+    })?;
+    let mut out = Vec::new();
+    let abstract_text = parsed
+        .get("AbstractText")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let abstract_url = parsed
+        .get("AbstractURL")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let heading = parsed
+        .get("Heading")
+        .and_then(Value::as_str)
+        .unwrap_or("DuckDuckGo Summary")
+        .trim();
+    if !abstract_text.is_empty() && abstract_url.starts_with("https://") {
+        out.push(WebSource {
+            provider: "DuckDuckGo".to_string(),
+            title: if heading.is_empty() {
+                "DuckDuckGo Summary".to_string()
+            } else {
+                heading.to_string()
+            },
+            url: abstract_url.to_string(),
+            extract: truncate_chars(abstract_text, MAX_EXTRACT_CHARS),
+        });
+    }
+    if out.len() < 2 {
+        if let Some(topics) = parsed.get("RelatedTopics").and_then(Value::as_array) {
+            for item in topics {
+                if out.len() >= 2 {
+                    break;
+                }
+                let text = item
+                    .get("Text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let url = item
+                    .get("FirstURL")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                if !text.is_empty() && url.starts_with("https://") {
+                    let title = text
+                        .split(" - ")
+                        .next()
+                        .map(|t| truncate_chars(t, 64))
+                        .unwrap_or_else(|| "Related Topic".to_string());
+                    out.push(WebSource {
+                        provider: "DuckDuckGo".to_string(),
+                        title,
+                        url: url.to_string(),
+                        extract: truncate_chars(text, MAX_EXTRACT_CHARS),
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub async fn search_duckduckgo(query: &str) -> Result<Vec<WebSource>> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let url = format!(
+        "{DUCKDUCKGO_API_BASE}?q={}&format=json&no_html=1&skip_disambig=1",
+        encode_query_component(q)
+    );
+    let headers = vec![("User-Agent".to_string(), USER_AGENT.to_string())];
+    let (status, body) =
+        http_request_with_headers("GET", &url, None, &headers, false, SEARCH_TIMEOUT_MS).await?;
+    if !matches!(status, 200 | 202) {
+        return Err(WarkamError::InferenceError {
+            provider: "duckduckgo-search".into(),
+            message: format!("HTTP {status} from DuckDuckGo Instant Answer API"),
+        });
+    }
+    parse_duckduckgo_json(&body)
+}
+
+fn parse_google_cse_json(body: &str) -> Result<Vec<WebSource>> {
+    let parsed: Value = serde_json::from_str(body).map_err(|e| WarkamError::InferenceError {
+        provider: "google-cse".into(),
+        message: format!("invalid JSON from Google Custom Search API: {e}"),
+    })?;
+    let mut out = Vec::new();
+    if let Some(items) = parsed.get("items").and_then(Value::as_array) {
+        for item in items.iter().take(3) {
+            let link = item
+                .get("link")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !link.starts_with("https://") && !link.starts_with("http://") {
+                continue;
+            }
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or(link)
+                .trim();
+            let snippet = item
+                .get("snippet")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if snippet.is_empty() {
+                continue;
+            }
+            out.push(WebSource {
+                provider: "Google".to_string(),
+                title: truncate_chars(title, 90),
+                url: link.to_string(),
+                extract: truncate_chars(snippet, MAX_EXTRACT_CHARS),
+            });
+        }
+    }
+    Ok(out)
+}
+
+pub async fn search_google_cse(query: &str) -> Result<Vec<WebSource>> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some((api_key, cx)) = read_google_cse_env() else {
+        return Err(WarkamError::Validation(
+            "Google Custom Search requires legacy GOOGLE_CSE_API_KEY and GOOGLE_CSE_CX environment variables (closed to new sign-ups Jan 20, 2026; retiring Jan 1, 2027). Use Auto, Wikipedia, or DuckDuckGo for free zero-key search.".into(),
+        ));
+    };
+    let url = format!(
+        "{GOOGLE_CSE_API_BASE}?key={}&cx={}&q={}&num=3",
+        encode_query_component(&api_key),
+        encode_query_component(&cx),
+        encode_query_component(q)
+    );
+    let headers = vec![("User-Agent".to_string(), USER_AGENT.to_string())];
+    let resp = http_request_with_headers("GET", &url, None, &headers, false, SEARCH_TIMEOUT_MS)
+        .await
+        .map_err(|e| WarkamError::InferenceError {
+            provider: "google-cse".into(),
+            message: redact_secret(&e.to_string(), &api_key),
+        })?;
+    let (status, body) = resp;
+    if status != 200 {
+        let preview = truncate_chars(&redact_secret(&body, &api_key), 200);
+        return Err(WarkamError::InferenceError {
+            provider: "google-cse".into(),
+            message: format!("HTTP {status} from Google Custom Search API: {preview}"),
+        });
+    }
+    parse_google_cse_json(&body)
+}
+
+fn push_dedup(target: &mut Vec<WebSource>, seen: &mut HashSet<String>, sources: Vec<WebSource>) {
+    for src in sources {
+        if target.len() >= MAX_TOTAL_SOURCES {
+            break;
+        }
+        let key = src.url.trim_end_matches('/').to_ascii_lowercase();
+        if seen.insert(key) {
+            target.push(src);
+        }
+    }
+}
+
+/// Searches the selected opt-in provider(s), deduplicating URLs and capping at `MAX_TOTAL_SOURCES`.
+pub async fn search_web(
+    provider: SearchProvider,
+    primary_query: &str,
+    fallback_query: Option<&str>,
+) -> Result<Vec<WebSource>> {
+    match provider {
+        SearchProvider::Wikipedia => search_wikipedia(primary_query, fallback_query).await,
+        SearchProvider::DuckDuckGo => search_duckduckgo(primary_query).await,
+        SearchProvider::GoogleCse => search_google_cse(primary_query).await,
+        SearchProvider::Auto => {
+            let mut combined = Vec::new();
+            let mut seen = HashSet::new();
+            let mut first_err: Option<WarkamError> = None;
+
+            match search_wikipedia(primary_query, fallback_query).await {
+                Ok(wiki) => push_dedup(&mut combined, &mut seen, wiki),
+                Err(e) => first_err = Some(e),
+            }
+            if read_google_cse_env().is_some() && combined.len() < MAX_TOTAL_SOURCES {
+                if let Ok(google) = search_google_cse(primary_query).await {
+                    push_dedup(&mut combined, &mut seen, google);
+                }
+            }
+            if combined.len() < 2 {
+                match search_duckduckgo(primary_query).await {
+                    Ok(ddg) => push_dedup(&mut combined, &mut seen, ddg),
+                    Err(e) => {
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
+                    }
+                }
+            }
+            if combined.is_empty() {
+                if let Some(err) = first_err {
+                    return Err(err);
+                }
+            }
+            Ok(combined)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -280,5 +600,32 @@ mod tests {
             ),
             "compare rust tokio async runtime schedulers across linux"
         );
+    }
+
+    #[test]
+    fn parses_duckduckgo_and_google_cse_payloads_and_redacts_keys() {
+        let ddg = r#"{"Heading":"Rust","AbstractText":"Rust is a systems language.","AbstractURL":"https://www.rust-lang.org/","RelatedTopics":[{"Text":"Cargo - build tool","FirstURL":"https://doc.rust-lang.org/cargo/"}]}"#;
+        let parsed = parse_duckduckgo_json(ddg).expect("ddg json");
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].provider, "DuckDuckGo");
+        assert_eq!(parsed[0].title, "Rust");
+
+        let g = r#"{"items":[{"title":"WARKAM Docs","link":"https://example.com/docs","snippet":"Verified docs snippet."},{"title":"Bad","link":"javascript:alert(1)","snippet":"ignored"}]}"#;
+        let g_parsed = parse_google_cse_json(g).expect("google json");
+        assert_eq!(g_parsed.len(), 1);
+        assert_eq!(g_parsed[0].provider, "Google");
+        assert_eq!(
+            redact_secret("failed key=AIzaSecret123", "AIzaSecret123"),
+            "failed key=[REDACTED]"
+        );
+        assert_eq!(
+            SearchProvider::parse_opt(Some("ddg")),
+            SearchProvider::DuckDuckGo
+        );
+        assert_eq!(
+            SearchProvider::parse_opt(Some("google_cse")),
+            SearchProvider::GoogleCse
+        );
+        assert_eq!(SearchProvider::parse_opt(None), SearchProvider::Auto);
     }
 }

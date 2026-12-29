@@ -185,6 +185,8 @@ struct RunTaskPayload {
     output_format: Option<String>,
     #[serde(default)]
     web_research: bool,
+    #[serde(default)]
+    search_provider: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -333,6 +335,21 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
             "/api/images/generate",
             post(crate::extensions::image_generate),
         )
+        .route(
+            "/api/search/providers",
+            get(|| async {
+                Json(json!({ "providers": warkam_inference::search_provider_infos() }))
+            }),
+        )
+        .route(
+            "/api/browser/state",
+            get(crate::browser::status_or_start_info),
+        )
+        .route("/api/browser/start", post(crate::browser::start))
+        .route("/api/browser/stop", post(crate::browser::stop))
+        .route("/api/browser/navigate", post(crate::browser::navigate))
+        .route("/api/browser/action", post(crate::browser::action))
+        .route("/api/browser/agent-step", post(crate::browser::agent_step))
         .route("/api/hardware", get(api_hardware))
         .route("/api/skills", get(api_skills))
         .route("/api/capabilities", get(api_capabilities))
@@ -730,6 +747,7 @@ async fn api_run_task(
     let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
     req.skills = payload.skills;
     req.web_research = payload.web_research;
+    req.search_provider = payload.search_provider;
     if let Some(session) = payload.session {
         let tasks = kernel.state_store.list_tasks().map_err(err_response)?;
         let previous = tasks

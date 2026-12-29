@@ -26,4 +26,7 @@ pub use gateway::{
     ReasoningEffort, RoutingContext, RoutingDecision, UniversalModelGateway,
 };
 pub use math::eval_math_expression;
-pub use search::{build_search_query, search_wikipedia, WebSource};
+pub use search::{
+    build_search_query, search_provider_infos, search_web, search_wikipedia, SearchProvider,
+    SearchProviderInfo, WebSource,
+};
