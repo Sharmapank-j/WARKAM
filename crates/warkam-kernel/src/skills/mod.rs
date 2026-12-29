@@ -248,11 +248,17 @@ mod tests {
             let plan = SkillPlan::for_input(text, None, Balanced, 4096, None, images);
             plan.steps.into_iter().map(|s| s.id).collect::<Vec<_>>()
         };
-        assert_eq!(auto("My app keeps crashing", false), ["debug", "test-design"]);
+        assert_eq!(
+            auto("My app keeps crashing", false),
+            ["debug", "test-design"]
+        );
         assert_eq!(auto("Fix my code without tests", false), ["debug"]);
         assert_eq!(auto("Write a short formal email", false), ["email"]);
         assert_eq!(auto("What is shown here?", true), ["visual"]);
-        assert_eq!(auto("Read this and make flash cards", true), ["ocr", "quiz"]);
+        assert_eq!(
+            auto("Read this and make flash cards", true),
+            ["ocr", "quiz"]
+        );
         assert_eq!(auto("Read this and make flash cards", false), ["quiz"]);
         assert!(auto("Don't translate this", false).is_empty());
         assert!(auto("Hello [Attached File: debug.rs] write tests", false).is_empty());
