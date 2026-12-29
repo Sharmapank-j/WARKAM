@@ -1,11 +1,17 @@
 import {
   AlertTriangle,
+  Check,
+  Code2,
+  Copy,
   Database,
+  ExternalLink,
+  Eye,
   Lock,
   Loader2,
   RefreshCw,
   WifiOff,
 } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -165,7 +171,7 @@ export function PageHeading({
 }
 
 function renderInlineMarkdown(text: string) {
-  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).map((part, pIdx) => {
+  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g).map((part, pIdx) => {
     if (part.startsWith("`") && part.endsWith("`")) {
       return (
         <code
@@ -183,12 +189,136 @@ function renderInlineMarkdown(text: string) {
         </strong>
       );
     }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return (
+        <em key={pIdx} className="italic text-text">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
     return <span key={pIdx}>{part}</span>;
   });
 }
 
-export function SafeProse({ content }: { content: string }) {
-  const blocks = (content || "(no text output)").split(/(```[\s\S]*?```)/g);
+export function buildSafePreviewDoc(lang: string, code: string): string {
+  const csp =
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';">`;
+  const lower = lang.toLowerCase();
+  if (lower === "svg" || (lower === "xml" && /<svg[\s>]/i.test(code))) {
+    return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>html,body{margin:0;padding:16px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#101114;color:#ECEDF0;}svg{max-width:100%;max-height:280px;height:auto;}</style></head><body>${code}</body></html>`;
+  }
+  return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#101114;}</style></head><body>${code}</body></html>`;
+}
+
+export function isPreviewableLanguage(lang: string | undefined, code: string): boolean {
+  if (!lang) return false;
+  const lower = lang.toLowerCase();
+  return lower === "svg" || lower === "html" || (lower === "xml" && /<svg[\s>]/i.test(code));
+}
+
+function normalizeStudioLanguage(lang: string | undefined): string {
+  const lower = (lang ?? "typescript").toLowerCase();
+  if (lower === "ts" || lower === "tsx" || lower === "typescript") return "typescript";
+  if (lower === "js" || lower === "jsx" || lower === "javascript") return "javascript";
+  if (lower === "py" || lower === "python") return "python";
+  if (lower === "rs" || lower === "rust") return "rust";
+  if (lower === "md" || lower === "markdown") return "markdown";
+  if (lower === "svg" || lower === "xml") return "xml";
+  if (lower === "html" || lower === "css" || lower === "json") return lower;
+  return "plaintext";
+}
+
+function CodeBlock({
+  lang,
+  inner,
+  onOpenInStudio,
+}: {
+  lang?: string;
+  inner: string;
+  onOpenInStudio?: (code: string, lang: string) => void;
+}) {
+  const previewable = isPreviewableLanguage(lang, inner);
+  const [mode, setMode] = useState<"code" | "preview">(previewable ? "preview" : "code");
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(inner).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    });
+  };
+
+  return (
+    <div className="overflow-hidden rounded-control border border-border bg-bg">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-elevated/50 px-3 py-1">
+        <span className="font-mono text-[10px] uppercase tracking-wider text-muted">
+          {lang || "code"}
+        </span>
+        <div className="flex items-center gap-1">
+          {previewable && (
+            <button
+              type="button"
+              onClick={() => setMode((m) => (m === "preview" ? "code" : "preview"))}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-accent transition-colors hover:bg-bg/80"
+              title={mode === "preview" ? "Show source code" : "Show sandboxed preview (no scripts)"}
+            >
+              {mode === "preview" ? <Code2 className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+              <span>{mode === "preview" ? "Code" : "Preview"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted transition-colors hover:bg-bg/80 hover:text-text"
+            title="Copy code block"
+          >
+            {copied ? <Check className="h-3 w-3 text-verified" /> : <Copy className="h-3 w-3" />}
+            <span>{copied ? "Copied" : "Copy"}</span>
+          </button>
+          {onOpenInStudio && (
+            <button
+              type="button"
+              onClick={() => onOpenInStudio(inner, normalizeStudioLanguage(lang))}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted transition-colors hover:bg-bg/80 hover:text-text"
+              title="Open in Studio editor"
+            >
+              <ExternalLink className="h-3 w-3" />
+              <span className="hidden sm:inline">Studio</span>
+            </button>
+          )}
+        </div>
+      </div>
+      {previewable && mode === "preview" ? (
+        <div className="space-y-1 p-2">
+          <iframe
+            title={`Sandboxed ${lang} preview`}
+            sandbox=""
+            referrerPolicy="no-referrer"
+            srcDoc={buildSafePreviewDoc(lang || "html", inner)}
+            className="h-64 w-full rounded border border-border/70 bg-bg"
+          />
+          <div className="text-[10px] text-muted/80">
+            Sandboxed static preview · scripts, network &amp; storage disabled
+          </div>
+        </div>
+      ) : (
+        <pre className="overflow-x-auto p-3 font-mono text-xs text-text">
+          <code>{inner}</code>
+        </pre>
+      )}
+    </div>
+  );
+}
+
+export function SafeProse({
+  content,
+  onOpenInStudio,
+}: {
+  content: string;
+  onOpenInStudio?: (code: string, lang: string) => void;
+}) {
+  const normalized = (content || "(no text output)").replace(/\r\n/g, "\n");
+  const blocks = normalized.split(/(```[\s\S]*?```)/g);
   return (
     <div className="space-y-2 text-sm leading-relaxed text-text">
       {blocks.map((block, idx) => {
@@ -197,16 +327,7 @@ export function SafeProse({ content }: { content: string }) {
           const lang = match?.[1];
           const inner = (match ? match[2] : block.slice(3, -3)).trim();
           return (
-            <div key={idx} className="overflow-hidden rounded-control border border-border bg-bg">
-              {lang ? (
-                <div className="border-b border-border/70 bg-elevated/50 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted">
-                  {lang}
-                </div>
-              ) : null}
-              <pre className="overflow-x-auto p-3 font-mono text-xs text-text">
-                <code>{inner}</code>
-              </pre>
-            </div>
+            <CodeBlock key={idx} lang={lang} inner={inner} onOpenInStudio={onOpenInStudio} />
           );
         }
 
@@ -275,6 +396,10 @@ export function SafeProse({ content }: { content: string }) {
             return;
           }
           flushLists(`${idx}-${lIdx}`);
+          if (/^([-*_]){3,}$/.test(trimmed)) {
+            nodes.push(<hr key={`${idx}-${lIdx}`} className="my-2 border-border/70" />);
+            return;
+          }
           if (trimmed.startsWith("> ")) {
             nodes.push(
               <blockquote

@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Compass,
   Copy,
   Eye,
@@ -34,6 +36,20 @@ import { ObserverSummary } from "@/components/workspace/ObserverSummary";
 import { CodeArtifactEditor, KernelEventTerminal } from "@/components/editors/LazyEditors";
 import { formatBytesMb, formatPct } from "@/lib/utils";
 import type { StatusResponse } from "@/types/contracts";
+
+function formatStepKind(kind?: string): string {
+  if (!kind) return "Starting task…";
+  const words = kind.replace(/_/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Working…";
+}
+
+function formatStepTime(iso?: string): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? "—"
+    : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
 
 function greetingFor(name: string): string {
   const clean = name.trim();
@@ -240,6 +256,8 @@ export function ChatView({
     if (draft && followBottom.current) feedEndRef.current?.scrollIntoView({block:"end"});
   }, [draft]);
   const [step, setStep] = useState<Milestone>();
+  const [liveSteps, setLiveSteps] = useState<Milestone[]>([]);
+  const [stepsOpen, setStepsOpen] = useState(false);
   const stopMut = useMutation({mutationFn: warkamApi.cancelTask});
   const runMutation = useMutation({
     mutationFn: warkamApi.startTask,
@@ -247,6 +265,8 @@ export function ChatView({
 
   useEffect(() => {
     setStep(undefined);
+    setLiveSteps([]);
+    setStepsOpen(false);
     setDraft("");
     followBottom.current = true;
     if (!runId || !turnId) return;
@@ -254,7 +274,14 @@ export function ChatView({
     const signal = controller.signal;
     setSelectedTaskId(runId);
     void followTask(runId, signal, s => {
-      if (!signal.aborted) setStep(s);
+      if (!signal.aborted) {
+        setStep(s);
+        setLiveSteps(prev =>
+          prev.some(item => item.sequence === s.sequence)
+            ? prev
+            : [...prev, s].slice(-100)
+        );
+      }
     }, text => {
       if (!signal.aborted) setDraft(text);
     }).then(task => {
@@ -353,7 +380,15 @@ export function ChatView({
         preferred_provider: preferredProvider,
         output_format: outputFormat,
         history: turns
-          .filter((t) => !t.pending && !t.error && !t.attachments?.length)
+          .filter(
+            (t) =>
+              !t.pending &&
+              !t.error &&
+              !t.attachments?.length &&
+              !/\[(?:ProtectedPolicies|ActiveWorkingContext|CurrentObjective|ComputedOutput)\]|<\/?untrusted_data|\[end of text\]/.test(
+                t.text
+              )
+          )
           .slice(-8)
           .map((t) => `${t.role} ${t.text.slice(0, 900)}`)
           .join("\n"),
@@ -378,7 +413,10 @@ export function ChatView({
   const eventLines = (eventsQuery.data?.recent ?? [])
     .slice(0, 30)
     .reverse()
-    .map((e) => `[${e.severity.toUpperCase()}] ${e.source} · ${e.kind}: ${e.message}`);
+    .map(
+      (e) =>
+        `[${e.severity.toUpperCase()}] ${e.source_subsystem || e.source || "kernel"} · ${e.kind}: ${e.message}`
+    );
 
   const profileItems = userProfileQuery.data?.items ?? [];
   const profileName =
@@ -620,23 +658,143 @@ export function ChatView({
               );
             }
             if (turn.pending) {
+              const statusText = stopMut.isPending
+                ? "Stopping…"
+                : draft
+                  ? "Generating answer…"
+                  : step?.role
+                    ? step.role
+                    : formatStepKind(step?.kind);
+              const latestSeq = liveSteps[liveSteps.length - 1]?.sequence;
               return (
                 <div key={turn.id} className="wk-enter flex items-start gap-3">
                   <img
                     src="/logo.svg"
                     alt=""
                     aria-hidden="true"
-                    className="mt-0.5 h-6 w-6 shrink-0 animate-pulse object-contain opacity-90"
+                    className="mt-1 h-6 w-6 shrink-0 animate-pulse object-contain opacity-90"
                   />
-                  <div className="min-w-0 space-y-1 pt-1 text-sm" role="status">
-                    {draft && <div data-live-answer className="mb-3 whitespace-pre-wrap break-words text-[15px] leading-7 text-text [overflow-wrap:anywhere]">{draft}<span aria-hidden="true" className="ml-1 inline-block h-3 w-1.5 animate-pulse rounded-full bg-accent" /></div>}
-                    <div className="font-medium text-muted">{stopMut.isPending ? "Stopping…" : draft ? "Generating · draft" : step?.role ?? (step?.kind.replace(/_/g," ") || "Starting task…")}</div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                      {step?.model && <span className="break-all">{step.model}</span>}
-                      {step?.limit && <span>Call {step.calls} of {step.limit}</span>}
-                      {runId && <button className="inline-flex items-center gap-1 text-accent" onClick={() => {setSelectedTaskId(runId);setActiveView("observer");}}>
-                        <Eye className="h-3 w-3"/> View live steps</button>}
+                  <div className="min-w-0 flex-1 space-y-3">
+                    <div className="overflow-hidden rounded-xl border border-border/80 bg-surface/65">
+                      <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
+                        <div className="flex min-w-0 flex-1 items-center gap-2" role="status">
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              stopMut.isPending ? "bg-warn" : "animate-pulse bg-accent"
+                            }`}
+                          />
+                          <span className="truncate font-medium text-text">{statusText}</span>
+                          {step?.model && (
+                            <span className="hidden truncate font-mono text-[10.5px] text-muted/80 sm:inline">
+                              · {step.model}
+                            </span>
+                          )}
+                          {step?.limit ? (
+                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted/80">
+                              · {step.calls}/{step.limit}
+                            </span>
+                          ) : null}
+                        </div>
+                        {runId && (
+                          <button
+                            type="button"
+                            aria-expanded={stepsOpen}
+                            aria-controls="live-steps-timeline"
+                            onClick={() => setStepsOpen((open) => !open)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-accent transition-colors hover:bg-elevated/75"
+                          >
+                            {stepsOpen ? (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            )}
+                            <span>{stepsOpen ? "Hide live steps" : "View live steps"}</span>
+                            {liveSteps.length > 0 && (
+                              <span className="rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted">
+                                {liveSteps.length}
+                              </span>
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      {stepsOpen && (
+                        <div
+                          id="live-steps-timeline"
+                          className="border-t border-border/60 bg-bg/50 px-3 py-2"
+                        >
+                          {liveSteps.length === 0 ? (
+                            <p className="py-1 text-xs text-muted">
+                              Waiting for first recorded event…
+                            </p>
+                          ) : (
+                            <ol className="max-h-52 space-y-1.5 overflow-y-auto pr-1 text-xs">
+                              {liveSteps.map((s) => {
+                                const isLatest = s.sequence === latestSeq;
+                                const dotClass =
+                                  s.severity === "error"
+                                    ? "bg-danger"
+                                    : s.severity === "warn"
+                                      ? "bg-warn"
+                                      : isLatest
+                                        ? "animate-pulse bg-accent"
+                                        : "bg-verified/80";
+                                return (
+                                  <li
+                                    key={s.sequence}
+                                    className="flex items-start gap-2.5 leading-snug"
+                                  >
+                                    <span className="mt-[2px] w-7 shrink-0 font-mono text-[10.5px] tabular-nums text-muted/70">
+                                      #{s.sequence}
+                                    </span>
+                                    <span
+                                      aria-hidden="true"
+                                      className={`mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <span className={isLatest ? "font-medium text-text" : "text-text/85"}>
+                                        {formatStepKind(s.kind)}
+                                      </span>
+                                      {(s.role || s.model || s.limit) && (
+                                        <span className="ml-1.5 font-mono text-[10.5px] text-muted">
+                                          {[
+                                            s.role,
+                                            s.model,
+                                            s.limit ? `call ${s.calls}/${s.limit}` : null,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" · ")}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="hidden shrink-0 font-mono text-[10px] text-muted/60 sm:inline">
+                                      {s.source ?? ""}
+                                    </span>
+                                    <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted/70">
+                                      {formatStepTime(s.timestamp)}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ol>
+                          )}
+                        </div>
+                      )}
                     </div>
+
+                    {draft && (
+                      <div
+                        data-live-answer
+                        className="whitespace-pre-wrap break-words text-[14.5px] leading-[1.68] text-text [overflow-wrap:anywhere]"
+                      >
+                        {draft}
+                        <span
+                          aria-hidden="true"
+                          className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-full bg-accent align-middle"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -685,7 +843,14 @@ export function ChatView({
                 />
                 <div className="min-w-0 flex-1 space-y-2.5">
                   <div className="text-[14.5px] leading-[1.68] text-text">
-                    <SafeProse content={turn.text} />
+                    <SafeProse
+                      content={turn.text}
+                      onOpenInStudio={(code, lang) => {
+                        setStudioCode(code);
+                        useWarkamStore.getState().setStudioLanguage(lang);
+                        setActiveView("studio");
+                      }}
+                    />
                   </div>
 
                   {!!o?.task.inference_config.applied_skills?.length && (

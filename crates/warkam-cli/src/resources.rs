@@ -105,12 +105,26 @@ pub fn binary(k: &WarkamKernel, id: &str) -> Result<Option<PathBuf>> {
         .filter(|path| path.is_file())
         .or_else(|| executable(&p, id)))
 }
+pub fn mtmd_binary(k: &WarkamKernel) -> Result<Option<PathBuf>> {
+    let Some(base) = binary(k, "llama-cpp")? else {
+        return Ok(None);
+    };
+    let Some(parent) = base.parent() else {
+        return Ok(None);
+    };
+    let candidate = parent.join(format!("llama-mtmd-cli{}", std::env::consts::EXE_SUFFIX));
+    Ok((!candidate.is_symlink() && candidate.is_file()).then_some(candidate))
+}
+
 pub fn engines(k: &WarkamKernel) -> Vec<Value> {
+    let mtmd_ready = mtmd_binary(k).is_ok_and(|o| o.is_some());
     ["llama-cpp","pocketnpu"].iter().map(|id|{
         let result=binary(k,id);
         let installed=managed(k,id).is_ok_and(|d|d.join(".warkam-managed").is_file());
-        let active=k.gateway.list_providers().into_iter().find(|p|p.id==*id && p.available).map(|p|p.model_name);
-        json!({"id":id,"installed":installed,"ready":matches!(&result,Ok(Some(_))),"disabled":result.is_err(),"active":active,"package":package(id)})
+        let active_desc=k.gateway.list_providers().into_iter().find(|p|p.id==*id && p.available);
+        let vision=active_desc.as_ref().is_some_and(|p|p.supported_capabilities.contains(&warkam_inference::ModelCapabilityKind::Vision));
+        let active=active_desc.map(|p|p.model_name);
+        json!({"id":id,"installed":installed,"ready":matches!(&result,Ok(Some(_))),"disabled":result.is_err(),"active":active,"vision":vision,"mtmd_ready":(*id=="llama-cpp" && mtmd_ready),"package":package(id)})
     }).collect()
 }
 

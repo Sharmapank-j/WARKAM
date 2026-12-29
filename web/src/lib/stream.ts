@@ -3,6 +3,9 @@ import { ApiError, project, warkamApi } from "./api";
 export type Milestone = {
   sequence: number;
   kind: string;
+  source?: string;
+  timestamp?: string;
+  severity?: string;
   role?: string;
   model?: string;
   calls?: number;

@@ -92,7 +92,11 @@ pub(crate) async fn cli_text(
     let mut bytes = Vec::new();
     let mut sent = 0;
     let mut buf = [0; 4096];
-    let marker = "\n\n=== PocketNPU Phase 6 Generation ===";
+    let marker = if pocket {
+        "\n\n=== PocketNPU Phase 6 Generation ==="
+    } else {
+        "[end of text]"
+    };
     loop {
         let n = out.read(&mut buf).await?;
         if n == 0 {
@@ -107,20 +111,16 @@ pub(crate) async fn cli_text(
             Err(e) if e.error_len().is_none() => continue,
             Err(_) => return Err(invalid("Invalid model output encoding")),
         };
-        let ready = if pocket {
-            let end = text.find(marker).unwrap_or_else(|| {
-                let keep = (1..marker.len())
-                    .rev()
-                    .find(|n| text.ends_with(&marker[..*n]))
-                    .unwrap_or(0);
-                text.len() - keep
-            });
-            &text[..end]
-        } else {
-            text
-        };
+        let end = text.find(marker).unwrap_or_else(|| {
+            let keep = (1..marker.len())
+                .rev()
+                .find(|n| text.ends_with(&marker[..*n]))
+                .unwrap_or(0);
+            text.len() - keep
+        });
+        let ready = &text[..end];
         if let Some(view) = preview {
-            view.append(ready);
+            view.append(&ready.replace("\r\n", "\n"));
         }
         sent += ready.len();
     }
@@ -130,15 +130,13 @@ pub(crate) async fn cli_text(
         ));
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| invalid("Invalid model output encoding"))?;
-    let text = if pocket {
-        text.rsplit_once(marker).map_or(text, |pair| pair.0)
-    } else {
-        text
-    };
-    if text.trim().is_empty() {
+    let text = text.rsplit_once(marker).map_or(text, |pair| pair.0);
+    let cleaned = text.replace("\r\n", "\n");
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
         return Err(invalid("Empty model output"));
     }
-    Ok(text.trim().to_owned())
+    Ok(cleaned.to_owned())
 }
 
 struct ChatFrames<'a> {

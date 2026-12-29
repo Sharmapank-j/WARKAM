@@ -4,9 +4,9 @@
 
 Chat applies relevant skills automatically and displays their names below the reply. The names link to Observer. Chat → Skills offers Auto, Off, search, individual selection and three combinations for one message. Observer shows the selected stages, synthesis guidance bytes and selection reason. The embedded fallback uses automatic routing only.
 
-Live drafts render as plain text until the saved answer is ready. Image previews are transient. The React composer accepts JPEG, PNG and WebP and resizes to at most 1600 pixels on the longest side. It sends JPEG data with the current message. Text files over 6,000 characters prompt for an excerpt. The embedded fallback supports a single PNG or JPEG.
+Live drafts render as plain text until the saved answer is ready. Image previews are transient. The React composer accepts JPEG, PNG and WebP (processed sequentially to enforce the 3-image cap), resizes to at most 1600 pixels on the longest side, and routes to local Ollama vision or llama.cpp (`llama-mtmd-cli` + auto-paired `mmproj-*.gguf`). It sends JPEG data with the current message and clears upload alerts on removal. Text files over 6,000 characters prompt for an excerpt. The embedded fallback supports a single PNG or JPEG.
 
-The model library supports Download copy. Android uses the system save dialog. Operator controls appear during a live task, and team controls only appear while workers run.
+The model library labels `mmproj-*.gguf` files as vision projectors (disabled for standalone load), shows auto-paired projector info for `llama.cpp`, and supports Download copy. Android uses the system save dialog. Operator controls appear during a live task, and team controls only appear while workers run.
 
 Open Models to refresh the local Ollama list, then load and test an installed model. Chat sends up to eight recent non-attachment turns as optional context in offline mode. New chat clears the conversation display. Persisted task records remain separate. Stop is runtime-wide and requires reset in Security.
 
@@ -27,12 +27,12 @@ Legacy zero-bundler fallback remains in `frontend/` and is served automatically 
 | Agents | `agents` | `GET /api/tasks/{id}` | functional | Dynamic agent roles + interactive SVG DAG execution graph with clickable node inspection |
 | Knowledge | `knowledge` | `GET/POST /api/knowledge`, `GET/POST/DELETE /api/memory` | functional | Hybrid RRF search (`knw:`/`mem:` resolution), 11-class memory CRUD, SVG knowledge graph, provenance & contradiction badges |
 | Research | `research` | `POST /api/research/draft` | experimental | Competing hypotheses (`hypothesis`) + creative recombinations (`synthetic_output`); external literature APIs unavailable offline |
-| Studio | `studio` | Local client-side + export | functional | Lazy Monaco code editor, Markdown doc + preview, editable spreadsheet CSV export, slide deck JSON export, local multimedia preview |
-| Developer | `developer` | `GET /api/events`, `GET /api/architecture`, `GET /api/subsystems` | functional | Lazy `xterm.js` read-only event console, filterable subsystem table, MCP stdio docs, raw architecture map (no unrestricted shell) |
+| Studio | `studio` | Local client-side + export | functional | Offline-bundled lazy Monaco code editor (5 local workers, zero CDN), `xml / svg` & `html` sandboxed static preview (`iframe sandbox=""` + CSP), side-by-side Markdown doc + `SafeProse` preview, editable spreadsheet CSV export, slide deck JSON export, local multimedia preview |
+| Developer | `developer` | `GET /api/events`, `GET /api/architecture`, `GET /api/subsystems` | functional | Lazy `xterm.js` read-only event console (renders `source_subsystem` with mount-race flush), filterable 48-subsystem table, MCP stdio docs, raw architecture map (no unrestricted shell) |
 | Browser | `browser` | Local iframe sandbox | interface-only | Loopback/local preview only; Playwright/CDP external browser automation unavailable without backend connector |
 | Devices | `devices` | `GET /api/env` | functional | Live OS/WSL2/Ollama/ADB discovery + populated Android eval matrix (`mechanism`/`requires_root`/`security_notes`/`status`) + UltraLink `interface-only` stub notice |
 | Resources | `resources` | `GET /api/hardware` | functional | Real CPU/RAM/GPU/VRAM/disk telemetry + RAKE elastic plan; battery/temperature/network show `unavailable` when host lacks sensor |
-| Models | `models` | `GET /api/status` | functional | Provider-agnostic routing across peer engines (Deterministic, Ollama, OpenAI-compatible/vLLM/llama-server/LM Studio, PocketNPU, llama.cpp native, MLC LLM, Distributed); filter pills + env config hints (no spotlighted PocketNPU audit card) |
+| Models | `models` | `GET /api/status`, `/api/models/gguf`, `/api/models/local`, `/api/models/cloud*` | functional | Provider-agnostic routing across local engines (Deterministic, Ollama, PocketNPU, llama.cpp + auto-paired `mmproj`, MLC LLM, Distributed) plus explicit opt-in **Cloud Models & APIs** (9 presets, OpenAI-compat + Anthropic, RAM/env keys only, `allow_cloud` toggle OFF by default); filter pills (`All`, `Ready`, `Local`, `Cloud / Remote`, `Not connected`) |
 | Capabilities | `capabilities` | `GET /api/capabilities` | functional | 10 typed manifests with risk, platforms, reliability counts, validators |
 | Automation | `automation` | `GET/POST /api/automation*` | experimental | Persists objectives & schedules; background cron daemon pending `v0.8` |
 | Evolution | `evolution` | `GET /api/evolution`, `POST /api/evolution/proposals` | experimental | Experiences, promoted skills, proposals; protected security targets return `403` live |
@@ -56,3 +56,4 @@ This UI is **`v0.1.0`**. Do not claim production readiness before: WebSocket/SSE
 - `web/src/lib/stream.ts`: `?project=` + `after_sequence` + `Last-Event-ID` monotonic SSE streaming.
 - `web/src/lib/api.ts` & `web/src/views/ObserverView.tsx`: live `POST /api/tasks/{id}/directives` (`Throttle Workers`, `Increase worker effort`), `GET /api/tasks/{id}/blackboard`, and `Cancel Run` controls (verified with `tsc -b && vite build` under Node v22.14.0, Vite v8.4.5).
 - `frontend/app.js`: `?project=`-aware `EventSource` registry with clean teardown and inline Observer drawer team/directive controls.
+- `web/src/components/shared/StateBlocks.tsx`: `SafeProse` code blocks now provide per-block `Copy`, `Open in Studio`, and sandboxed static `Preview / Code` toggle for `svg`/`html` (`<iframe sandbox="" referrerPolicy="no-referrer">` + CSP, zero script/network access).

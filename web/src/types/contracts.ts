@@ -88,6 +88,7 @@ export interface StatusResponse {
   disabled_capabilities?: string[];
   disabled_providers?: string[];
   offline_only?: boolean;
+  allow_cloud_inference?: boolean;
   privacy_strict?: boolean;
   emergency_stop_active: boolean;
   audit_chain_entries: number;
@@ -196,9 +197,48 @@ export interface ExecutionEvent {
   task_id: string | null;
   severity: string;
   kind: string;
-  source: string;
+  source_subsystem: string;
+  source?: string;
   message: string;
   payload?: unknown;
+}
+
+export type CloudProtocol = "open_ai_compat" | "anthropic";
+
+export interface CloudPreset {
+  id: string;
+  display_name: string;
+  protocol: CloudProtocol;
+  endpoint: string;
+  default_model: string;
+  default_api_key_env: string;
+  requires_key: boolean;
+  notes: string;
+}
+
+export interface CloudProviderView {
+  id: string;
+  preset: string;
+  protocol: CloudProtocol;
+  display_name: string;
+  endpoint: string;
+  host: string;
+  model: string;
+  api_key_env: string | null;
+  key_configured: boolean;
+  key_source: "session" | "env" | "none";
+  enabled: boolean;
+  is_local: boolean;
+  available: boolean;
+}
+
+export interface CloudStateResponse {
+  allow_cloud: boolean;
+  offline_only: boolean;
+  privacy_strict: boolean;
+  providers: CloudProviderView[];
+  presets: CloudPreset[];
+  key_storage_notice: string;
 }
 
 export interface EventsResponse {

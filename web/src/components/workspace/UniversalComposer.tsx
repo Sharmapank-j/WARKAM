@@ -172,15 +172,21 @@ export function UniversalComposer({
   const [loadingFiles, setLoadingFiles] = useState(0);
   const images = attachments.filter(a => !!a.image);
   const localModel = providers.find(p => p.id === "ollama-local" && p.available)?.model_name;
+  const llamaModel = providers.find(p => p.id === "llama-cpp" && p.available)?.model_name;
   const vision = useQuery({
-    queryKey: ["vision", localModel],
-    queryFn: warkamApi.vision,
+    queryKey: ["vision", preferredProvider, localModel, llamaModel],
+    queryFn: () => warkamApi.vision(preferredProvider),
     enabled: images.length > 0 && !busy,
     retry: false,
     staleTime: 0,
   });
-  const incompatible = images.length > 0 && (!vision.data?.vision || vision.isFetching ||
-    !["auto", "ollama-local"].includes(preferredProvider));
+  const providerAllowsVision = ["auto", "ollama-local", "llama-cpp"].includes(preferredProvider);
+  const incompatible = images.length > 0 && (!vision.data?.vision || vision.isFetching || vision.isError || !providerAllowsVision);
+  const handleFiles = async (files: File[]) => {
+    for (const file of files) {
+      await handleFile(file);
+    }
+  };
   const handleFile = async (file: File) => {
     if (busy) return;
     setFileError("");
@@ -223,7 +229,10 @@ export function UniversalComposer({
 
   function attachFrame() {
     const video = videoRef.current;
-    if (!video?.videoWidth) return;
+    if (!video?.videoWidth || !video?.videoHeight) {
+      setMediaError("Preview frame is not ready yet. Wait a moment and try again.");
+      return;
+    }
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
@@ -231,6 +240,7 @@ export function UniversalComposer({
     const name = mediaDialog + "-frame.jpg";
     canvas.toBlob(blob => {
       if (blob) void handleFile(new File([blob], name, {type:"image/jpeg"}));
+      else setFileError("Could not capture frame from preview.");
     }, "image/jpeg", .95);
     stopMedia();
     setMediaDialog(null);
@@ -249,9 +259,13 @@ export function UniversalComposer({
       {fileError && <div role="alert" className="text-xs text-danger">{fileError}</div>}
       {!!loadingFiles && <div role="status" className="text-xs text-muted">Preparing attachments…</div>}
       {images.length > 0 && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-        {vision.isFetching ? "Checking vision support…" : incompatible ?
-          <>Select a local Ollama vision model to send images.<Button size="sm" onClick={() => setActiveView("models")}>Models</Button></> :
-          <>Vision · {vision.data?.model} · Up to 1600 px · Sent locally on submit</>}
+        {vision.isFetching ? "Checking vision support…" : !providerAllowsVision ?
+          <>Images require Auto, Ollama Local, or llama.cpp (with mmproj) routing (currently {preferredProvider}).<Button size="sm" onClick={() => setPreferredProvider("auto")}>Use Auto</Button></> :
+          vision.isError ?
+          <>Could not check vision support: {(vision.error as Error).message}</> :
+          !vision.data?.vision ?
+          <>{vision.data?.model ? `Active model (${vision.data.model}) does not report vision support. ` : ""}Select a local Ollama vision model or a llama.cpp GGUF paired with mmproj.<Button size="sm" onClick={() => setActiveView("models")}>Models</Button></> :
+          <>Vision · {vision.data?.model} ({vision.data?.provider === "llama-cpp" ? "llama.cpp CPU" : "Ollama"}) · Up to 1600 px · Sent locally on submit</>}
       </div>}
       {/* Attachments & active tags */}
       {(attachments.length > 0 || webResearchRequested || deviceActionPreview) && (
@@ -263,7 +277,10 @@ export function UniversalComposer({
               <button
                 type="button"
                 aria-label={`Remove ${att.name}`}
-                onClick={() => removeAttachment(att.id)}
+                onClick={() => {
+                  removeAttachment(att.id);
+                  setFileError("");
+                }}
                 className="rounded-full p-0.5 hover:bg-bg/50"
               >
                 <X className="h-2.5 w-2.5" />
@@ -289,7 +306,7 @@ export function UniversalComposer({
         onDrop={(e) => {
           e.preventDefault();
           setDraggingFile(false);
-          Array.from(e.dataTransfer.files).forEach(handleFile);
+          void handleFiles(Array.from(e.dataTransfer.files));
         }}
         className={`wk-composer rounded-[24px] border bg-surface px-3.5 pb-3 pt-4 shadow-[var(--wk-shadow-composer)] transition-all duration-150 focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15 ${
           draggingFile ? "border-accent ring-2 ring-accent/30" : "border-border/90"
@@ -300,7 +317,7 @@ export function UniversalComposer({
           onPaste={e => {
             if (e.clipboardData.files.length) {
               e.preventDefault();
-              Array.from(e.clipboardData.files).forEach(handleFile);
+              void handleFiles(Array.from(e.clipboardData.files));
             }
           }}
           value={text}
@@ -357,7 +374,7 @@ export function UniversalComposer({
                 <option value="auto">Auto (adaptive routing)</option>
                 {providers.map((p) => (
                   <option key={p.id} value={p.id} disabled={!p.available}>
-                    {p.display_name} ({p.available ? "ready" : p.status})
+                    {p.display_name} ({p.local ? "local" : "cloud"} · {p.available ? "ready" : p.status})
                   </option>
                 ))}
               </NativeSelect>
@@ -405,7 +422,7 @@ export function UniversalComposer({
               multiple
               hidden
               onChange={(e) => {
-                Array.from(e.target.files ?? []).forEach(handleFile);
+                void handleFiles(Array.from(e.target.files ?? []));
                 e.target.value = "";
               }}
             />

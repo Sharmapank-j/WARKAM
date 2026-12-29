@@ -10,8 +10,9 @@ pub mod http;
 pub mod math;
 
 pub use adapters::{
-    pocketnpu_audit_report, DeterministicEngine, DistributedNodeAdapter, LlamaCppNativeAdapter,
-    MlcLlmAdapter, OllamaAdapter, OpenAiCompatAdapter, PocketNpuAdapter,
+    default_cloud_presets, pocketnpu_audit_report, CloudPreset, CloudProtocol,
+    CloudProviderAdapter, CloudProviderRecord, DeterministicEngine, DistributedNodeAdapter,
+    LlamaCppNativeAdapter, MlcLlmAdapter, OllamaAdapter, OpenAiCompatAdapter, PocketNpuAdapter,
 };
 pub use gateway::{
     verify_adapter_descriptor, InferenceAdapter, InferenceRequest, InferenceResponse,

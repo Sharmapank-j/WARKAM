@@ -113,7 +113,6 @@
 .wk-feed { overscroll-behavior: contain; overflow-wrap: anywhere; }
 .wk-welcome { min-height: min(55dvh, 34rem); }
 .wk-welcome h1 { font-size: clamp(1.65rem, 3.6vw, 2.5rem); line-height: 1.2; letter-spacing: -.045em; }
-.wk-welcome button { border-radius: 1.2rem; padding: 1.1rem 1.3rem; }
 .wk-model {
   display: block; min-width: 0; max-width: 70%; border-radius: 2rem;
   padding: .6rem 1rem; font-weight: 600; text-overflow: ellipsis;
@@ -133,7 +132,6 @@
   .wk-tools[data-open="false"] button:not(:first-of-type):not(:nth-of-type(2)) { display: none; }
   .wk-compose button, .wk-model { min-height: 44px; min-width: 40px; }
   .wk-welcome { padding-top: .6rem; }
-  .wk-welcome button { padding: .75rem 1rem; }
   .wk-answer { overflow-wrap: anywhere; }
 }
 @media(prefers-reduced-motion: reduce) {
