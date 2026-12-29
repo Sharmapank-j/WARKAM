@@ -739,16 +739,21 @@ async fn api_run_task(
     } else {
         k.lock_owned().await
     };
-    let objective = match payload.output_format.as_deref().map(str::trim) {
-        Some(fmt) if !fmt.is_empty() && fmt != "auto" => {
-            format!(
-                "{} (requested output format: {fmt})",
-                payload.objective.trim()
-            )
-        }
-        _ => payload.objective,
+    let output_format = payload
+        .output_format
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto")
+        .map(str::to_string);
+    let objective = match output_format.as_deref() {
+        Some(fmt) => format!(
+            "{} (requested output format: {fmt})",
+            payload.objective.trim()
+        ),
+        None => payload.objective,
     };
     let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
+    req.output_format = output_format;
     req.skills = payload.skills;
     req.web_research = payload.web_research;
     req.search_provider = payload.search_provider;

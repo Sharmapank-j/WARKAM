@@ -380,6 +380,7 @@ impl CloudProviderAdapter {
                         "model": self.record.model_name,
                         "messages": msgs,
                         "temperature": req.temperature,
+                        "frequency_penalty": 0.15,
                         "max_tokens": req.max_tokens,
                     })
                     .to_string(),
@@ -737,6 +738,9 @@ fn build_ollama_chat_payload_full(
     let mut options = json!({
         "num_predict": max_tokens,
         "temperature": temperature,
+        "top_p": 0.9,
+        "repeat_penalty": 1.12,
+        "repeat_last_n": 128,
     });
     if let Some(ctx) = num_ctx {
         options["num_ctx"] = json!(ctx);

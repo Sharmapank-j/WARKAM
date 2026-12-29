@@ -79,6 +79,8 @@ pub struct TaskRequest {
     pub web_research: bool,
     /// Optional search provider (`auto`, `wikipedia`, `duckduckgo`, `google_cse`).
     pub search_provider: Option<String>,
+    /// Requested output format (`code`, `markdown`, `json`, `summary`, `structured_report`).
+    pub output_format: Option<String>,
 }
 
 impl TaskRequest {
@@ -106,6 +108,7 @@ impl TaskRequest {
             preferred_provider: None,
             web_research: false,
             search_provider: None,
+            output_format: None,
         }
     }
 }
@@ -2154,6 +2157,8 @@ impl WarkamKernel {
         } else {
             task.objective.clone()
         };
+        let is_code_task = request.output_format.as_deref() == Some("code")
+            || looks_like_code_request(&task.objective);
         let system_prefix = {
             let mut parts: Vec<String> = Vec::new();
             if !policy_lines.is_empty() {
@@ -2167,7 +2172,11 @@ impl WarkamKernel {
             if let Some(note) = web_search_note {
                 parts.push(note.to_string());
             }
-            if matches!(
+            if is_code_task {
+                parts.push(
+                    "Code output directive: skip essay headers like Executive Summary or Chronological Timeline. Output ONE complete, self-contained, runnable fenced code block in the requested language — never split the program into tutorial snippets or leave placeholder comments like '// logic here' or TODO stubs. For single-file HTML/CSS/JS apps: emit valid <!doctype html><html><head>...<style>...</style></head><body>...<script>...</script></body></html>, place <script> at the end of <body> (or wrap in DOMContentLoaded), use zero external URLs/CDNs, and keep CSS selectors compact without repeating class names. For scripts and CLI tools: include every required import, validate/guard CLI arguments (e.g. argparse or len(sys.argv)), initialize variables on every branch, handle empty or malformed inputs safely, verify exact units/formulas, and close the code fence. Keep prose outside the code block to a concise 2-4 line usage note after the closing fence.".into(),
+                );
+            } else if matches!(
                 request.mode,
                 OperatingMode::DeepIntelligence
                     | OperatingMode::MaximumQuality
@@ -2221,11 +2230,23 @@ impl WarkamKernel {
                 json!({"hooks": self.hooks.hook_ids()}),
             ))?;
         }
-        let (mode_max_tokens, desired_ctx) = match request.mode {
-            OperatingMode::Quick => (640u32, 4096u32),
-            OperatingMode::Research => (1792u32, 8192u32),
-            OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality => (2048u32, 12288u32),
-            _ => (1280u32, 8192u32),
+        let (mode_max_tokens, desired_ctx) = if is_code_task {
+            match request.mode {
+                OperatingMode::Quick => (1280u32, 4096u32),
+                OperatingMode::DeepIntelligence
+                | OperatingMode::MaximumQuality
+                | OperatingMode::Research => (3072u32, 12288u32),
+                _ => (2560u32, 8192u32),
+            }
+        } else {
+            match request.mode {
+                OperatingMode::Quick => (640u32, 4096u32),
+                OperatingMode::Research => (1792u32, 8192u32),
+                OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality => {
+                    (2048u32, 12288u32)
+                }
+                _ => (1280u32, 8192u32),
+            }
         };
         let profile_ctx_cap = match snapshot.profile {
             ResourceProfile::Critical => 2048u32,
@@ -2414,8 +2435,73 @@ impl WarkamKernel {
                 infer_req.generation.preview = None;
             }
             self.record_call(&mut task, "Synthesis", &route.selected_model)?;
-            let output = self.gateway.infer_routed(&routing_ctx, &infer_req).await?;
+            let mut output = self.gateway.infer_routed(&routing_ctx, &infer_req).await?;
             if !output.1.is_deterministic {
+                let first_check =
+                    warkam_observer::inspect_generated_output(&output.1.output_text, is_code_task);
+                if !first_check.ok {
+                    self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Warn,
+                        EventKind::ObserverIntervention,
+                        "warkam-observer",
+                        format!(
+                            "Static output check flagged {} issue(s): {}",
+                            first_check.warnings.len(),
+                            first_check.warnings.join(" | ")
+                        ),
+                        json!({
+                            "repetition_detected": first_check.repetition_detected,
+                            "unclosed_fence": first_check.unclosed_fence,
+                            "warnings": first_check.warnings,
+                        }),
+                    ))?;
+                    // Bounded single auto-repair pass when inference budget permits.
+                    if task.budget.inference_calls_used < task.budget.max_inference_calls {
+                        let mut repair_req = infer_req.clone();
+                        repair_req.generation.preview = None;
+                        repair_req.temperature = if first_check.repetition_detected {
+                            0.35
+                        } else {
+                            0.2
+                        };
+                        repair_req.prompt = format!(
+                            "{}\n\nPrevious draft failed automated static checks:\n- {}\n\nRegenerate cleanly from scratch as ONE complete, concise, properly closed response without repeating selectors or lines.",
+                            infer_req.prompt,
+                            first_check.warnings.join("\n- ")
+                        );
+                        if repair_req.prompt.len() <= effective_context_budget {
+                            self.record_call(&mut task, "CodeRepair", &route.selected_model)?;
+                            if let Ok(repaired) =
+                                self.gateway.infer_routed(&routing_ctx, &repair_req).await
+                            {
+                                let second_check = warkam_observer::inspect_generated_output(
+                                    &repaired.1.output_text,
+                                    is_code_task,
+                                );
+                                if second_check.ok
+                                    || second_check.warnings.len() < first_check.warnings.len()
+                                {
+                                    output = repaired;
+                                }
+                                if !second_check.ok {
+                                    self.emit(ExecutionEvent::new(
+                                        Some(task.id.clone()),
+                                        EventSeverity::Warn,
+                                        EventKind::ObserverIntervention,
+                                        "warkam-observer",
+                                        format!(
+                                            "Post-repair check still has {} warning(s): {}",
+                                            second_check.warnings.len(),
+                                            second_check.warnings.join(" | ")
+                                        ),
+                                        json!({ "warnings": second_check.warnings }),
+                                    ))?;
+                                }
+                            }
+                        }
+                    }
+                }
                 task.inference_config.applied_skills =
                     skills.steps.iter().map(|s| s.name.to_owned()).collect();
             }
@@ -2989,6 +3075,43 @@ fn is_casual_greeting(objective: &str) -> bool {
             | "thanks"
             | "thank you"
     )
+}
+
+fn looks_like_code_request(objective: &str) -> bool {
+    let lower = objective.to_ascii_lowercase();
+    let has_verb = [
+        "build ",
+        "write ",
+        "create ",
+        "code ",
+        "implement ",
+        "generate ",
+        "make ",
+        "update ",
+    ]
+    .iter()
+    .any(|v| lower.contains(v));
+    let has_artifact = [
+        "single-file",
+        "html/css/js",
+        "html + css",
+        "website",
+        "web app",
+        "cli utility",
+        "cli tool",
+        ".py",
+        ".rs",
+        ".ts",
+        ".js",
+        ".html",
+        "python script",
+        "rust struct",
+        "typescript",
+        "fenced ```",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
+    has_verb && has_artifact
 }
 
 fn parse_history_lines(history: &str) -> Vec<warkam_inference::ChatMessage> {

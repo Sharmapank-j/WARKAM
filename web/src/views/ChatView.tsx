@@ -1101,7 +1101,7 @@ export function ChatView({
           <button
             type="button"
             onClick={() => feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })}
-            className="absolute -top-9 left-1/2 -translate-x-1/2 rounded-full border border-border bg-surface/95 px-3 py-1 text-[11px] font-medium text-text shadow-[var(--wk-shadow-card)] backdrop-blur transition-colors hover:border-accent/50 hover:text-accent"
+            className="absolute -top-3 right-5 z-20 rounded-full border border-border bg-elevated px-3 py-1 text-[11px] font-medium text-text shadow-[var(--wk-shadow-card)] transition-colors hover:border-accent/50 hover:text-accent"
           >
             Jump to latest ↓
           </button>

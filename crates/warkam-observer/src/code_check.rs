@@ -1,0 +1,235 @@
+//! Pure-Rust, zero-execution static sanity and degeneration detector for model outputs.
+//! Catches runaway token repetition loops, unclosed code fences, missing HTML closing tags,
+//! and common Python pitfalls without ever executing untrusted model-generated code on the host.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CodeCheckReport {
+    pub ok: bool,
+    pub repetition_detected: bool,
+    pub unclosed_fence: bool,
+    pub warnings: Vec<String>,
+}
+
+fn has_repetition_loop(text: &str) -> bool {
+    let mut prev_line = "";
+    let mut same_line_run = 1usize;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.len() >= 12 {
+            if trimmed == prev_line {
+                same_line_run += 1;
+                if same_line_run >= 5 {
+                    return true;
+                }
+            } else {
+                prev_line = trimmed;
+                same_line_run = 1;
+            }
+        }
+        // Catch intra-line selector/token loops like `.fa-circle .fa-circle .fa-circle ...`
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        if tokens.len() >= 8 {
+            let mut prev_tok = "";
+            let mut tok_run = 1usize;
+            for tok in tokens {
+                if tok.len() >= 3 && tok == prev_tok {
+                    tok_run += 1;
+                    if tok_run >= 6 {
+                        return true;
+                    }
+                } else {
+                    prev_tok = tok;
+                    tok_run = 1;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn extract_fenced_blocks(text: &str) -> Vec<(String, String, bool)> {
+    let mut blocks = Vec::new();
+    let mut in_fence = false;
+    let mut lang = String::new();
+    let mut body = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("```") {
+            if !in_fence {
+                in_fence = true;
+                lang = rest
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                body.clear();
+            } else {
+                blocks.push((lang.clone(), body.clone(), true));
+                in_fence = false;
+                lang.clear();
+                body.clear();
+            }
+        } else if in_fence {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    if in_fence {
+        blocks.push((lang, body, false));
+    }
+    blocks
+}
+
+pub fn inspect_generated_output(text: &str, is_code_task: bool) -> CodeCheckReport {
+    let mut warnings = Vec::new();
+    let repetition_detected = has_repetition_loop(text);
+    if repetition_detected {
+        warnings.push("Output hit a runaway repetition loop (repeated lines or tokens).".into());
+    }
+
+    let blocks = extract_fenced_blocks(text);
+    let unclosed_fence = blocks.iter().any(|(_, _, closed)| !*closed);
+    if unclosed_fence {
+        warnings.push("Output contains an unclosed code fence (likely truncated).".into());
+    }
+    if is_code_task && blocks.is_empty() {
+        warnings.push("Expected a complete fenced code block, but none was emitted.".into());
+    }
+
+    let html_blocks = blocks
+        .iter()
+        .filter(|(lang, code, _)| {
+            lang == "html" && {
+                let lc = code.to_ascii_lowercase();
+                lc.contains("<style")
+                    || lc.contains("<script")
+                    || lc.contains("<!doctype")
+                    || lc.contains("<html")
+            }
+        })
+        .count();
+    if is_code_task && html_blocks >= 2 {
+        warnings.push(format!(
+            "Emitted {html_blocks} separate HTML blocks instead of ONE self-contained runnable HTML file."
+        ));
+    }
+
+    for (lang, code, _) in &blocks {
+        let lower_code = code.to_ascii_lowercase();
+        if lang == "html" {
+            if lower_code.contains("<html") && !lower_code.contains("</html>") {
+                warnings.push("HTML block is missing closing </html> tag.".into());
+            }
+            if lower_code.contains("<head") && !lower_code.contains("</head>") {
+                warnings.push("HTML block is missing closing </head> tag.".into());
+            }
+            if lower_code.contains("<style") && !lower_code.contains("</style>") {
+                warnings.push("HTML block is missing closing </style> tag.".into());
+            }
+            if lower_code.contains("<script") && !lower_code.contains("</script>") {
+                warnings.push("HTML block is missing closing </script> tag.".into());
+            }
+            if let (Some(script_pos), Some(body_pos)) =
+                (lower_code.find("<script"), lower_code.find("<body"))
+            {
+                if script_pos < body_pos {
+                    let before_body = &lower_code[script_pos..body_pos];
+                    if (before_body.contains("getelementbyid(")
+                        || before_body.contains("queryselector("))
+                        && !before_body.contains("domcontentloaded")
+                        && !before_body.contains("window.onload")
+                    {
+                        warnings.push("HTML <script> before <body> queries DOM elements without waiting for DOMContentLoaded.".into());
+                    }
+                }
+            }
+            if lower_code.contains("logic here") || lower_code.contains("// todo") {
+                warnings.push("HTML/JS block contains unimplemented placeholder comments (e.g. 'logic here' / TODO).".into());
+            }
+            if lower_code.contains("src=\"http") || lower_code.contains("href=\"https://cdn") {
+                warnings.push("HTML references external http(s) assets or CDNs.".into());
+            }
+        } else if lang == "svg" && lower_code.contains("<svg") && !lower_code.contains("</svg>") {
+            warnings.push("SVG block is missing closing </svg> tag.".into());
+        } else if lang == "python" || lang == "py" {
+            let needs_math = ["ceil(", "floor(", "sqrt("]
+                .iter()
+                .any(|f| lower_code.contains(f));
+            if needs_math
+                && !lower_code.contains("import math")
+                && !lower_code.contains("from math import")
+            {
+                warnings.push("Python block calls ceil/floor/sqrt without importing math.".into());
+            }
+            if (lower_code.contains("sys.argv[1]") || lower_code.contains("sys.argv[2]"))
+                && !lower_code.contains("len(sys.argv)")
+                && !lower_code.contains("argparse")
+            {
+                warnings.push("Python block indexes sys.argv directly without checking len(sys.argv) or using argparse.".into());
+            }
+            if (lower_code.contains("p95") || lower_code.contains("percentile"))
+                && (lower_code.contains("* 95") || lower_code.contains("*95"))
+            {
+                warnings.push("Suspicious percentile formula (multiplying by 95 instead of indexing sorted values).".into());
+            }
+            if lower_code.contains("# todo") || lower_code.contains("logic here") {
+                warnings.push("Python block contains unimplemented placeholder comments.".into());
+            }
+        }
+    }
+
+    let ok = !repetition_detected && !unclosed_fence && warnings.is_empty();
+    CodeCheckReport {
+        ok,
+        repetition_detected,
+        unclosed_fence,
+        warnings,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_css_repetition_loop_and_unclosed_fence() {
+        let looped = "```html\n<html><style>\n.a .fa-circle .fa-circle .fa-circle .fa-circle .fa-circle .fa-circle .fa-circle { color: red; }";
+        let rep = inspect_generated_output(looped, true);
+        assert!(!rep.ok);
+        assert!(rep.repetition_detected);
+        assert!(rep.unclosed_fence);
+        assert!(rep.warnings.iter().any(|w| w.contains("</html>")));
+    }
+
+    #[test]
+    fn accepts_clean_complete_html_block() {
+        let clean = "```html\n<!doctype html><html><head><style>body{margin:0;}</style></head><body><script>console.log(1)</script></body></html>\n```";
+        let rep = inspect_generated_output(clean, true);
+        assert!(rep.ok);
+        assert!(rep.warnings.is_empty());
+    }
+
+    #[test]
+    fn detects_early_dom_script_placeholders_and_fragmentation() {
+        let frag = "```html\n<style>body{color:#fff}</style>\n```\n```html\n<html><head><script>document.getElementById('a').onclick=go;</script><body><script>// timer logic here</script></body></html>\n```";
+        let rep = inspect_generated_output(frag, true);
+        assert!(!rep.ok);
+        assert!(rep
+            .warnings
+            .iter()
+            .any(|w| w.contains("separate HTML blocks")));
+        assert!(rep.warnings.iter().any(|w| w.contains("</head>")));
+        assert!(rep.warnings.iter().any(|w| w.contains("DOMContentLoaded")));
+        assert!(rep.warnings.iter().any(|w| w.contains("placeholder")));
+    }
+
+    #[test]
+    fn catches_general_python_cli_bugs() {
+        let buggy = "```python\nimport sys\npath = sys.argv[2]\np95 = ceil(sum(xs) / len(xs) * 95)\n# TODO handle stdin\n```";
+        let rep = inspect_generated_output(buggy, true);
+        assert!(!rep.ok);
+        assert!(rep.warnings.len() >= 4);
+    }
+}

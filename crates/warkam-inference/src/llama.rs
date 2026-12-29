@@ -208,6 +208,14 @@ impl InferenceAdapter for LlamaCppAdapter {
                 .arg(req.max_tokens.to_string())
                 .arg("--temp")
                 .arg(req.temperature.to_string())
+                .args([
+                    "--top-p",
+                    "0.9",
+                    "--repeat-penalty",
+                    "1.12",
+                    "--repeat-last-n",
+                    "128",
+                ])
                 .arg("-sys")
                 .arg(&system_prompt)
                 .arg("-p")
@@ -242,6 +250,14 @@ impl InferenceAdapter for LlamaCppAdapter {
                 .arg(req.max_tokens.to_string())
                 .arg("--temp")
                 .arg(req.temperature.to_string())
+                .args([
+                    "--top-p",
+                    "0.9",
+                    "--repeat-penalty",
+                    "1.12",
+                    "--repeat-last-n",
+                    "128",
+                ])
                 .arg("-sys")
                 .arg(&system_prompt)
                 .arg("-p")
