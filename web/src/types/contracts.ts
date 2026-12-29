@@ -233,6 +233,7 @@ export interface CloudProviderView {
 }
 
 export interface CloudStateResponse {
+  cost_limit_usd: number;
   allow_cloud: boolean;
   offline_only: boolean;
   privacy_strict: boolean;

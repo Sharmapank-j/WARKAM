@@ -23,6 +23,7 @@ export function CloudModelsPanel({ emergencyStopActive }: { emergencyStopActive?
   const { preferredProvider, setPreferredProvider, setActiveView } = useWarkamStore();
   const cloudQuery = useQuery({ queryKey: ["cloud-models"], queryFn: warkamApi.cloudModels });
 
+  const [budget, setBudget] = useState("");
   const presets: CloudPreset[] = cloudQuery.data?.presets ?? [];
   const providers = cloudQuery.data?.providers ?? [];
   const allowCloud = cloudQuery.data?.allow_cloud ?? false;
@@ -71,9 +72,10 @@ export function CloudModelsPanel({ emergencyStopActive }: { emergencyStopActive?
   };
 
   const policyMut = useMutation({
-    mutationFn: (enabled: boolean) => warkamApi.setCloudPolicy(enabled),
+    mutationFn: (enabled: boolean) => warkamApi.setCloudPolicy(enabled, enabled ? Number(budget) : 0),
     onSuccess: (next) => {
       qc.setQueryData(["cloud-models"], next);
+      void qc.invalidateQueries({ queryKey: ["image-config"] });
       void qc.invalidateQueries({ queryKey: ["status"] });
       setNotice({
         kind: "ok",
@@ -189,7 +191,7 @@ export function CloudModelsPanel({ emergencyStopActive }: { emergencyStopActive?
             <span>Allow cloud API calls</span>
             <Switch
               checked={allowCloud}
-              disabled={policyMut.isPending || !!emergencyStopActive}
+              disabled={policyMut.isPending || !!emergencyStopActive || (!allowCloud && (cloudQuery.data?.privacy_strict || !Number.isFinite(Number(budget)) || Number(budget) <= 0))}
               onCheckedChange={(checked) => policyMut.mutate(checked)}
               aria-label="Allow cloud API calls"
             />
@@ -198,6 +200,19 @@ export function CloudModelsPanel({ emergencyStopActive }: { emergencyStopActive?
       </CardHeader>
 
       <CardContent className="space-y-4 text-xs">
+        <div className="grid gap-2 sm:grid-cols-[10rem_1fr] sm:items-center">
+          <label className="space-y-1">
+            <span>Task budget (USD)</span>
+            <Input type="number" min="0" step="any" inputMode="decimal" placeholder="0.00"
+              disabled={allowCloud || policyMut.isPending}
+              value={allowCloud ? String(cloudQuery.data?.cost_limit_usd ?? 0) : budget}
+              onChange={e => setBudget(e.target.value)} />
+          </label>
+          <p className="text-muted">
+            {cloudQuery.data?.privacy_strict ? "Strict privacy keeps this project local." :
+              "Enter a positive budget to enable remote calls for this session. Limits use estimated rates. Your provider controls actual charges."}
+          </p>
+        </div>
         <div className="flex items-start gap-2 rounded-control border border-border/80 bg-bg p-3 text-muted">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-verified" />
           <div className="space-y-0.5">

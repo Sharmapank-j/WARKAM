@@ -174,8 +174,8 @@ export const warkamApi = {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name}),
   }),
   cloudModels: () => apiJson<CloudStateResponse>("/api/models/cloud"),
-  setCloudPolicy: (allow_cloud: boolean) =>
-    apiJson<CloudStateResponse>("/api/models/cloud/policy", post({ allow_cloud })),
+  setCloudPolicy: (allow_cloud: boolean, cost_limit_usd: number) =>
+    apiJson<CloudStateResponse>("/api/models/cloud/policy", post({ allow_cloud, cost_limit_usd })),
   saveCloudModel: (payload: {
     id?: string;
     preset: string;
@@ -285,7 +285,7 @@ export const warkamApi = {
     apiJson<ReturnType<typeof warkamApi.imageConfig> extends Promise<infer T> ? T : never>("/api/images/config", { method: "DELETE" }),
   clearImageKey: () =>
     apiJson<ReturnType<typeof warkamApi.imageConfig> extends Promise<infer T> ? T : never>("/api/images/config/clear-key", { method: "POST" }),
-  generateImage: (payload: { prompt: string; size?: string }) =>
+  generateImage: (payload: { prompt: string; size?: string; confirmed_endpoint?: string; estimated_usd?: number }) =>
     apiJson<{
       mime_type: string;
       image_base64: string;

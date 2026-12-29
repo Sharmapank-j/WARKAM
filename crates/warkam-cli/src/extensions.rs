@@ -26,6 +26,18 @@ struct ImageStoreFile {
     backend: Option<ImageBackendRecord>,
 }
 
+// Hold a permit in the blocking closure, even after the HTTP client disconnects.
+static HEAVY_WORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+fn heavy_slot() -> std::result::Result<tokio::sync::SemaphorePermit<'static>, (StatusCode, Json<Value>)> {
+    HEAVY_WORK.try_acquire().map_err(|_| {
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({"error": "Media and sandbox workers are busy. Retry shortly."})),
+        )
+    })
+}
+
 fn image_key_vault() -> &'static Mutex<HashMap<PathBuf, String>> {
     static VAULT: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
     VAULT.get_or_init(|| Mutex::new(HashMap::new()))
@@ -68,7 +80,7 @@ fn set_image_key(data_dir: &FsPath, key: Option<String>) {
 
 fn image_state_json(kernel: &WarkamKernel) -> Value {
     let store = read_image_store(&kernel.config.data_dir);
-    let allow_cloud = kernel.config.allow_cloud_inference && !kernel.config.offline_only;
+    let allow_cloud = crate::cloud::remote_allowed(kernel);
     let configured = store.backend.map(|rec| {
         let adapter = ImageGenerationAdapter::new(
             rec.clone(),
@@ -127,6 +139,7 @@ pub async fn run_wasm(
             .map_err(err_response)?;
         kernel.audit.clone()
     };
+    let slot = heavy_slot()?;
     let runner = WasmSandboxRunner::new();
     let fuel_limit = if payload.fuel_limit == 0 {
         DEFAULT_WASM_FUEL
@@ -134,6 +147,7 @@ pub async fn run_wasm(
         payload.fuel_limit
     };
     let result = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
         if let Some(b64) = payload
             .module_base64
             .as_deref()
@@ -212,12 +226,16 @@ pub async fn ingest_multimodal(
             "Encoded attachment exceeds 10 MiB limit.".into(),
         )));
     }
+    let slot = heavy_slot()?;
     let bytes = STANDARD
         .decode(payload.data_base64.trim())
         .map_err(|_| err_response(WarkamError::Validation("Invalid base64 payload.".into())))?;
     let filename = payload.filename.trim().to_string();
     let mime = payload.mime_type.clone();
-    let res = tokio::task::spawn_blocking(move || ingest_bytes(&bytes, &filename, mime.as_deref()))
+    let res = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        ingest_bytes(&bytes, &filename, mime.as_deref())
+    })
         .await
         .map_err(|e| err_response(WarkamError::CapabilityFailed(format!("ingest join: {e}"))))?
         .map_err(err_response)?;
@@ -273,7 +291,7 @@ pub async fn image_config_set(
         .map_err(err_response)?;
     let display_name = payload.display_name.trim().to_string();
     let model = payload.model.trim().to_string();
-    let endpoint = payload.endpoint.trim().trim_end_matches('/').to_string();
+    let (endpoint, _) = crate::cloud::validate_endpoint(&payload.endpoint).map_err(err_response)?;
     if display_name.is_empty() || model.is_empty() {
         return Err(err_response(WarkamError::Validation(
             "Display name and model are required.".into(),
@@ -284,11 +302,10 @@ pub async fn image_config_set(
         .api_key_env
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    if let Some(ref key) = payload.api_key {
-        if !key.trim().is_empty() {
-            set_image_key(&kernel.config.data_dir, Some(key.clone()));
-        }
-    }
+    let changed = read_image_store(&kernel.config.data_dir)
+        .backend
+        .is_none_or(|old| old.endpoint != endpoint);
+    let key = payload.api_key.filter(|v| !v.trim().is_empty());
     let store = ImageStoreFile {
         backend: Some(ImageBackendRecord {
             preset: payload.preset,
@@ -300,6 +317,9 @@ pub async fn image_config_set(
     };
     fs::create_dir_all(&kernel.config.data_dir).map_err(|e| err_response(e.into()))?;
     atomic_write_json(&image_store_path(&kernel.config.data_dir), &store).map_err(err_response)?;
+    if changed || key.is_some() {
+        set_image_key(&kernel.config.data_dir, key);
+    }
     let _ = kernel.audit.record(
         None,
         "api-images",
@@ -314,7 +334,7 @@ pub async fn image_config_delete(Extension(k): Extension<SharedKernel>) -> ApiRe
     let kernel = k.lock().await;
     let p = image_store_path(&kernel.config.data_dir);
     if p.exists() {
-        let _ = fs::remove_file(p);
+        fs::remove_file(p).map_err(|e| err_response(e.into()))?;
     }
     set_image_key(&kernel.config.data_dir, None);
     let _ = kernel
@@ -335,6 +355,10 @@ pub async fn image_clear_key(Extension(k): Extension<SharedKernel>) -> ApiResult
 #[derive(Debug, Deserialize)]
 pub struct ImageGeneratePayload {
     prompt: String,
+    #[serde(default)]
+    confirmed_endpoint: Option<String>,
+    #[serde(default)]
+    estimated_usd: Option<f64>,
     #[serde(default = "default_img_size")]
     size: String,
 }
@@ -361,11 +385,35 @@ pub async fn image_generate(
                 })),
             ));
         };
-        let allow_cloud = kernel.config.allow_cloud_inference && !kernel.config.offline_only;
+        let allow_cloud = crate::cloud::remote_allowed(&kernel);
         let adapter =
             ImageGenerationAdapter::new(rec, get_image_key(&kernel.config.data_dir), allow_cloud);
+        if !adapter.is_local() {
+            let estimate = payload.estimated_usd.unwrap_or_default();
+            if !allow_cloud
+                || !estimate.is_finite()
+                || estimate <= 0.0
+                || estimate > kernel.config.default_cost_limit_usd
+                || payload.confirmed_endpoint.as_deref() != Some(adapter.record.endpoint.as_str())
+            {
+                return Err(err_response(WarkamError::Unauthorized(
+                    "Confirm the remote endpoint and image cost within the task budget.".into(),
+                )));
+            }
+            kernel
+                .audit
+                .record(
+                    None,
+                    "api-images",
+                    "images.generate",
+                    "authorized",
+                    json!({ "estimated_usd": estimate }),
+                )
+                .map_err(err_response)?;
+        }
         (adapter, kernel.audit.clone())
     };
+    let _slot = heavy_slot()?;
     let out = adapter
         .generate(&payload.prompt, &payload.size)
         .await

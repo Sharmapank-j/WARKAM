@@ -136,7 +136,7 @@ impl ImageGenerationAdapter {
         }
         if let Some(ref var) = self.record.api_key_env {
             let trimmed = var.trim();
-            if !trimmed.is_empty() {
+            if crate::adapters::trusted_key(&self.record.endpoint, trimmed) {
                 if let Ok(val) = std::env::var(trimmed) {
                     if !val.trim().is_empty() {
                         return (Some(val), "env");
@@ -186,7 +186,7 @@ impl ImageGenerationAdapter {
                 msg = msg.replace(tok, "[REDACTED]");
             }
             if msg.len() > 260 {
-                msg.truncate(260);
+                msg = msg.chars().take(260).collect();
                 msg.push('…');
             }
             return Err(WarkamError::InferenceError {

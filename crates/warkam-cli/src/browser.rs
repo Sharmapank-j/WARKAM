@@ -1384,11 +1384,11 @@ pub async fn agent_step(
             .clone()
             .filter(|s| !s.trim().is_empty() && s != "auto")
             .or_else(|| kernel.config.preferred_provider.clone());
-        let cloud_allowed = kernel.config.allow_cloud_inference && !kernel.config.offline_only;
+        // Page snapshots can contain personal information. Keep control local.
         let ctx = RoutingContext {
-            require_local_only: !cloud_allowed,
-            require_privacy: kernel.config.privacy_strict,
-            cost_limit_usd: if cloud_allowed { 1.0 } else { 0.0 },
+            require_local_only: true,
+            require_privacy: true,
+            cost_limit_usd: 0.0,
             preferred_provider: preferred,
             required_capability: ModelCapabilityKind::Language,
             ..RoutingContext::default()

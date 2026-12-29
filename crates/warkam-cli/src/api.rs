@@ -41,6 +41,7 @@ pub(crate) fn err_response(err: WarkamError) -> (StatusCode, Json<Value>) {
     let status = match &err {
         WarkamError::Validation(_) => StatusCode::BAD_REQUEST,
         WarkamError::NotFound(_) => StatusCode::NOT_FOUND,
+        WarkamError::BudgetExhausted(_) => StatusCode::UNPROCESSABLE_ENTITY,
         WarkamError::Unauthorized(_)
         | WarkamError::PolicyViolation(_)
         | WarkamError::ProtectedBoundary(_) => StatusCode::FORBIDDEN,
@@ -434,8 +435,37 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         .layer(middleware::from_fn(security_headers_middleware))
 }
 
+fn same_origin(req: &Request) -> bool {
+    let headers = req.headers();
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    if host.contains('@') || !matches!(authority.host(), "localhost" | "127.0.0.1" | "[::1]") {
+        return false;
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        if origin.as_bytes() != format!("http://{host}").as_bytes() {
+            return false;
+        }
+    }
+    headers
+        .get("sec-fetch-site")
+        .is_none_or(|v| v == "same-origin" || v == "none")
+}
+
 async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let api = req.uri().path().starts_with("/api/");
+    if api && !same_origin(&req) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let mut resp = next.run(req).await;
+    if api {
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     let headers = resp.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,

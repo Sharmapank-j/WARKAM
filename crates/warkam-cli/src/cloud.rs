@@ -21,8 +21,6 @@ const STORE_FILENAME: &str = "cloud_providers.json";
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct CloudStoreFile {
     #[serde(default)]
-    allow_cloud: bool,
-    #[serde(default)]
     providers: Vec<CloudProviderRecord>,
 }
 
@@ -105,11 +103,7 @@ fn build_adapter(
 /// Synchronizes persisted non-secret cloud profiles and current RAM session keys into a kernel gateway.
 pub fn sync_into_kernel(kernel: &mut WarkamKernel) {
     let store = read_store(&kernel.config.data_dir);
-    if store.allow_cloud {
-        kernel.config.allow_cloud_inference = true;
-        kernel.config.offline_only = false;
-    }
-    let allow_remote = kernel.config.allow_cloud_inference && !kernel.config.offline_only;
+    let allow_remote = remote_allowed(kernel);
     let existing: Vec<String> = kernel
         .gateway
         .list_providers()
@@ -160,9 +154,18 @@ fn public_provider_json(data_dir: &FsPath, rec: &CloudProviderRecord, allow_remo
     })
 }
 
+pub(crate) fn remote_allowed(kernel: &WarkamKernel) -> bool {
+    let cfg = &kernel.config;
+    cfg.allow_cloud_inference
+        && !cfg.offline_only
+        && !cfg.privacy_strict
+        && cfg.default_cost_limit_usd.is_finite()
+        && cfg.default_cost_limit_usd > 0.0
+}
+
 fn state_json(kernel: &WarkamKernel) -> Value {
     let store = read_store(&kernel.config.data_dir);
-    let allow_remote = kernel.config.allow_cloud_inference && !kernel.config.offline_only;
+    let allow_remote = remote_allowed(kernel);
     let providers: Vec<Value> = store
         .providers
         .iter()
@@ -170,11 +173,12 @@ fn state_json(kernel: &WarkamKernel) -> Value {
         .collect();
     json!({
         "allow_cloud": allow_remote,
+        "cost_limit_usd": kernel.config.default_cost_limit_usd,
         "offline_only": kernel.config.offline_only,
         "privacy_strict": kernel.config.privacy_strict,
         "providers": providers,
         "presets": default_cloud_presets(),
-        "key_storage_notice": "API keys are never written to disk, Git, or logs. Keys entered here stay only in server RAM until cleared or restarted; use environment variable names for persistent local setup.",
+        "key_storage_notice": "API keys are never written to disk, Git, or logs. Keys entered here stay only in server RAM until cleared or restarted. Environment keys work only with the matching built-in provider URL.",
     })
 }
 
@@ -186,6 +190,8 @@ pub async fn list(Extension(k): Extension<SharedKernel>) -> ApiResult {
 #[derive(Debug, Deserialize)]
 pub struct PolicyPayload {
     allow_cloud: bool,
+    #[serde(default)]
+    cost_limit_usd: f64,
 }
 
 pub async fn set_policy(
@@ -197,23 +203,27 @@ pub async fn set_policy(
         .emergency_stop
         .check("update cloud policy")
         .map_err(err_response)?;
-    let mut store = read_store(&kernel.config.data_dir);
-    store.allow_cloud = payload.allow_cloud;
-    write_store(&kernel.config.data_dir, &store).map_err(err_response)?;
+    let limit = payload.cost_limit_usd;
+    if payload.allow_cloud && (kernel.config.privacy_strict || !limit.is_finite() || limit <= 0.0) {
+        return Err(err_response(WarkamError::Validation(
+            "Cloud access requires a positive task budget and standard privacy mode.".into(),
+        )));
+    }
+    kernel
+        .audit
+        .record(
+            None,
+            "api-models",
+            "cloud.policy",
+            "requested",
+            json!({ "allow_cloud": payload.allow_cloud, "cost_limit_usd": limit }),
+        )
+        .map_err(err_response)?;
+    // Session only. A previous opt-in must not override a new offline launch.
     kernel.config.allow_cloud_inference = payload.allow_cloud;
     kernel.config.offline_only = !payload.allow_cloud;
+    kernel.config.default_cost_limit_usd = if payload.allow_cloud { limit } else { 0.0 };
     sync_into_kernel(&mut kernel);
-    let _ = kernel.audit.record(
-        None,
-        "api-models",
-        "cloud.policy",
-        if payload.allow_cloud {
-            "enabled"
-        } else {
-            "disabled"
-        },
-        json!({ "allow_cloud": payload.allow_cloud }),
-    );
     Ok((StatusCode::OK, Json(state_json(&kernel))))
 }
 
@@ -244,9 +254,14 @@ fn default_true() -> bool {
     true
 }
 
-fn validate_endpoint(endpoint: &str) -> Result<(String, bool)> {
+pub(crate) fn validate_endpoint(endpoint: &str) -> Result<(String, bool)> {
     let trimmed = endpoint.trim().trim_end_matches('/').to_string();
     let (_, _, _, is_local) = parse_http_url(&trimmed)?;
+    if (!is_local && !trimmed.starts_with("https://")) || trimmed.contains(['?', '#', '\\']) {
+        return Err(WarkamError::Validation(
+            "Use HTTPS for remote providers. Omit queries, fragments and backslashes.".into(),
+        ));
+    }
     Ok((trimmed, is_local))
 }
 
@@ -312,21 +327,21 @@ pub async fn upsert(
         enabled: payload.enabled,
     };
 
-    // Only update session key when explicitly provided; keep existing RAM key on metadata edits.
-    if let Some(key_input) = payload.api_key {
-        let trimmed = key_input.trim();
-        if !trimmed.is_empty() {
-            set_session_key(&kernel.config.data_dir, &id, Some(trimmed.to_string()));
-        }
-    }
-
     let mut store = read_store(&kernel.config.data_dir);
+    let changed = store
+        .providers
+        .iter()
+        .any(|p| p.id == id && (p.endpoint != rec.endpoint || p.protocol != rec.protocol));
     if let Some(slot) = store.providers.iter_mut().find(|p| p.id == id) {
         *slot = rec.clone();
     } else {
         store.providers.push(rec.clone());
     }
     write_store(&kernel.config.data_dir, &store).map_err(err_response)?;
+    let key = payload.api_key.filter(|v| !v.trim().is_empty());
+    if changed || key.is_some() {
+        set_session_key(&kernel.config.data_dir, &id, key);
+    }
     sync_into_kernel(&mut kernel);
 
     let _ = kernel.audit.record(
@@ -434,7 +449,7 @@ fn resolve_draft_adapter(
     require_model: bool,
 ) -> Result<CloudProviderAdapter> {
     let store = read_store(&kernel.config.data_dir);
-    let allow_remote = kernel.config.allow_cloud_inference && !kernel.config.offline_only;
+    let allow_remote = remote_allowed(kernel);
     if let Some(raw_id) = payload
         .id
         .as_deref()
@@ -496,7 +511,13 @@ pub async fn test_connection(
             .emergency_stop
             .check("test cloud connection")
             .map_err(err_response)?;
-        resolve_draft_adapter(&kernel, payload, true).map_err(err_response)?
+        let adapter = resolve_draft_adapter(&kernel, payload, true).map_err(err_response)?;
+        if !adapter.is_local() && (!remote_allowed(&kernel) || kernel.config.default_cost_limit_usd < 0.002) {
+            return Err(err_response(WarkamError::BudgetExhausted(
+                "Enable cloud and allow at least $0.002 for the test.".into(),
+            )));
+        }
+        adapter
     };
     let req = InferenceRequest {
         objective: "Connection test".into(),
@@ -507,9 +528,8 @@ pub async fn test_connection(
         temperature: 0.0,
         ..InferenceRequest::default()
     };
-    // Explicit user-initiated connection test honors emergency_stop above and bypasses Auto routing block.
     let resp = adapter
-        .infer_with_policy(&req, true)
+        .infer_with_policy(&req, false)
         .await
         .map_err(err_response)?;
     let preview: String = resp.output_text.trim().chars().take(120).collect();
@@ -537,6 +557,6 @@ pub async fn list_remote_models(
             .map_err(err_response)?;
         resolve_draft_adapter(&kernel, payload, false).map_err(err_response)?
     };
-    let models = adapter.list_models(true).await.map_err(err_response)?;
+    let models = adapter.list_models(false).await.map_err(err_response)?;
     Ok((StatusCode::OK, Json(json!({ "models": models }))))
 }

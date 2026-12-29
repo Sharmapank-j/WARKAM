@@ -389,6 +389,11 @@ export function ChatView({
     const isImgGen = images.length === 0 && isImageGenerationRequest(rawText);
     const rasterReady = Boolean(imageCfgQuery.data?.backend?.available);
 
+    const backend = imageCfgQuery.data?.backend;
+    const remoteImage = isImgGen && rasterReady && backend && !backend.is_local;
+    const estimate = remoteImage ? Number(window.prompt(`Send this prompt to ${backend.endpoint}? Enter the estimated price in USD for one image. Cancel to stay local.`)) : 0;
+    if (remoteImage && (!Number.isFinite(estimate) || estimate <= 0)) return;
+
     const userId = `u_${Date.now()}`;
     const assistantId = `a_${Date.now()}`;
     addTurn({
@@ -413,7 +418,7 @@ export function ChatView({
 
     if (isImgGen && rasterReady) {
       void warkamApi
-        .generateImage({ prompt: rawText, size: "512x512" })
+        .generateImage({ prompt: rawText, size: "512x512", estimated_usd: estimate, confirmed_endpoint: backend?.endpoint })
         .then((img) => {
           if (useWarkamStore.getState().attachments === attachments) clearAttachments();
           replaceTurn(assistantId, {
@@ -486,8 +491,9 @@ export function ChatView({
     }
     const projectContextText = projectParts.length > 0 ? projectParts.join("\n\n") : undefined;
 
-    const crossChatsPayload = savedSessions
-      .filter((s) => s.id !== activeSessionId && s.turns.length > 0)
+    const shareChats = activeProject?.shareContext !== false && /\b(chats?|conversations?|sessions?)\b/i.test(rawText);
+    const crossChatsPayload = (shareChats ? savedSessions : [])
+      .filter((s) => (s.projectId ?? null) === (activeProject?.id ?? null) && s.id !== activeSessionId && s.turns.length > 0)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, 20)
       .map((s) => {

@@ -104,10 +104,18 @@ fn truncate_error_body(body: &str, secret: Option<&str>) -> String {
         cleaned = cleaned.replace(tok, "[REDACTED]");
     }
     if cleaned.len() > 300 {
-        cleaned.truncate(300);
+        cleaned = cleaned.chars().take(300).collect();
         cleaned.push('…');
     }
     cleaned
+}
+
+/// A user-supplied backend must never resolve arbitrary process variables.
+pub(crate) fn trusted_key(endpoint: &str, name: &str) -> bool {
+    !name.is_empty()
+        && default_cloud_presets().iter().any(|p| {
+            p.endpoint == endpoint.trim_end_matches('/') && p.default_api_key_env == name
+        })
 }
 
 /// Supported remote/cloud API wire protocols.
@@ -287,7 +295,7 @@ impl CloudProviderAdapter {
         }
         if let Some(ref var) = self.record.api_key_env {
             let trimmed = var.trim();
-            if !trimmed.is_empty() {
+            if trusted_key(&self.record.endpoint, trimmed) {
                 if let Ok(val) = std::env::var(trimmed) {
                     if !val.trim().is_empty() {
                         return (Some(val), "env");
@@ -324,11 +332,11 @@ impl CloudProviderAdapter {
         headers
     }
 
-    pub async fn list_models(&self, bypass_policy_for_test: bool) -> Result<Vec<String>> {
+    pub async fn list_models(&self, _test: bool) -> Result<Vec<String>> {
         let url = join_api_url(&self.record.endpoint, "models");
         let (key, _) = self.resolve_api_key();
         let headers = self.auth_headers(key.as_deref());
-        let offline = !bypass_policy_for_test && !self.allow_remote && !self.is_local();
+        let offline = !self.allow_remote && !self.is_local();
         let (status, body) =
             http_request_with_headers("GET", &url, None, &headers, offline, 15_000).await?;
         if status != 200 {
@@ -356,11 +364,11 @@ impl CloudProviderAdapter {
     pub async fn infer_with_policy(
         &self,
         req: &InferenceRequest,
-        bypass_policy_for_test: bool,
+        _test: bool,
     ) -> Result<InferenceResponse> {
         let start = Instant::now();
         let local = self.is_local();
-        let offline = !bypass_policy_for_test && !self.allow_remote && !local;
+        let offline = !self.allow_remote && !local;
         let (key, _) = self.resolve_api_key();
         let headers = self.auth_headers(key.as_deref());
         let system_text = build_system_message(req);
@@ -1820,5 +1828,21 @@ mod tests {
             Some("sk-super-secret-value")
         )
         .contains("sk-super-secret-value"));
+    }
+}
+
+#[cfg(test)]
+mod provider_boundaries {
+    use super::*;
+
+    #[test]
+    fn provider_keys_are_bound_to_the_exact_preset() {
+        let openai = "https://api.openai.com/v1";
+        assert!(trusted_key(openai, "OPENAI_API_KEY"));
+        assert!(!trusted_key(openai, "HOME"));
+        assert!(!trusted_key(openai, "ANTHROPIC_API_KEY"));
+        assert!(!trusted_key("http://localhost:8000/v1", "OPENAI_API_KEY"));
+        let message = format!("{}€", "x".repeat(299));
+        assert!(truncate_error_body(&message, None).ends_with('…'));
     }
 }

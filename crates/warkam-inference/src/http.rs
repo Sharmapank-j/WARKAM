@@ -130,13 +130,17 @@ impl TempBodyFile {
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
         let path = std::env::temp_dir().join(format!("warkam_body_{pid}_{nanos}_{seq}.json"));
-        std::fs::write(&path, content.as_bytes())?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        Ok(Self(path))
+        let mut file = options.open(&path)?;
+        let guard = Self(path);
+        std::io::Write::write_all(&mut file, content.as_bytes())?;
+        Ok(guard)
     }
 }
 
@@ -193,7 +197,7 @@ async fn https_request_via_curl(
     cfg.push_str("write-out = \"\\n%{http_code}\"\n");
 
     let mut cmd = tokio::process::Command::new(&curl_bin);
-    cmd.args(["--config", "-"])
+    cmd.args(["--disable", "--globoff", "--max-filesize", "33554432", "--config", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -96,6 +96,17 @@ def call(path, payload=None, expected=200, project="default"):
 
 
 def run_checks():
+    for key, value in [("Origin", "https://other.invalid"), ("Host", "other.invalid"),
+                       ("Sec-Fetch-Site", "cross-site"), ("Origin", "null")]:
+        try:
+            urlopen(Request(url + "/api/status", headers={key: value}), timeout=5)
+            raise AssertionError(f"accepted unexpected {key}")
+        except HTTPError as exc:
+            assert exc.code == 403
+    call("models/cloud/policy", {"allow_cloud": True}, 400)
+    call("models/cloud/policy", {"allow_cloud": True, "cost_limit_usd": -1}, 400)
+    assert not call("models/cloud")["allow_cloud"]
+    print("PASS same-origin API and zero spend")
     assert call("models/local")["models"] == ["first", "second", "wrong"]
     call("models/local", {"name": "absent"}, 404)
     assert call("models/local", {"name": "second"})["model"] == "second"
@@ -154,6 +165,8 @@ def run_checks():
     call("projects", {"name": "../other"}, 400)
     call("projects", {"name": "studio"})
     assert "studio" in call("projects")["names"]
+    call("models/cloud/policy", {"allow_cloud": True, "cost_limit_usd": 1}, 400, "studio")
+    call("browser/state", expected=403, project="studio")
     assert call("conversations", project="studio")["messages"] == []
     call("tasks", dict(req, session=session), 400, "studio")
     assert not call("status", project="studio")["memory_count"]

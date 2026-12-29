@@ -1591,8 +1591,11 @@ impl WarkamKernel {
 
         // Execute deterministic chat intent tools (cross-chat search, hardware/device telemetry,
         // profile read/update, memory save/search, workspace files, automation, CDP browse).
-        let chat_web_allowed =
-            request.mode != OperatingMode::Offline && !self.config.privacy_strict;
+        let instruction = crate::chat_tools::user_instruction(&request.objective);
+        let chat_web_allowed = request.web_research
+            && !instruction.is_empty()
+            && request.mode != OperatingMode::Offline
+            && !self.config.privacy_strict;
         let mut chat_tool_results: Vec<crate::chat_tools::ChatToolResult> = Vec::new();
         let mut chat_tool_outputs: Vec<Value> = Vec::new();
         if !casual_greeting {
@@ -1600,13 +1603,15 @@ impl WarkamKernel {
                 crate::chat_tools::detect_intent_tools(&task.objective, chat_web_allowed);
             let browse_cb = self.browse_callback.clone();
             for call in intent_calls {
+                control.check()?;
+                self.emergency_stop.check("chat intent")?;
                 self.emit(ExecutionEvent::new(
                     Some(task.id.clone()),
                     EventSeverity::Info,
                     EventKind::ToolInvoked,
                     "warkam-chat-tools",
                     format!("Executing chat tool '{}'", call.tool),
-                    json!({ "tool": call.tool, "args": call.args }),
+                    json!({ "tool": call.tool }),
                 ))?;
                 let res = Box::pin(crate::chat_tools::execute_chat_tool(
                     self,
@@ -1621,11 +1626,7 @@ impl WarkamKernel {
                 let guarded = PromptBoundaryGuard::wrap_untrusted(
                     &format!("chat-tool:{}", res.tool),
                     &format!("{} => {}", res.summary, clipped),
-                    if res.tool == "browser.browse" || res.tool == "web.search" {
-                        DataTrustLevel::ExternalUntrusted
-                    } else {
-                        DataTrustLevel::VerifiedEvidence
-                    },
+                    DataTrustLevel::ExternalUntrusted,
                 );
                 base_segments.push(ContextSegment {
                     layer: ContextLayer::ExternalEvidence,
@@ -1643,7 +1644,7 @@ impl WarkamKernel {
                     format!("tool:{}", res.tool),
                     format!("{}: {}", res.tool, res.summary),
                     summary_json.as_bytes(),
-                    if res.ok && res.tool != "browser.browse" && res.tool != "web.search" {
+                    if res.ok && res.tool == "hardware.telemetry" {
                         EpistemicStatus::VerifiedFact
                     } else {
                         EpistemicStatus::ProvisionalFinding
@@ -1679,13 +1680,11 @@ impl WarkamKernel {
         // cloud LLM inference) so an explicit per-message Globe toggle works on default local installs
         // while keeping `mode == Offline` and `privacy_strict` air-gapped.
         let mut web_search_note: Option<&'static str> = None;
-        if !casual_greeting
-            && request.web_research
-            && request.mode != OperatingMode::Offline
-            && !self.config.privacy_strict
-        {
-            let query = warkam_inference::build_search_query(&task.objective, &request.history);
-            let fallback = task.objective.trim();
+        if !casual_greeting && chat_web_allowed {
+            control.check()?;
+            self.emergency_stop.check("web research")?;
+            let query = warkam_inference::build_search_query(instruction, "");
+            let fallback = instruction;
             let provider =
                 warkam_inference::SearchProvider::parse_opt(request.search_provider.as_deref());
             match warkam_inference::search_web(
@@ -1801,7 +1800,7 @@ impl WarkamKernel {
         let mut tool_outputs = chat_tool_outputs;
         let mut safety_gate_passed = true;
         let mut blocked_reason: Option<String> = None;
-        let mut all_tools_ok = true;
+        let mut all_tools_ok = chat_tool_results.iter().all(|result| result.ok);
 
         for (idx, call) in effective_tools.iter().enumerate() {
             let node_id = format!("n_tool_{idx}");
@@ -2239,22 +2238,21 @@ impl WarkamKernel {
             .preferred_provider
             .clone()
             .or_else(|| self.config.preferred_provider.clone());
+        let remaining_usd = task.budget.max_cost_usd - task.budget.cost_usd_used;
         let cloud_allowed = self.config.allow_cloud_inference
             && !self.config.offline_only
+            && !self.config.privacy_strict
             && request.mode != OperatingMode::Offline
-            && (resolved_preferred_provider
+            && remaining_usd.is_finite()
+            && remaining_usd > 0.0
+            && resolved_preferred_provider
                 .as_deref()
-                .is_some_and(|id| id.starts_with("cloud:") || id == "openai-compat")
-                || self.config.default_cost_limit_usd > 0.0);
+                .is_some_and(|id| id.starts_with("cloud:") || id == "openai-compat");
         let routing_ctx = RoutingContext {
             preferred_tier,
             require_local_only: !cloud_allowed,
             require_privacy: self.config.privacy_strict,
-            cost_limit_usd: if cloud_allowed {
-                task.budget.max_cost_usd.max(1.0)
-            } else {
-                task.budget.max_cost_usd
-            },
+            cost_limit_usd: if cloud_allowed { remaining_usd } else { 0.0 },
             available_vram_mb: snapshot.free_vram_mb,
             preferred_provider: resolved_preferred_provider.clone(),
             required_capability: if task.relevant_disciplines.len() > 1 {
@@ -2600,7 +2598,7 @@ impl WarkamKernel {
                         }),
                     ))?;
                     // Bounded single auto-repair pass when inference budget permits.
-                    if task.budget.inference_calls_used < task.budget.max_inference_calls {
+                    if local && task.budget.inference_calls_used < task.budget.max_inference_calls {
                         let mut repair_req = infer_req.clone();
                         repair_req.generation.preview = None;
                         repair_req.temperature = if first_check.repetition_detected {
@@ -2614,6 +2612,22 @@ impl WarkamKernel {
                             first_check.warnings.join("\n- ")
                         );
                         if repair_req.prompt.len() <= effective_context_budget {
+                            let mut ctx = PreModelHookContext {
+                                task_id: task.id.clone(),
+                                provider_hint: Some(output.0.selected_provider_id.clone()),
+                                prompt: repair_req.prompt,
+                                offline_only: true,
+                            };
+                            if let HookDecision::Deny(reason) = self.hooks.run_pre_model(&mut ctx) {
+                                return Err(WarkamError::PolicyViolation(reason));
+                            }
+                            if ctx.prompt.len() > effective_context_budget {
+                                return Err(WarkamError::BudgetExhausted("Repair too large".into()));
+                            }
+                            self.emergency_stop.check("repair")?;
+                            control.check()?;
+                            repair_req.prompt = ctx.prompt;
+                            CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
                             self.record_call(&mut task, "CodeRepair", &route.selected_model)?;
                             if let Ok(repaired) =
                                 self.gateway.infer_routed(&routing_ctx, &repair_req).await
@@ -2690,65 +2704,12 @@ impl WarkamKernel {
                     .unwrap_or_else(|| WarkamError::EmergencyStop("Stopped".into())));
             }
         };
-        // Bounded LLM `<tool_call>` follow-up hop (max 3 tool calls) for agentic local/cloud models.
-        if !response.is_deterministic && !casual_greeting && !stop.is_active() {
-            let requested_calls = crate::chat_tools::parse_tool_calls(&response.output_text);
-            if !requested_calls.is_empty() {
-                let browse_cb = self.browse_callback.clone();
-                let mut results_block = Vec::new();
-                for call in requested_calls {
-                    self.emit(ExecutionEvent::new(
-                        Some(task.id.clone()),
-                        EventSeverity::Info,
-                        EventKind::ToolInvoked,
-                        "warkam-chat-tools",
-                        format!("Agent invoked tool '{}'", call.tool),
-                        json!({ "tool": call.tool, "args": call.args }),
-                    ))?;
-                    let res = Box::pin(crate::chat_tools::execute_chat_tool(
-                        self,
-                        &request,
-                        &call,
-                        chat_web_allowed,
-                        browse_cb.as_ref(),
-                    ))
-                    .await;
-                    let data_str: String = serde_json::to_string(&res.data)
-                        .unwrap_or_default()
-                        .chars()
-                        .take(2400)
-                        .collect();
-                    results_block.push(format!(
-                        "<tool_result tool=\"{}\" ok=\"{}\">{} | {}</tool_result>",
-                        res.tool, res.ok, res.summary, data_str
-                    ));
-                    tool_outputs.push(json!({
-                        "tool": res.tool,
-                        "ok": res.ok,
-                        "summary": res.summary,
-                        "data": res.data,
-                    }));
-                    chat_tool_results.push(res);
-                }
-                if task.budget.inference_calls_used < task.budget.max_inference_calls {
-                    let mut followup_req = infer_req.clone();
-                    followup_req.generation.preview = None;
-                    followup_req.prompt = format!(
-                        "{}\n\nVerified tool results:\n{}\n\nAnswer the user concisely and accurately using ONLY these verified tool results. Do not emit another <tool_call>.",
-                        task.objective,
-                        results_block.join("\n")
-                    );
-                    self.record_call(&mut task, "ToolSynthesis", &decision.selected_model)?;
-                    if let Ok((_, final_resp)) =
-                        self.gateway.infer_routed(&routing_ctx, &followup_req).await
-                    {
-                        response = final_resp;
-                    }
-                }
-            }
-            let cleaned_text = crate::chat_tools::strip_tool_call_tags(&response.output_text);
-            if !cleaned_text.is_empty() {
-                response.output_text = cleaned_text;
+        // Model output is data. Only the user intent pass may authorize a tool.
+        if !is_code_task && response.output_text.contains("<tool_call>") {
+            response.output_text = crate::chat_tools::strip_tool_call_tags(&response.output_text);
+            if response.output_text.is_empty() {
+                response.output_text = "No additional tool ran. Request the action directly.".into();
+                all_tools_ok = false;
             }
         }
         // When deterministic fallback runs after real tools executed, surface exact verified outputs.

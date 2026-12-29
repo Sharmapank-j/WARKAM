@@ -75,11 +75,10 @@ impl Projects {
         cfg.allow_privileged_actions = false;
         cfg.allow_cloud_inference = false;
         cfg.offline_only = true;
+        cfg.privacy_strict = true;
+        cfg.default_cost_limit_usd = 0.0;
         let mut kernel =
             WarkamKernel::with_stop(cfg, Default::default(), self.stop.clone()).await?;
-        kernel.browse_callback = Some(Arc::new(|url, scroll| {
-            Box::pin(crate::browser::browse_for_chat(url, scroll))
-        }));
         crate::cloud::sync_into_kernel(&mut kernel);
         let live = Live::new(&kernel);
         let shared = (Arc::new(Mutex::new(kernel)), live);
@@ -122,6 +121,10 @@ pub async fn scope(State(projects): State<Projects>, mut req: Request, next: Nex
         }
     }
     let name = header.or(query_name).unwrap_or("default");
+    // The host browser session is global. Never expose it to a named project.
+    if name != "default" && req.uri().path().starts_with("/api/browser/") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     match projects.select(name).await {
         Ok((kernel, live)) => {
             req.extensions_mut().insert(live);

@@ -45,7 +45,9 @@ export function StudioView() {
   const [imgSize, setImgSize] = useState("512x512");
   const imgCfgQuery = useQuery({ queryKey: ["image-config"], queryFn: warkamApi.imageConfig });
   const imgGenMut = useMutation({
-    mutationFn: () => warkamApi.generateImage({ prompt: imgPrompt.trim(), size: imgSize }),
+    mutationFn: (estimated_usd: number) => warkamApi.generateImage({
+      prompt: imgPrompt.trim(), size: imgSize, estimated_usd, confirmed_endpoint: imgCfgQuery.data?.backend?.endpoint,
+    }),
   });
   const ingestMut = useMutation({
     mutationFn: async (file: File) => {
@@ -395,8 +397,14 @@ export function StudioView() {
                 <Button
                   size="sm"
                   variant="default"
-                  disabled={!imgPrompt.trim() || imgGenMut.isPending}
-                  onClick={() => imgGenMut.mutate()}
+                  disabled={!imgPrompt.trim() || imgGenMut.isPending || !imgCfgQuery.data?.backend?.available}
+                  onClick={() => {
+                    const backend = imgCfgQuery.data?.backend;
+                    if (!backend?.available) return;
+                    if (backend.is_local) return imgGenMut.mutate(0);
+                    const estimate = Number(window.prompt("Send to " + backend.endpoint + "? Enter estimated price in USD for one image."));
+                    if (Number.isFinite(estimate) && estimate > 0) imgGenMut.mutate(estimate);
+                  }}
                   className="h-9"
                 >
                   {imgGenMut.isPending ? "Generating…" : "Generate"}

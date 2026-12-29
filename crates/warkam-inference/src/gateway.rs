@@ -311,6 +311,15 @@ impl IntelligentInferenceRouter {
             if ctx.require_privacy && !p.privacy_preserving {
                 continue;
             }
+            if !p.local
+                && (ctx.preferred_provider.as_deref() != Some(p.id.as_str())
+                    || !ctx.cost_limit_usd.is_finite()
+                    || ctx.cost_limit_usd <= 0.0
+                    || !p.cost_per_1k_tokens_usd.is_finite()
+                    || p.cost_per_1k_tokens_usd <= 0.0)
+            {
+                continue;
+            }
             if p.cost_per_1k_tokens_usd > 0.0 && ctx.cost_limit_usd <= 0.0 {
                 continue;
             }
@@ -481,6 +490,21 @@ impl UniversalModelGateway {
             .ok_or_else(|| {
                 WarkamError::NotFound(format!("provider {}", decision.selected_provider_id))
             })?;
+        let descriptor = adapter.descriptor();
+        if !descriptor.local {
+            // Conservative byte-based estimate with a minimum charge of one block.
+            // Provider rates are estimates, not a billing guarantee.
+            let bytes = req.prompt.len()
+                + req.system_prefix.as_ref().map_or(0, String::len)
+                + req.messages.iter().map(|m| m.content.len()).sum::<usize>();
+            let blocks = (bytes + req.max_tokens as usize).div_ceil(1000).max(1);
+            let estimate = blocks as f64 * descriptor.cost_per_1k_tokens_usd;
+            if !estimate.is_finite() || estimate > ctx.cost_limit_usd {
+                return Err(WarkamError::BudgetExhausted(
+                    "Remote estimate exceeds the remaining task budget".into(),
+                ));
+            }
+        }
         if !req.generation.images().is_empty() {
             let desc = adapter.descriptor();
             let allowed = decision.selected_provider_id == "ollama-local"
@@ -683,6 +707,25 @@ mod tests {
                 .as_deref(),
             Some("ollama-local")
         );
+        let mut remote = ollama.clone();
+        remote.local = false;
+        remote.id = "cloud:test".into();
+        remote.cost_per_1k_tokens_usd = 0.002;
+        let mut ctx = RoutingContext {
+            require_local_only: false,
+            require_privacy: false,
+            preferred_provider: Some(remote.id.clone()),
+            ..d_ctx.clone()
+        };
+        let providers = &[remote];
+        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            ctx.cost_limit_usd = invalid;
+            assert!(router.route(providers, &ctx).is_err());
+        }
+        ctx.cost_limit_usd = 0.01;
+        assert!(router.route(providers, &ctx).is_ok());
+        ctx.preferred_provider = Some("ollama-local".into());
+        assert!(router.route(providers, &ctx).is_err());
         let n_ctx = RoutingContext {
             preferred_tier: ModelTier::SmallLocal,
             ..d_ctx

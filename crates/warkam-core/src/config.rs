@@ -169,6 +169,13 @@ impl WarkamConfig {
                 self.openai_compat_model = Some(trimmed.to_string());
             }
         }
+        if let Ok(raw) = std::env::var("WARKAM_TASK_BUDGET_USD") {
+            self.default_cost_limit_usd = raw
+                .parse::<f64>()
+                .ok()
+                .filter(|amount| amount.is_finite() && *amount > 0.0)
+                .unwrap_or(0.0);
+        }
         if let Ok(flag) = std::env::var("WARKAM_ALLOW_CLOUD") {
             let lower = flag.trim().to_ascii_lowercase();
             if matches!(lower.as_str(), "1" | "true" | "yes") {
