@@ -19,6 +19,9 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp) / "WARKAM"
     shutil.copytree("web/dist", root / "web")
     shutil.copy2(Path("target/release") / binary, root / binary)
+    for doc in ["README.md", "SECURITY.md", "CHANGELOG.md", "LICENSE"]:
+        if Path(doc).is_file():
+            shutil.copy2(doc, root / doc)
     if windows:
         script = r"""@echo off
 cd /d "%~dp0"
@@ -37,8 +40,8 @@ exec ./warkam --data-dir "$HOME/.local/share/warkam" serve --bind 127.0.0.1:8787
     (root / launcher).chmod(0o755)
     (root / "README.txt").write_text(
         f"Extract the entire folder and run {launcher}. Keep the console open. Stop with Ctrl+C.\n"
-        "This is an unsigned local build. Use a private device. The loopback API has no account login.\n"
-        "Ollama or PocketNPU and weights must be installed separately.\n")
+        "This is an unsigned local build. Use a private device. See SECURITY.md to enable WARKAM_API_TOKEN.\n"
+        "Local neural inference requires a separate engine and compatible model weights.\n")
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for file in sorted(root.rglob("*")):
             if file.is_file():
@@ -67,6 +70,8 @@ exec ./warkam --data-dir "$HOME/.local/share/warkam" serve --bind 127.0.0.1:8787
                     break
                 except OSError:
                     time.sleep(.1)
+            else:
+                raise RuntimeError("Packaged backend did not become healthy")
             with urlopen("http://" + addr + "/", timeout=5) as r:
                 assert b'id="root"' in r.read()
             print("PASS extracted native runtime and UI", archive)

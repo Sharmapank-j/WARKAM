@@ -27,3 +27,7 @@ cargo run -p warkam-cli -- demo
 ```
 
 Document significant architectural choices as ADRs under `docs/adr/`.
+
+## Publishing a prerelease
+
+Prepare the version, release notes and releases/prerelease.txt on develop. Run python3 scripts/verify_release.py, then promote the tested tree through a pull request. To authorize publication, use the exact squash title `chore: release WARKAM vX.Y.Z-beta.N` with the matching version. Other squash titles do not publish. The release job waits for checks on the same main commit, verifies assets and refuses to replace existing tags. Manual dispatch only builds artifacts. A matching tag push also runs the release pipeline.

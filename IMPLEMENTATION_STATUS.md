@@ -1,6 +1,10 @@
-# Implementation Status (v0.1.0)
+# Implementation Status (v0.2.0-beta.1)
 
-## v0.2 foundation · Unreleased
+## v0.2.0-beta.1
+
+The beta builds the 13 Rust crates, web client, Android shell and portable desktop packages. Release validation checks the version in each manifest, inspects each archive, verifies APK signatures and hashes every package. Real-model quality, physical device behavior and production signing remain open.
+
+## Runtime foundations
 
 Experimental · The kernel uses task phrasing and image presence to automatically select up to four built-in [skills](skills/README.md) per task. Ordered guidance shares the existing synthesis call and any eligible reviewer slots. The deterministic provider skips guidance.
 
@@ -17,7 +21,7 @@ Experimental · PR #25 adds a pure-Rust `wasmi` `0.42.1` WASM sandbox (`POST /ap
 The Observer allocates up to two sequential specialist reviews for eligible requests. A task with a one-call limit skips optional reviews. The project-scoped trace shows the latest 100 recorded events and task counters. Status is experimental pending independent review. See [the Antigravity handoff](docs/development/ANTIGRAVITY_V0_2.md).
 
 
-## Unreleased integration branch
+## Integrated components
 
 Named projects use separate task, memory, knowledge, audit and workspace directories under the data directory. The default HTTP workspace is now data-dir/workspace. The CLI retains its own workspace settings. Saved conversations are reconstructed from task sessions. Human reviews are advisory and tied to an existing proof. Local GGUF uses an installed PocketNPU CLI.
 

@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-capabilities"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "base64",
  "chrono",
@@ -1550,7 +1550,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-cli"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "axum",
  "base64",
@@ -1581,7 +1581,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-cognition"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "chrono",
  "hex",
@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-core"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1611,7 +1611,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-environment"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-evolution"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "chrono",
  "serde",
@@ -1634,7 +1634,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-inference"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-kernel"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-knowledge"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-observer"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "chrono",
  "hex",
@@ -1702,7 +1702,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-resources"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "chrono",
  "serde",
@@ -1712,7 +1712,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-security"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "chrono",
  "hex",
@@ -1725,7 +1725,7 @@ dependencies = [
 
 [[package]]
 name = "warkam-state"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "chrono",
  "hex",

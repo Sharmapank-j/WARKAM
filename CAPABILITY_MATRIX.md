@@ -1,6 +1,10 @@
-# Capability Matrix (v0.1.0)
+# Capability Matrix (v0.2.0-beta.1)
 
-## v0.2 foundation · Unreleased
+## v0.2.0-beta.1
+
+The skill router includes 50 on-demand guides and multilingual matching. Research uses per-message consent. Named backend projects enforce strict privacy and cannot control the shared browser. Browser-side project folders are organizational. API authentication is optional. Estimated spending checks do not enforce provider billing.
+
+## Runtime foundations
 
 Experimental · [50 task-scoped model guides](skills/README.md) are available from Chat, `warkam skills` and `GET /api/skills`. Matching guides are applied automatically to eligible model requests. The task response lists applied guide names in `inference_config.applied_skills` when present. They share the existing model and permission boundaries. Native tool counts are unchanged.
 
@@ -15,7 +19,7 @@ Experimental · The task trace exposes running and team_active flags. Live strea
 Experimental · POST /api/tasks accepts an optional positive max_inference_calls up to the runtime ceiling. GET /api/tasks/{id}/trace returns schema version 1 with state, budget, plan and event metadata in reverse journal order. Legacy records can lack a plan. The UI exposes 1, 2, 3 or default calls per task.
 
 
-## Unreleased integration branch
+## Integrated components
 
 Experimental features include saved sessions, distinct Ollama reviewer pairs, GGUF file selection, preference learning from explicit output formats, and an append-only review log. Specialist slots run sequentially on eligible local Ollama tasks. No credentials are verified.
 

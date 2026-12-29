@@ -14,7 +14,7 @@
   <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/security.yml"><img alt="Security" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/security.yml/badge.svg" /></a>
   <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/docs.yml"><img alt="Docs" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/docs.yml/badge.svg" /></a>
   <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/release.yml"><img alt="Release" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/release.yml/badge.svg" /></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-v0.1.0-A5BAFF?style=flat" />
+  <img alt="Version" src="https://img.shields.io/badge/version-v0.2.0--beta.1-A5BAFF?style=flat" />
   <img alt="Rust" src="https://img.shields.io/badge/rust-1.82%2B-orange?style=flat" />
   <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-73CBA0?style=flat" />
 </p>
@@ -23,14 +23,20 @@
 
 WARKAM is an independent, Rust-first, observer-governed, resource-adaptive, multidisciplinary, self-learning, and controlled self-evolving intelligence and action runtime. It is **not** merely a chatbot, coding agent, personal assistant, multi-agent framework, or workflow automation tool — those emerge as capabilities of one unified kernel.
 
-- **Generation / Version:** `V1` · currently **`v0.1.0`** (target mature release: **`v1.0.0`**, same core architecture progressively refined)
+- **Generation / Version:** `V1` · currently **`v0.2.0-beta.1`** (target mature release: **`v1.0.0`**, same core architecture progressively refined)
 - **Architecture:** 13-crate acyclic pure-Rust modular monolith (`unsafe_code = "forbid"`, zero C/C++ build dependencies in core crates)
 - **Web Workspace:** React 18 + TypeScript + Vite + Tailwind CSS + Radix/shadcn + Zustand + TanStack Query + lazy Monaco & `xterm.js` (18 views, 3 adaptive layouts)
 - **Deployment Default:** Local-first, offline-safe, `$0.00` paid cloud spend by default
 
 ---
 
-## Live answers and images · v0.2 preview
+## Start with v0.2.0-beta.1
+
+Choose the [package for your platform](releases/v0.2.0-beta.1.md). Back up your local data first. Desktop ZIP files contain a portable launcher. For Android ARM64, choose the engines APK for built-in llama.cpp and PocketNPU. Both APKs are debug-signed. Model weights are separate.
+
+In Chat, skills are automatic by default. To inspect what ran, select the skill names below a response. Use the Skills menu for manual selection or to switch guidance off. The [routing regression](BENCHMARKS.md) covers English, Hindi and Hinglish prompts.
+
+## Live answers and images
 
 In **Models**, choose an installed local Ollama model and select **Load and test**. Check for **Text + images**. In Chat, attach or paste up to three images, or use **Attach frame** on a supported camera or screen preview. Review the thumbnails before sending. The app resizes images and sends them to the local model for this turn. Reattach an image to ask about it again. Text and answers can remain in project history.
 
@@ -38,33 +44,34 @@ Chat shows draft text as local Ollama, llama.cpp or the PocketNPU CLI produces i
 
 ## Releases & App Packages
 
-Automated builds run on every `v*.*.*` tag via [`.github/workflows/release.yml`](.github/workflows/release.yml) and publish checksum-verified packages to [GitHub Releases](https://github.com/Sharmapank-j/WARKAM/releases):
+An intentional prerelease promotion or matching version tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to validate and publish packages with checksums to [GitHub Releases](https://github.com/Sharmapank-j/WARKAM/releases):
 
 | Platform / Package | Artifact | Contents | Status |
 | --- | --- | --- | --- |
-| **Linux (x86_64)** | `warkam-<tag>-x86_64-unknown-linux-gnu.tar.gz` | `warkam` CLI + Axum HTTP server + built React/TS SPA (`web/dist/`) | Automated on tag |
-| **Windows (x86_64)** | `warkam-<tag>-x86_64-pc-windows-msvc.zip` | `warkam.exe` CLI + Axum HTTP server + built React/TS SPA (`web/dist/`) | Automated on tag |
-| **macOS (Apple Silicon)** | `warkam-<tag>-aarch64-apple-darwin.tar.gz` | `warkam` CLI + Axum HTTP server + built React/TS SPA (`web/dist/`) | Automated on tag |
-| **Web SPA Bundle Only** | `warkam-<tag>-web-dist.tar.gz` | Static `web/dist/` bundle | Automated on tag |
-| **Checksums** | `SHA256SUMS.txt` | SHA-256 digests for all release archives | Automated on tag |
+| **Linux (x86_64)** | `warkam-<tag>-x86_64-unknown-linux-gnu.zip` | `warkam` CLI + Axum HTTP server + built React/TS SPA (`web/dist/`) | Automated |
+| **Windows (x86_64)** | `warkam-<tag>-x86_64-pc-windows-msvc.zip` | `warkam.exe` CLI + Axum HTTP server + built React/TS SPA (`web/dist/`) | Automated |
+| **macOS (Apple Silicon)** | `warkam-<tag>-aarch64-apple-darwin.zip` | `warkam` CLI + Axum HTTP server + built React/TS SPA (`web/dist/`) | Automated |
+| **Web SPA Bundle Only** | `warkam-<tag>-web-dist.tar.gz` | Static `web/dist/` bundle | Automated |
+| **Checksums** | `SHA256SUMS.txt` | SHA-256 digests for all release archives | Automated |
 | **Desktop Shell (Tauri 2)** | `desktop/src-tauri/` | Config scaffold pointing to `../../web/dist` (excluded from root workspace) | `interface-only` (no installers yet) |
 | **Android App (ARM64 APK)** | `warkam-<tag>-android-arm64-debug.apk` | Kotlin/Compose app ([`android/`](android/README.md)) + embedded `libwarkam_server.so` + `web/dist/` | `experimental` (debug-signed, automated in CI) |
-| **Android Binary (Termux/ADB)** | `warkam-<tag>-aarch64-linux-android.tar.gz` | Standalone ARM64 CLI + Axum server + `web/dist/` | Automated on tag |
+| **Android + engines** | `warkam-<tag>-android-arm64-engines-debug.apk` | Pinned llama.cpp and PocketNPU runners | Experimental |
+| **Android Binary (Termux/ADB)** | `warkam-<tag>-aarch64-linux-android.tar.gz` | Standalone ARM64 CLI + Axum server + `web/dist/` | Automated |
 | **Android Lab PoC** | [`android/experimental/`](android/experimental/README.md) | Out-of-track WARKAM Lab Java testbed (user-triggered Qwen2.5 0.5B GGUF + PocketNPU CLI) | `experimental` |
 | **iOS / iPadOS App** | [mobile-ui-evaluation.md](docs/development/mobile-ui-evaluation.md) | Responsive `web/` PWA compatibility; native SwiftUI planned later | `unimplemented` |
 
 ### Run from a Release Archive
 
-Extract the archive for your OS, then run:
+Extract the entire archive. Open Start.cmd on Windows, Start.command on macOS or Start.sh on Linux. To launch manually from the extracted WARKAM directory, use the matching command below.
 
 ```bash
 # Start local backend API + full React/TS workspace UI on http://127.0.0.1:8787
-./warkam serve --bind 127.0.0.1:8787
+./warkam serve --bind 127.0.0.1:8787 --web-dir web
 ```
 
 ```powershell
 # Windows PowerShell
-.\warkam.exe serve --bind 127.0.0.1:8787
+.\warkam.exe serve --bind 127.0.0.1:8787 --web-dir web
 ```
 
 Verify archive integrity before running:
@@ -154,7 +161,7 @@ All external GitHub Actions are pinned to 40-character commit SHAs with least-pr
 | [`integration.yml`](.github/workflows/integration.yml) | PR & push (`develop`, `main`) | 7-scenario vertical slice test + CLI `demo` + SHA-256 `audit` verification |
 | [`desktop.yml`](.github/workflows/desktop.yml) | `main` push & manual | Ubuntu / Windows / macOS Rust tests + Tauri config JSON + `web/` build check |
 | [`android.yml`](.github/workflows/android.yml) | Android/core/web PRs & manual | Cross-compiles `aarch64-linux-android` binary, builds Kotlin/Compose debug APK & uploads artifact |
-| [`release.yml`](.github/workflows/release.yml) | `v*.*.*` tags & manual | Multi-OS CLI+Server+Web SPA packaging, `SHA256SUMS.txt`, GitHub Release publishing |
+| [`release.yml`](.github/workflows/release.yml) | Explicit promotion, version tags and build-only dispatch | Multi-OS CLI+Server+Web SPA packaging, `SHA256SUMS.txt`, GitHub Release publishing |
 | [`observer-validation.yml`](.github/workflows/observer-validation.yml) | Observer/security PRs | Observer hard-gate, loop-detection & security tests |
 | [`resource-validation.yml`](.github/workflows/resource-validation.yml) | Resource/knowledge PRs | Elastic adaptation & lossless archive integrity tests |
 | [`evolution-validation.yml`](.github/workflows/evolution-validation.yml) | Evolution/policy PRs | Self-evolution governance & milestone regression tests |
@@ -204,5 +211,5 @@ warkam/
 
 ## Status & License
 
-- **Honest status (`v0.1.0`):** Working foundational runtime and UI — **not** production-ready yet. WebSocket support, server-side auth/RBAC, native Playwright connector, background cron daemon, Tauri sidecar lifecycle, native Android/iOS apps, and automated Playwright E2E regression tests are planned across `v0.5`–`v1.0`.
+- **Beta status** · Local-first runtime with experimental Android and portable desktop packages. See [remaining validation and platform gaps](BLOCKERS.md).
 - **License:** Apache-2.0 (see `[workspace.package]` in [Cargo.toml](Cargo.toml)).

@@ -1,16 +1,20 @@
 # Blockers & Open Inputs (`BLOCKERS.md`)
 
-## v0.2 foundation · Unreleased
+## v0.2.0-beta.1
 
-Automatic skill selection uses English phrases, action and subject combinations and image presence. Ambiguous phrasing, negation and non-English requests can still lead to missed or unwanted matches. The built-in guides need real-model quality evaluation. The selection trace does not verify that a model followed each step. External skill execution and automatic learned-skill activation remain unavailable.
+Run the beta on a trusted device. The desktop ZIPs are unsigned and Android uses debug signing. A physical-device matrix, independent quality evaluation, production signing, provider billing reconciliation, iOS, role-based access and independently validated professional workflows remain open. A new CI signing key may prevent installing over an older APK. Export data before changing builds.
+
+## Runtime foundations
+
+Automatic skill selection uses English, Hindi and Hinglish phrases, action and subject combinations and image presence. Ambiguous phrasing, negation and non-English requests can still lead to missed or unwanted matches. The built-in guides need real-model quality evaluation. The selection trace does not verify that a model followed each step. External skill execution and automatic learned-skill activation remain unavailable.
 
 A model’s own context limit and device memory can still restrict output. Window sizing uses a byte-based estimate. Synthetic GGUF checks establish execution and streaming only.
 
-Vision supports compatible local Ollama models and experimental local CPU `llama.cpp` vision via `llama-mtmd-cli` paired with a matching `mmproj-*.gguf` projector (tested locally with `Ministral-3-3B-Instruct-2512-Q6_K.gguf` + `mmproj-Ministral-3-3B-Instruct-2512-F16.gguf`). PocketNPU remains text-only. Direct audio and video understanding, image generation, and cross-turn image retention are outside this implementation. Live text depends on provider flushing. High-risk tasks withhold draft text. The browser tests check data flow with fixtures and cannot establish visual accuracy.
+Vision supports compatible local Ollama models and experimental local CPU `llama.cpp` vision via `llama-mtmd-cli` paired with a matching `mmproj-*.gguf` projector (tested locally with `Ministral-3-3B-Instruct-2512-Q6_K.gguf` + `mmproj-Ministral-3-3B-Instruct-2512-F16.gguf`). PocketNPU remains text-only. Direct audio and video understanding and cross-turn image retention remain limited. Raster generation requires an external backend. Live text depends on provider flushing. High-risk tasks withhold draft text. The browser tests check data flow with fixtures and cannot establish visual accuracy.
 
 Trace and SSE replay use task-specific indexed offsets. Storage failures, recovery after process termination, physical Android import and export tests, and independent verification of worker conclusions remain open. The host serializes local model generation even when hardware permits multiple workers. Queued control requests can miss the last worker. Inspect the task history for application.
 
-## Unreleased integration branch
+## Integrated components
 
 Open work includes runtime authentication, per-user access control, retention and erasure, reviewed skill activation, professional identity verification, signed native installers, real GGUF measurements and physical device tests. Named projects separate local storage within a trusted runtime. Any local client can select a project.
 

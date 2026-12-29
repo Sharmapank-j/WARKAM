@@ -2,6 +2,12 @@
 
 WARKAM strictly forbids fabricating benchmark results or claiming superiority without reproducible evidence.
 
+## Skill selector regression
+
+Run `cargo test --locked -p warkam-kernel --lib multilingual_routing_regression -- --nocapture`. The [280 labelled requests](crates/warkam-kernel/tests/skill-routing.tsv) cover five examples for each of 50 guides plus 20 negative and 10 mixed cases. The test compares actual and expected labels across all rows. It requires at least 90% micro-precision, 85% micro-recall and zero activations on the negative cases. Separate tests cover device limits, manual overrides and images.
+
+These curated examples include known trigger phrases. They measure regressions in selection only. Independent user prompts, model answer quality, languages beyond this fixture and resource use on physical devices still require evaluation.
+
 ## Live Local Inference Benchmark (2026-12-22)
 
 - **Host:** Intel Core i5-13450HX (16 logical cores), 16 GB RAM, NVIDIA GeForce RTX 3050 6GB Laptop GPU (`6144 MiB` total, `3763 MiB` free after run, `66 °C`), Windows 11.

@@ -1,6 +1,10 @@
 # WARKAM UI Implementation Status (`UI_IMPLEMENTATION_STATUS.md`)
 
-## Unreleased integration branch
+## v0.2.0-beta.1
+
+Models shows a per-task USD estimate before session cloud opt-in. Chat and Studio request a price confirmation before sending to a configured remote image backend. Chat presents the review status and links to the evidence inspector. Android allows in-app navigation only to the workspace origin and no longer logs page content.
+
+## Integrated components
 
 Chat applies relevant skills automatically and displays their names below the reply. The names link to Observer. Chat → Skills offers Auto, Off, search, individual selection and three combinations for one message. Observer shows the selected stages, synthesis guidance bytes and selection reason. The embedded fallback uses automatic routing only.
 
