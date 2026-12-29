@@ -63,17 +63,17 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
           <Button size="sm" aria-pressed={value?.length === 0} variant={value?.length === 0 ? "default" : "secondary"}
             onClick={() => onChange([])}>Off</Button>
           {selected.map(skill => (
-            <Button key={skill.id} size="sm" variant="secondary" aria-label={`Remove ${skill.name}`}
+            <Button key={skill.id} size="sm" variant="secondary" className="border-accent/40 bg-accent/10 text-accent" aria-label={`Remove ${skill.name}`}
               onClick={() => toggle(skill)}>{skill.name}<X className="h-3 w-3" /></Button>
           ))}
         </div>
-        <label className="flex items-center gap-2 rounded-xl border border-border bg-bg px-3 py-2">
+        <label className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-bg px-3 py-2">
           <Search className="h-4 w-4 shrink-0 text-muted" />
-          <input type="search" autoFocus value={search} aria-label="Search skills"
+          <input type="search" value={search} aria-label="Search skills"
             placeholder={data ? `Search ${data.skills.length} skills` : "Search skills"}
             onChange={e => setSearch(e.target.value)} className="w-full bg-transparent text-base outline-none" />
         </label>
-        <div className="min-h-0 space-y-3 overflow-y-auto pr-1">
+        <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1">
           {catalog.isError ? <Button onClick={() => void catalog.refetch()}>Retry loading skills</Button>
             : !data ? <p role="status">Loading skills…</p> : <>
               {!term && <div className="flex flex-wrap gap-1.5">
@@ -93,7 +93,7 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
                     {items.map(skill => {
                       const active = selected.some(s => s.id === skill.id);
                       return <Button key={skill.id} variant={active ? "secondary" : "ghost"}
-                        className="h-10 justify-between px-2 text-xs" aria-pressed={active}
+                        className="h-11 justify-between px-2 text-xs sm:h-10" aria-pressed={active}
                         disabled={!active && selected.length >= limit} onClick={() => toggle(skill)}>
                         {skill.name}{active ? <Check className="h-4 w-4 text-accent" /> : <Plus className="h-3 w-3" />}
                       </Button>;
@@ -107,7 +107,7 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
         </div>
         <div className="flex items-center gap-3 border-t border-border pt-3">
           <p className="flex-1 text-xs text-muted" role="status">
-            {!ready ? "Select a ready language model in Models to use skills." :
+            {!ready ? "Select a language model in Models to use skills." :
               "Guides share the current model. Memory and context limits may reduce the selection. See Observer for details."}
           </p>
           <Button variant="default" onClick={() => setOpen(false)}>Done</Button>
