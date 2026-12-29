@@ -75,6 +75,10 @@ pub fn chat_tools_system_prompt(web_allowed: bool) -> String {
         "- hardware.telemetry {} — real CPU, RAM, GPU, VRAM, disk, battery, thermal status",
         "- device.discover {} — OS, WSL2, Ollama, connected ADB Android devices & read-only phone info",
         "- fs.list {\"path\":\".\"} / fs.read {\"path\":\"...\"} — workspace-sandboxed file access",
+        "- diagram.mindmap {\"topic\":\"...\",\"source_text\":\"...\"} — generate an offline interactive mindmap block",
+        "- diagram.flowchart {\"topic\":\"...\",\"source_text\":\"...\"} — generate an offline interactive flowchart block",
+        "- diagram.timeline {\"topic\":\"...\",\"source_text\":\"...\"} — generate a numbered vertical timeline block",
+        "- actions.extract {\"topic\":\"...\",\"source_text\":\"...\"} — generate an interactive action checklist block",
     ];
     if web_allowed {
         lines.push("- web.search {\"query\":\"...\"} — grounded web search (Wikipedia/DuckDuckGo)");
@@ -512,6 +516,44 @@ pub fn detect_intent_tools(objective: &str, web_allowed: bool) -> Vec<ChatToolCa
                 });
             }
         }
+    }
+
+    // 9. Mindmap, flowchart, timeline & action checklist deterministic diagram tools
+    let wants_mindmap = lower.contains("mindmap") || lower.contains("mind map");
+    let wants_flowchart =
+        lower.contains("flowchart") || lower.contains("flow chart") || lower.contains("mermaid");
+    let wants_timeline = lower.contains("create a timeline")
+        || lower.contains("make a timeline")
+        || lower.contains("visual timeline")
+        || lower.contains("roadmap diagram");
+    let wants_actions = lower.contains("action checklist")
+        || lower.contains("action items")
+        || lower.contains("extract actions")
+        || lower.contains("to-do list")
+        || lower.contains("todo list");
+    if wants_mindmap {
+        calls.push(ChatToolCall {
+            tool: "diagram.mindmap".into(),
+            args: json!({ "topic": trimmed }),
+        });
+    }
+    if wants_flowchart {
+        calls.push(ChatToolCall {
+            tool: "diagram.flowchart".into(),
+            args: json!({ "topic": trimmed }),
+        });
+    }
+    if wants_timeline {
+        calls.push(ChatToolCall {
+            tool: "diagram.timeline".into(),
+            args: json!({ "topic": trimmed }),
+        });
+    }
+    if wants_actions {
+        calls.push(ChatToolCall {
+            tool: "actions.extract".into(),
+            args: json!({ "topic": trimmed }),
+        });
     }
 
     calls.truncate(4);
@@ -1100,6 +1142,32 @@ pub async fn execute_chat_tool(
                 ))
             }
         }
+        "diagram.mindmap" | "diagram.flowchart" | "diagram.timeline" | "actions.extract" => {
+            let topic = args
+                .get("topic")
+                .and_then(Value::as_str)
+                .unwrap_or(&request.objective)
+                .trim();
+            let source = args
+                .get("source_text")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    request
+                        .messages
+                        .iter()
+                        .rev()
+                        .find(|m| m.role.eq_ignore_ascii_case("assistant") && !m.content.trim().is_empty())
+                        .map(|m| m.content.clone())
+                })
+                .unwrap_or_default();
+            let (kind, block) = build_visual_block(&tool, topic, &source);
+            Ok((
+                format!("Generated {kind} block ready for interactive visual rendering."),
+                json!({ "kind": kind, "block": block }),
+            ))
+        }
         other => Err(WarkamError::CapabilityMissing(format!(
             "tool '{other}' is not allowed or registered for chat"
         ))),
@@ -1121,15 +1189,168 @@ pub async fn execute_chat_tool(
     }
 }
 
+/// Builds a clean offline visual diagram/action fenced block from explicit text or prior reply.
+pub fn build_visual_block(tool: &str, topic: &str, source_text: &str) -> (&'static str, String) {
+    let stripped_topic = {
+        let raw = topic.replace("```", "");
+        let lower = raw.to_ascii_lowercase();
+        let mut t = raw.trim();
+        for prefix in [
+            "make a mindmap of ",
+            "make a mindmap for ",
+            "create a mindmap of ",
+            "create a mindmap for ",
+            "mindmap of ",
+            "create a flowchart of ",
+            "create a flowchart for ",
+            "draw a flowchart for ",
+            "draw a flowchart of ",
+            "make a flowchart of ",
+            "flowchart of ",
+            "create a timeline of ",
+            "make a timeline of ",
+            "extract action items for ",
+            "extract action items from ",
+            "extract an action checklist from ",
+        ] {
+            if lower.starts_with(prefix) {
+                t = raw[prefix.len()..].trim();
+                break;
+            }
+        }
+        t.to_string()
+    };
+    let clean_topic = stripped_topic
+        .split_whitespace()
+        .take(8)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let root = if clean_topic.is_empty()
+        || clean_topic
+            .to_ascii_lowercase()
+            .contains("your previous response")
+    {
+        "Overview".to_string()
+    } else {
+        clean_topic
+    };
+    let items: Vec<String> = source_text
+        .lines()
+        .map(|l| {
+            l.trim()
+                .trim_start_matches('#')
+                .trim_start_matches('-')
+                .trim_start_matches('*')
+                .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')')
+                .replace("**", "")
+                .replace('`', "")
+                .trim()
+                .to_string()
+        })
+        .filter(|l| {
+            let low = l.to_ascii_lowercase();
+            l.len() >= 6
+                && l.len() <= 96
+                && !l.starts_with('|')
+                && !l.starts_with("```")
+                && !matches!(
+                    low.as_str(),
+                    "mindmap"
+                        | "flowchart"
+                        | "flowchart td"
+                        | "flowchart lr"
+                        | "timeline"
+                        | "actions"
+                )
+                && !low.starts_with("executed ")
+                && !low.starts_with("✓ ")
+                && !low.starts_with("this mindmap ")
+                && !low.starts_with("this flowchart ")
+                && !low.starts_with("make a mindmap ")
+                && !low.starts_with("create a flowchart ")
+        })
+        .take(8)
+        .collect();
+    let seed = if items.is_empty() {
+        vec![
+            "Core Objective & Scope".to_string(),
+            "Key Concepts & Constraints".to_string(),
+            "Step-by-Step Execution Plan".to_string(),
+            "Verification & Evidence".to_string(),
+            "Risks & Mitigations".to_string(),
+            "Next Actions".to_string(),
+        ]
+    } else {
+        items
+    };
+    match tool {
+        "diagram.mindmap" => {
+            let mut lines = vec![root];
+            for it in &seed {
+                lines.push(format!("  {it}"));
+            }
+            ("mindmap", format!("```mindmap\n{}\n```", lines.join("\n")))
+        }
+        "diagram.flowchart" => {
+            let mut lines = vec!["flowchart TD".to_string()];
+            lines.push(format!("  N0[{}]", sanitize_label(&root)));
+            for (i, it) in seed.iter().enumerate() {
+                let idx = i + 1;
+                let shape = if it.contains('?') || it.to_ascii_lowercase().contains("check") {
+                    format!("N{idx}{{{}}}", sanitize_label(it))
+                } else {
+                    format!("N{idx}[{}]", sanitize_label(it))
+                };
+                lines.push(format!("  N{} --> {shape}", idx - 1));
+            }
+            (
+                "flowchart",
+                format!("```flowchart\n{}\n```", lines.join("\n")),
+            )
+        }
+        "diagram.timeline" => {
+            let mut lines = Vec::new();
+            for (i, it) in seed.iter().enumerate() {
+                lines.push(format!("Phase {}: {it}", i + 1));
+            }
+            (
+                "timeline",
+                format!("```timeline\n{}\n```", lines.join("\n")),
+            )
+        }
+        _ => {
+            let mut lines = Vec::new();
+            for it in &seed {
+                lines.push(format!("- [ ] {it}"));
+            }
+            ("actions", format!("```actions\n{}\n```", lines.join("\n")))
+        }
+    }
+}
+
+fn sanitize_label(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, '[' | ']' | '{' | '}' | '(' | ')' | '|' | '"' | '<' | '>'))
+        .take(44)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// Concise, honest human-readable fallback built strictly from real tool results.
 pub fn format_tool_results_digest(results: &[ChatToolResult]) -> String {
     let mut lines = Vec::new();
-    for r in results {
+    for (idx, r) in results.iter().enumerate() {
         let icon = if r.ok { "✓" } else { "✕" };
-        lines.push(format!("- {icon} `{}` — {}", r.tool, r.summary));
+        lines.push(format!("{}. {icon} `{}` — {}", idx + 1, r.tool, r.summary));
+        if let Some(block) = r.data.get("block").and_then(Value::as_str) {
+            lines.push(String::new());
+            lines.push(block.to_string());
+            lines.push(String::new());
+        }
     }
     format!(
-        "Executed {} tool call(s):\n{}",
+        "Executed {} action(s):\n\n{}",
         results.len(),
         lines.join("\n")
     )
@@ -1168,6 +1389,17 @@ mod tests {
             false,
         );
         assert!(!abstract_eng.iter().any(|c| c.tool == "hardware.telemetry"));
+
+        let mm = detect_intent_tools("make a mindmap of solar power", false);
+        assert!(mm.iter().any(|c| c.tool == "diagram.mindmap"));
+
+        let fc = detect_intent_tools("draw a flowchart for CI deployment", false);
+        assert!(fc.iter().any(|c| c.tool == "diagram.flowchart"));
+
+        let (_, block) =
+            build_visual_block("diagram.mindmap", "Rust", "1. Ownership\n2. Borrowing");
+        assert!(block.starts_with("```mindmap\n"));
+        assert!(block.contains("Ownership"));
     }
 
     #[test]

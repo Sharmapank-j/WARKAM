@@ -1073,7 +1073,8 @@ async fn api_context_preview(Extension(k): Extension<SharedKernel>) -> Json<Valu
             "automation.list", "automation.add_objective", "automation.add_schedule",
             "hardware.telemetry", "device.discover", "fs.list", "fs.read",
             "compute.eval_math", "compute.sha256", "json.inspect", "text.analyze",
-            "env.probe_os", "web.search", "browser.browse"
+            "env.probe_os", "web.search", "browser.browse",
+            "diagram.mindmap", "diagram.flowchart", "diagram.timeline", "actions.extract"
         ],
     }))
 }

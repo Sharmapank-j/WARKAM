@@ -175,6 +175,25 @@ pub fn step(sequence: u64, e: &ExecutionEvent) -> Value {
         for key in ["role", "model", "calls", "limit"] {
             v[key] = e.payload[key].clone();
         }
+        v["message"] = json!(e.message.chars().take(160).collect::<String>());
+    } else if matches!(
+        e.kind,
+        EventKind::ResourceInspected
+            | EventKind::HarnessCompiled
+            | EventKind::ContextVirtualized
+            | EventKind::KnowledgeIntegrityChecked
+            | EventKind::KnowledgeRetrieved
+            | EventKind::ToolInvoked
+            | EventKind::ToolCompleted
+            | EventKind::ToolFailed
+            | EventKind::ObserverCreated
+            | EventKind::ObserverIntervention
+            | EventKind::ReasoningSelected
+            | EventKind::ProofIssued
+            | EventKind::TaskStateChanged
+    ) {
+        // Expose concise human-readable progress labels (never raw secret keys or file contents).
+        v["message"] = json!(e.message.chars().take(200).collect::<String>());
     } else if matches!(
         e.kind,
         EventKind::WorkDivided

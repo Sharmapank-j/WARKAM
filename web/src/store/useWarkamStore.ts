@@ -32,6 +32,16 @@ export interface ChatTurn {
   runId?: string;
   error?: string;
   errorStatus?: number;
+  steps?: Array<{
+    sequence: number;
+    kind: string;
+    severity?: string;
+    source?: string;
+    message?: string;
+    role?: string;
+    model?: string;
+    timestamp?: string;
+  }>;
   outcome?: TaskOutcome;
   generatedImage?: {
     mime_type: string;

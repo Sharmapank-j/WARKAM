@@ -169,7 +169,33 @@ pub fn build_search_query(objective: &str, history: &str) -> String {
         return String::new();
     }
     let word_count = clean.split_whitespace().count();
-    if word_count <= 4 && !history.trim().is_empty() {
+    let lower_clean = clean.to_ascii_lowercase();
+    let is_referential_followup = word_count == 1
+        || [
+            "its ",
+            "their ",
+            "this ",
+            "that ",
+            "it ",
+            "fees",
+            "cost",
+            "price",
+            "courses",
+            "admission",
+            "programs",
+            "location",
+            "address",
+            "campus",
+            "details",
+            "more",
+            "timeline",
+            "why",
+            "how",
+            "compare",
+        ]
+        .iter()
+        .any(|m| lower_clean.starts_with(m) || lower_clean == m.trim());
+    if word_count <= 4 && is_referential_followup && !history.trim().is_empty() {
         let user_turns: Vec<&str> = history
             .lines()
             .filter_map(|line| {
@@ -180,12 +206,36 @@ pub fn build_search_query(objective: &str, history: &str) -> String {
                     .filter(|s| !s.is_empty())
             })
             .collect();
+        let is_device_or_app_turn = |s: &str| {
+            let ls = s.to_ascii_lowercase();
+            [
+                "battery",
+                "free ram",
+                "ram right now",
+                "hardware status",
+                "my other chat",
+                "my profile",
+                "my memory",
+                "remember that",
+                "set my tone",
+                "connected android",
+            ]
+            .iter()
+            .any(|k| ls.contains(k))
+        };
         let prev_subject = user_turns
             .iter()
             .rev()
             .copied()
+            .filter(|s| !is_device_or_app_turn(s))
             .find(|s| s.split_whitespace().count() >= 2)
-            .or_else(|| user_turns.last().copied());
+            .or_else(|| {
+                user_turns
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|s| !is_device_or_app_turn(s))
+            });
         if let Some(prev) = prev_subject {
             let prev_clean: String = prev
                 .split_whitespace()

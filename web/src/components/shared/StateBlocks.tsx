@@ -16,6 +16,12 @@ import {
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  ActionChecklistBlock,
+  FlowchartBlock,
+  MindmapBlock,
+  TimelineBlock,
+} from "./VisualBlocks";
 import { cn } from "@/lib/utils";
 
 export function LoadingState({ label = "Loading live data..." }: { label?: string }) {
@@ -434,9 +440,13 @@ function CodeBlock({
 export function SafeProse({
   content,
   onOpenInStudio,
+  onRunAction,
+  onSaveMemory,
 }: {
   content: string;
   onOpenInStudio?: (code: string, lang: string) => void;
+  onRunAction?: (prompt: string) => void;
+  onSaveMemory?: (title: string, content: string) => void;
 }) {
   const normalized = (content || "(no text output)").replace(/\r\n/g, "\n");
   // Split closed fenced blocks AND gracefully capture a trailing unclosed fence as truncated code.
@@ -478,6 +488,37 @@ export function SafeProse({
     <div className="space-y-2 text-sm leading-relaxed text-text">
       {blocks.map((b, idx) => {
         if (b.kind === "code") {
+          const lc = (b.lang ?? "").toLowerCase();
+          if (!b.truncated) {
+            if (lc === "mindmap") {
+              return (
+                <MindmapBlock key={idx} raw={b.raw} onOpenInStudio={onOpenInStudio} />
+              );
+            }
+            if (lc === "flowchart" || lc === "mermaid" || lc === "graph") {
+              return (
+                <FlowchartBlock
+                  key={idx}
+                  raw={b.raw}
+                  label={lc === "mermaid" ? "Mermaid Diagram" : "Flowchart"}
+                  onOpenInStudio={onOpenInStudio}
+                />
+              );
+            }
+            if (lc === "timeline") {
+              return <TimelineBlock key={idx} raw={b.raw} />;
+            }
+            if (lc === "actions" || lc === "checklist") {
+              return (
+                <ActionChecklistBlock
+                  key={idx}
+                  raw={b.raw}
+                  onRunAction={onRunAction}
+                  onSaveMemory={onSaveMemory}
+                />
+              );
+            }
+          }
           return (
             <CodeBlock
               key={idx}
@@ -493,7 +534,7 @@ export function SafeProse({
         const lines = block.split("\n");
         const nodes: React.ReactNode[] = [];
         let listItems: string[] = [];
-        let orderedItems: string[] = [];
+        let orderedItems: Array<{ num: number; text: string }> = [];
         let tableRows: string[][] = [];
 
         const splitTableRow = (row: string) =>
@@ -518,10 +559,17 @@ export function SafeProse({
             listItems = [];
           }
           if (orderedItems.length > 0) {
+            const startNum = orderedItems[0].num;
             nodes.push(
-              <ol key={`${keyPrefix}-ol`} className="list-decimal space-y-1.5 pl-5 marker:font-mono marker:text-xs marker:text-accent/80">
+              <ol
+                key={`${keyPrefix}-ol`}
+                start={startNum}
+                className="list-decimal space-y-1.5 pl-6 marker:font-mono marker:text-xs marker:text-accent/90"
+              >
                 {orderedItems.map((item, li) => (
-                  <li key={li} className="leading-relaxed">{renderInlineMarkdown(item)}</li>
+                  <li key={li} value={item.num} className="leading-relaxed">
+                    {renderInlineMarkdown(item.text)}
+                  </li>
                 ))}
               </ol>
             );
@@ -597,10 +645,10 @@ export function SafeProse({
             listItems.push(ulMatch[1]);
             return;
           }
-          const olMatch = trimmed.match(/^\d+[.)]\s+(.*)$/);
+          const olMatch = trimmed.match(/^(\d+)[.)]\s+(.*)$/);
           if (olMatch) {
             if (listItems.length > 0 || tableRows.length > 0) flushLists(`${idx}-${lIdx}-pre`);
-            orderedItems.push(olMatch[1]);
+            orderedItems.push({ num: Number(olMatch[1]), text: olMatch[2] });
             return;
           }
           flushLists(`${idx}-${lIdx}`);
