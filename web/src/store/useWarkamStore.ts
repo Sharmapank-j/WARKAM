@@ -54,6 +54,8 @@ export interface UserProject {
   id: string;
   name: string;
   description: string;
+  instructions?: string;
+  shareContext?: boolean;
   color: string;
   createdAt: string;
   updatedAt: string;
@@ -219,10 +221,22 @@ interface WarkamState {
   assignSessionProject: (sessionId: string, projectId: string | null) => void;
   deleteSavedSession: (id: string) => void;
   clearSavedSessions: () => void;
-  createProject: (input: { name: string; description?: string; color?: string }) => string;
+  createProject: (input: {
+    name: string;
+    description?: string;
+    instructions?: string;
+    shareContext?: boolean;
+    color?: string;
+  }) => string;
   updateProject: (
     id: string,
-    patch: { name?: string; description?: string; color?: string }
+    patch: {
+      name?: string;
+      description?: string;
+      instructions?: string;
+      shareContext?: boolean;
+      color?: string;
+    }
   ) => void;
   deleteProject: (id: string, deleteChats?: boolean) => void;
   setSelectedProjectId: (id: string | null) => void;
@@ -523,6 +537,8 @@ export const useWarkamStore = create<WarkamState>()(
           id,
           name: input.name.trim().slice(0, 60),
           description: (input.description ?? "").trim().slice(0, 240),
+          instructions: (input.instructions ?? "").trim().slice(0, 4000),
+          shareContext: input.shareContext ?? true,
           color: input.color ?? "#A5BAFF",
           createdAt: now,
           updatedAt: now,
@@ -544,6 +560,12 @@ export const useWarkamStore = create<WarkamState>()(
                     patch.description !== undefined
                       ? patch.description.trim().slice(0, 240)
                       : p.description,
+                  instructions:
+                    patch.instructions !== undefined
+                      ? patch.instructions.trim().slice(0, 4000)
+                      : p.instructions,
+                  shareContext:
+                    patch.shareContext !== undefined ? patch.shareContext : p.shareContext,
                   color: patch.color ?? p.color,
                   updatedAt: new Date().toISOString(),
                 }

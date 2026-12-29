@@ -62,6 +62,10 @@ pub struct TaskRequest {
     pub skills: Option<Vec<String>>,
     pub generation: warkam_inference::Generation,
     pub history: String,
+    /// Structured multi-turn conversation messages passed natively to chat-capable providers.
+    pub messages: Vec<warkam_inference::ChatMessage>,
+    /// Optional active project background (name, description, instructions, sibling chat digests).
+    pub project_context: Option<String>,
     pub objective: String,
     pub session_id: SessionId,
     pub mode: OperatingMode,
@@ -84,6 +88,8 @@ impl TaskRequest {
             generation: Default::default(),
             objective: objective.into(),
             history: String::new(),
+            messages: Vec::new(),
+            project_context: None,
             session_id: SessionId::new(),
             mode: OperatingMode::AutoAdaptive,
             granted_permissions: vec![
@@ -653,6 +659,8 @@ impl WarkamKernel {
                     "Work unit: {label}. Provide concise domain constraints and risks.\n{}",
                     worker.prompt
                 ),
+                messages: Vec::new(),
+                num_ctx: None,
                 disciplines: vec![label.clone()],
                 required_capability: ModelCapabilityKind::Reasoning,
                 max_tokens: 192,
@@ -1342,28 +1350,138 @@ impl WarkamKernel {
                 pinned: true,
             },
         ];
-        // History is optional untrusted context. It never grants tools or changes the objective.
         let casual_greeting = effective_tools.is_empty()
             && request.generation.images().is_empty()
             && task.relevant_disciplines.len() <= 1
             && is_casual_greeting(&task.objective);
-        if !casual_greeting && !request.history.is_empty() && request.mode != OperatingMode::Offline
-        {
-            let sanitized_history = sanitize_history_text(&request.history);
-            if !sanitized_history.is_empty() {
-                let history = PromptBoundaryGuard::wrap_untrusted(
-                    "chat-history",
-                    &sanitized_history,
+        // Active project context (instructions + sibling conversation summaries), injection-scanned.
+        if !casual_greeting {
+            if let Some(proj_ctx) = request
+                .project_context
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let guarded = PromptBoundaryGuard::wrap_untrusted(
+                    "active-project-context",
+                    &proj_ctx.chars().take(6000).collect::<String>(),
                     DataTrustLevel::ExternalUntrusted,
                 );
+                if guarded.injection_suspected {
+                    self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Warn,
+                        EventKind::SecurityDenied,
+                        "warkam-security",
+                        "Prompt-injection marker isolated inside active project context",
+                        json!({"patterns": guarded.matched_patterns}),
+                    ))?;
+                }
                 base_segments.push(ContextSegment {
-                    layer: ContextLayer::CompressedExecutionHistory,
-                    label: "previous_turns".into(),
-                    content: history.bounded_content,
+                    layer: ContextLayer::PersistentProjectKnowledge,
+                    label: "active_project_context".into(),
+                    content: if guarded.injection_suspected {
+                        guarded.bounded_content
+                    } else {
+                        sanitize_history_text(&proj_ctx.chars().take(6000).collect::<String>())
+                    },
                     pinned: false,
                 });
             }
         }
+        // Build native multi-turn conversation messages (never dropped in Offline mode — local RAM only).
+        // Older turns exceeding `history_budget` are folded into a chronological digest so long
+        // conversations keep early facts instead of silently dropping turn 1.
+        let mut native_messages: Vec<warkam_inference::ChatMessage> = Vec::new();
+        let mut history_digest: Option<String> = None;
+        if !casual_greeting {
+            let source_turns: Vec<warkam_inference::ChatMessage> = if !request.messages.is_empty() {
+                request.messages.clone()
+            } else {
+                parse_history_lines(&request.history)
+            };
+            let history_budget = (effective_context_budget * 3) / 5;
+            let mut kept_rev: Vec<warkam_inference::ChatMessage> = Vec::new();
+            let mut used_bytes = 0usize;
+            let mut overflow: Vec<warkam_inference::ChatMessage> = Vec::new();
+            for turn in source_turns.into_iter().rev() {
+                let role = match turn.role.trim().to_ascii_lowercase().as_str() {
+                    "user" => "user",
+                    "assistant" => "assistant",
+                    _ => continue,
+                };
+                let cleaned = sanitize_history_text(&turn.content);
+                if cleaned.is_empty() {
+                    continue;
+                }
+                let guarded = PromptBoundaryGuard::wrap_untrusted(
+                    "chat-history",
+                    &cleaned,
+                    DataTrustLevel::ExternalUntrusted,
+                );
+                let final_content = if guarded.injection_suspected {
+                    self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Warn,
+                        EventKind::SecurityDenied,
+                        "warkam-security",
+                        "Prompt-injection marker isolated inside conversation turn",
+                        json!({"patterns": guarded.matched_patterns}),
+                    ))?;
+                    guarded.bounded_content
+                } else {
+                    cleaned
+                };
+                let len = final_content.len().saturating_add(16);
+                if used_bytes.saturating_add(len) <= history_budget || kept_rev.len() < 4 {
+                    used_bytes = used_bytes.saturating_add(len);
+                    kept_rev.push(warkam_inference::ChatMessage {
+                        role: role.to_string(),
+                        content: final_content,
+                    });
+                } else {
+                    overflow.push(warkam_inference::ChatMessage {
+                        role: role.to_string(),
+                        content: final_content,
+                    });
+                }
+            }
+            kept_rev.reverse();
+            overflow.reverse();
+            native_messages = kept_rev;
+            if !overflow.is_empty() {
+                let mut digest_lines = Vec::new();
+                for (idx, item) in overflow.iter().enumerate() {
+                    let snippet: String = item
+                        .content
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(180)
+                        .collect();
+                    digest_lines.push(format!(
+                        "{}. [{}] {}",
+                        idx + 1,
+                        if item.role == "user" {
+                            "User"
+                        } else {
+                            "Assistant"
+                        },
+                        snippet
+                    ));
+                }
+                let digest = digest_lines.join("\n");
+                base_segments.push(ContextSegment {
+                    layer: ContextLayer::CompressedExecutionHistory,
+                    label: "earlier_conversation_digest".into(),
+                    content: digest.clone(),
+                    pinned: false,
+                });
+                history_digest = Some(digest);
+            }
+        }
+        let _ = history_digest;
         // Opaque RRF UUID/score rows belong in Knowledge search UI, not in natural chat prompts.
         for n in if casual_greeting {
             &[][..]
@@ -2036,20 +2154,38 @@ impl WarkamKernel {
         } else {
             task.objective.clone()
         };
-        let system_prefix = if !policy_lines.is_empty() {
-            let mut combined = policy_lines.join(" ");
+        let system_prefix = {
+            let mut parts: Vec<String> = Vec::new();
+            if !policy_lines.is_empty() {
+                parts.push(policy_lines.join(" "));
+            }
             if !tool_outputs.is_empty() {
-                combined.push_str(
-                    " When verified tool outputs are supplied, stay strictly faithful to their exact computed values.",
+                parts.push(
+                    "When verified tool outputs are supplied, stay strictly faithful to their exact computed values.".into(),
                 );
             }
             if let Some(note) = web_search_note {
-                combined.push(' ');
-                combined.push_str(note);
+                parts.push(note.to_string());
             }
-            Some(combined)
-        } else {
-            web_search_note.map(str::to_string)
+            if matches!(
+                request.mode,
+                OperatingMode::DeepIntelligence
+                    | OperatingMode::MaximumQuality
+                    | OperatingMode::Research
+            ) {
+                parts.push(
+                    "Depth & ordering directive: provide a thorough, deeply reasoned, guided response structured with clear markdown headings: (1) Executive Summary, (2) Chronological Timeline or Ordered Step-by-Step Breakdown (with explicit dates/phases when relevant), (3) Deep Analysis & Tradeoffs, (4) Evidence, Sources & Uncertainties, and (5) Guided Next Steps.".into(),
+                );
+            } else if !matches!(request.mode, OperatingMode::Quick) && !casual_greeting {
+                parts.push(
+                    "Ordering directive: organize multi-part answers chronologically (for histories/timelines/roadmaps), step-by-step (for procedures), or by priority/structure so the user can follow clearly.".into(),
+                );
+            }
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join(" "))
+            }
         };
         let mut pre_model_ctx = PreModelHookContext {
             task_id: task.id.clone(),
@@ -2085,15 +2221,29 @@ impl WarkamKernel {
                 json!({"hooks": self.hooks.hook_ids()}),
             ))?;
         }
+        let (mode_max_tokens, desired_ctx) = match request.mode {
+            OperatingMode::Quick => (640u32, 4096u32),
+            OperatingMode::Research => (1792u32, 8192u32),
+            OperatingMode::DeepIntelligence | OperatingMode::MaximumQuality => (2048u32, 12288u32),
+            _ => (1280u32, 8192u32),
+        };
+        let profile_ctx_cap = match snapshot.profile {
+            ResourceProfile::Critical => 2048u32,
+            ResourceProfile::Constrained => 4096u32,
+            ResourceProfile::Balanced => 8192u32,
+            ResourceProfile::HighCapacity => 16384u32,
+        };
         let mut infer_req = InferenceRequest {
             resource_profile: Some(snapshot.profile),
             objective: task.objective.clone(),
             prompt: pre_model_ctx.prompt,
+            messages: native_messages,
+            num_ctx: Some(desired_ctx.min(profile_ctx_cap)),
             system_prefix,
             disciplines: task.relevant_disciplines.clone(),
             required_capability: routing_ctx.required_capability,
-            max_tokens: 512,
-            temperature: 0.1,
+            max_tokens: mode_max_tokens,
+            temperature: 0.15,
             ..InferenceRequest::default()
         };
         let stop = self.emergency_stop.clone();
@@ -2839,6 +2989,38 @@ fn is_casual_greeting(objective: &str) -> bool {
             | "thanks"
             | "thank you"
     )
+}
+
+fn parse_history_lines(history: &str) -> Vec<warkam_inference::ChatMessage> {
+    let mut out: Vec<warkam_inference::ChatMessage> = Vec::new();
+    for raw in history.lines() {
+        let trimmed = raw.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("user ")
+            .or_else(|| trimmed.strip_prefix("User: "))
+            .or_else(|| trimmed.strip_prefix("User "))
+        {
+            out.push(warkam_inference::ChatMessage {
+                role: "user".into(),
+                content: rest.trim().to_string(),
+            });
+        } else if let Some(rest) = trimmed
+            .strip_prefix("assistant ")
+            .or_else(|| trimmed.strip_prefix("Assistant: "))
+            .or_else(|| trimmed.strip_prefix("Assistant "))
+        {
+            out.push(warkam_inference::ChatMessage {
+                role: "assistant".into(),
+                content: rest.trim().to_string(),
+            });
+        } else if let Some(last) = out.last_mut() {
+            if !trimmed.is_empty() {
+                last.content.push('\n');
+                last.content.push_str(raw);
+            }
+        }
+    }
+    out
 }
 
 fn sanitize_history_text(history: &str) -> String {

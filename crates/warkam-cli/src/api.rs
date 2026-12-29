@@ -174,6 +174,10 @@ struct RunTaskPayload {
     images: Vec<String>,
     max_inference_calls: Option<u32>,
     history: Option<String>,
+    #[serde(default)]
+    messages: Vec<warkam_inference::ChatMessage>,
+    #[serde(default)]
+    project_context: Option<String>,
     session: Option<String>,
     objective: String,
     mode: Option<String>,
@@ -765,6 +769,8 @@ async fn api_run_task(
         req.budget.max_inference_calls = limit;
     }
     req.history = payload.history.unwrap_or_default();
+    req.messages = payload.messages;
+    req.project_context = payload.project_context;
     req.mode = kernel.config.mode;
     req.budget.max_retries = kernel.config.max_retries;
     req.budget.max_context_bytes = kernel.config.default_context_budget_bytes;

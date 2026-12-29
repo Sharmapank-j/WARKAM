@@ -40,6 +40,7 @@ export function UniversalComposer({
   busy, onStop,
   offline,
   offlineOnly,
+  contextSummary,
   skills, onSkillsChange,
   onSubmit,
 }: {
@@ -47,6 +48,7 @@ export function UniversalComposer({
   busy: boolean; onStop?: () => void;
   offline: boolean;
   offlineOnly?: boolean;
+  contextSummary?: string;
   skills?: Skill[];
   onSkillsChange: (skills: Skill[] | undefined) => void;
   onSubmit: (text: string) => void;
@@ -462,16 +464,26 @@ export function UniversalComposer({
                 <option value="summary">Concise Summary</option>
               </NativeSelect>
             </div>
-            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2 sm:col-span-3">
-              <label htmlFor="call-limit" className="text-xs font-medium">Model calls per task</label>
-              <NativeSelect id="call-limit" className="h-9 w-auto text-xs" value={callLimit}
-                onChange={e => setCallLimit(Number(e.target.value))}>
-                <option value={0}>Runtime default</option>
-                <option value={1}>1 · Answer only</option>
-                <option value={2}>2 · Up to one review</option>
-                <option value={3}>3 · Up to two reviews</option>
-              </NativeSelect>
-              <span className="text-[11px] text-muted">Reviews need an eligible local model in Deep or Maximum mode.</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 sm:col-span-3">
+              <div className="flex items-center gap-2">
+                <label htmlFor="call-limit" className="text-[11px] text-muted">
+                  Model calls per task
+                </label>
+                <NativeSelect
+                  id="call-limit"
+                  className="h-8 w-auto py-0 text-xs"
+                  value={callLimit}
+                  onChange={e => setCallLimit(Number(e.target.value))}
+                >
+                  <option value={0}>Runtime default</option>
+                  <option value={1}>1 · Answer only</option>
+                  <option value={2}>2 · Up to one review</option>
+                  <option value={3}>3 · Up to two reviews</option>
+                </NativeSelect>
+              </div>
+              <span className="text-[11px] text-muted/85">
+                Reviews apply in Deep / Maximum mode on eligible local models.
+              </span>
             </div>
           </div>
         )}
@@ -571,6 +583,14 @@ export function UniversalComposer({
           <div className="flex flex-wrap items-center gap-1.5">
             {offline && (
               <span className="text-[11px] text-warn">Offline</span>
+            )}
+            {contextSummary && (
+              <span
+                className="hidden rounded-full border border-border/70 bg-bg/70 px-2 py-0.5 font-mono text-[10px] text-muted sm:inline"
+                title="Active conversation and project context sent natively to the model"
+              >
+                {contextSummary}
+              </span>
             )}
             {!showControls && (preferredProvider !== "auto" || outputFormat !== "auto") && (
               <span className="hidden rounded border border-border bg-bg px-1.5 py-0.5 font-mono text-[10px] text-muted sm:inline">

@@ -199,6 +199,70 @@ pub fn build_search_query(objective: &str, history: &str) -> String {
             }
         }
     }
+    if word_count > 4 {
+        const FILLER: &[&str] = &[
+            "a",
+            "an",
+            "the",
+            "of",
+            "in",
+            "on",
+            "to",
+            "for",
+            "with",
+            "and",
+            "or",
+            "by",
+            "from",
+            "about",
+            "into",
+            "give",
+            "me",
+            "please",
+            "tell",
+            "explain",
+            "describe",
+            "show",
+            "write",
+            "provide",
+            "detailed",
+            "detail",
+            "in-depth",
+            "depth",
+            "deep",
+            "complete",
+            "comprehensive",
+            "full",
+            "chronological",
+            "order",
+            "ordered",
+            "overview",
+            "summary",
+            "guided",
+            "analysis",
+            "guide",
+            "breakdown",
+            "what",
+            "is",
+            "are",
+            "how",
+            "does",
+            "why",
+        ];
+        let keywords: Vec<&str> = clean
+            .split_whitespace()
+            .map(|w| {
+                w.trim_matches(|c: char| {
+                    matches!(c, ',' | '.' | ';' | ':' | '?' | '!' | '"' | '\'')
+                })
+            })
+            .filter(|w| !w.is_empty() && !FILLER.contains(&w.to_ascii_lowercase().as_str()))
+            .take(12)
+            .collect();
+        if !keywords.is_empty() {
+            return keywords.join(" ");
+        }
+    }
     clean
         .split_whitespace()
         .take(16)
@@ -599,6 +663,13 @@ mod tests {
                 history
             ),
             "compare rust tokio async runtime schedulers across linux"
+        );
+        assert_eq!(
+            build_search_query(
+                "Give a detailed, in-depth chronological overview and guided analysis of the James Webb Space Telescope.",
+                ""
+            ),
+            "James Webb Space Telescope"
         );
     }
 

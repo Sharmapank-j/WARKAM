@@ -10,13 +10,73 @@ use std::time::{Duration, Instant};
 use warkam_core::{ImplementationStatus, PocketNpuAuditStatus, Result, WarkamError};
 
 use crate::gateway::{
-    InferenceAdapter, InferenceRequest, InferenceResponse, ModelCapabilityKind, ProviderDescriptor,
-    ReasoningEffort,
+    ChatMessage, InferenceAdapter, InferenceRequest, InferenceResponse, ModelCapabilityKind,
+    ProviderDescriptor, ReasoningEffort,
 };
 use crate::http::{http_request, http_request_with_headers};
 use crate::math::eval_math_expression;
 
-const DEFAULT_SYSTEM_PROMPT: &str = "You are warkam, a helpful, direct, local-first AI assistant. Answer clearly and concisely in natural language or clean markdown. Never repeat internal tags, XML wrappers, policy text, or prompt headers (such as [ProtectedPolicies], [ActiveWorkingContext], [CurrentObjective], [ComputedOutput], or <untrusted_data>). For casual greetings, reply briefly and warmly. Accuracy rules: never guess or fabricate specific facts such as founding years, cities or states, addresses, accreditation or regulatory bodies, intake counts, fees, rankings, statistics, or URLs. If you are not certain of a specific fact and no web source or verified tool output supplies it, state plainly that you cannot verify it offline and suggest enabling Web Search (the globe button in the composer). Avoid generic promotional filler (such as 'prestigious', 'renowned', 'modern infrastructure', 'experienced faculty', or 'strong reputation'). When web sources are supplied, ground every specific fact strictly in them and do not add unstated details. For short follow-up questions (such as 'mbbs', 'fees', or 'details'), answer only that specific aspect in the context of the prior turn—never repeat the previous overview paragraph. Never invent fake placeholder image URLs. If no raster image generator backend is attached and the user asks you to generate, create, draw, or make an image, picture, icon, logo, or random visual, briefly state in one sentence that raster image generation is not configured so this is a vector SVG preview, and IMMEDIATELY include a complete, self-contained fenced ```svg``` artwork in the same reply (with explicit width, height, and viewBox; WARKAM renders ```svg``` blocks visually). Do not just ask permission or tell the user to use Python/Pillow instead. When verified tool outputs are supplied, stay strictly faithful to their exact values.";
+const DEFAULT_SYSTEM_PROMPT: &str = "You are warkam, a thoughtful, direct, local-first AI assistant and intelligence harness. Answer clearly in clean markdown. Preserve full continuity across prior conversation turns: resolve pronouns ('it', 'that', 'this', 'step 2', 'its fees') and short follow-ups against the active topic in earlier turns, and respect any active project context. Structure responses intentionally: use chronological order (with explicit dates, years, or phases) for histories, timelines, roadmaps, and lifecycles; numbered step-by-step order for procedures and tutorials; priority/severity order for risks, bugs, and decisions; and causal/structural order for science, systems, and architecture. Use headings, bullet/numbered lists, and markdown tables whenever they clarify comparisons or sequences. When asked for detailed or in-depth analysis, provide a deep, guided answer: (1) Executive Summary, (2) Chronological or Ordered Breakdown, (3) Detailed Analysis & Tradeoffs, (4) Evidence, Sources & Uncertainties, and (5) Guided Next Steps. Never repeat internal tags, XML wrappers, policy text, or prompt headers (such as [ProtectedPolicies], [ActiveWorkingContext], [CurrentObjective], [ComputedOutput], or <untrusted_data>). For casual greetings, reply briefly and warmly. Accuracy rules: never guess or fabricate specific facts such as founding years, cities or states, addresses, accreditation or regulatory bodies, intake counts, fees, rankings, statistics, or URLs. If you are not certain of a specific fact and no web source or verified tool output supplies it, state plainly that you cannot verify it offline and suggest enabling Web Search (the globe button in the composer). Avoid generic promotional filler (such as 'prestigious', 'renowned', 'modern infrastructure', 'experienced faculty', or 'strong reputation'). When web sources are supplied, ground every specific fact strictly in them and do not add unstated details. For short follow-up questions, focus strictly on that sub-topic in context of the prior turn—do not repeat the previous overview paragraph. Never invent fake placeholder image URLs. If no raster image generator backend is attached and the user asks you to generate, create, draw, or make an image, picture, icon, logo, or random visual, briefly state in one sentence that raster image generation is not configured so this is a vector SVG preview, and IMMEDIATELY include a complete, self-contained fenced ```svg``` artwork in the same reply (with explicit width, height, and viewBox; WARKAM renders ```svg``` blocks visually). Do not just ask permission or tell the user to use Python/Pillow instead. When verified tool outputs are supplied, stay strictly faithful to their exact values.";
+
+/// Builds native multi-turn chat message arrays from prior turns plus the final user message.
+/// When `enforce_alternation` is true (required by Anthropic Messages API), strips leading
+/// assistant messages and merges consecutive identical roles.
+pub(crate) fn build_chat_messages(
+    history: &[ChatMessage],
+    final_user: serde_json::Value,
+    enforce_alternation: bool,
+) -> Vec<serde_json::Value> {
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    for msg in history {
+        let role = match msg.role.trim().to_ascii_lowercase().as_str() {
+            "user" => "user",
+            "assistant" => "assistant",
+            _ => continue,
+        };
+        let text = msg.content.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if enforce_alternation && out.is_empty() && role == "assistant" {
+            continue;
+        }
+        if enforce_alternation {
+            if let Some(last) = out.last_mut() {
+                if last.get("role").and_then(|v| v.as_str()) == Some(role) {
+                    let prev = last
+                        .get("content")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    last["content"] = json!(format!("{prev}\n\n{text}"));
+                    continue;
+                }
+            }
+        }
+        out.push(json!({ "role": role, "content": text }));
+    }
+    if enforce_alternation {
+        if let Some(last) = out.last_mut() {
+            if last.get("role").and_then(|v| v.as_str()) == Some("user")
+                && final_user.get("images").is_none()
+            {
+                let prev = last
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let next = final_user
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                last["content"] = json!(format!("{prev}\n\n{next}"));
+                return out;
+            }
+        }
+    }
+    out.push(final_user);
+    out
+}
 
 fn is_loopback(endpoint: &str) -> bool {
     crate::http::parse_http_url(endpoint).is_ok_and(|(_, _, _, local)| local)
@@ -307,32 +367,42 @@ impl CloudProviderAdapter {
         let timeout_ms = req.reasoning_effort.timeout_ms(60_000);
 
         let (url, payload) = match self.record.protocol {
-            CloudProtocol::OpenAiCompat => (
-                join_api_url(&self.record.endpoint, "chat/completions"),
-                json!({
-                    "model": self.record.model_name,
-                    "messages": [
-                        {"role": "system", "content": system_text},
-                        {"role": "user", "content": req.prompt},
-                    ],
-                    "temperature": req.temperature,
-                    "max_tokens": req.max_tokens,
-                })
-                .to_string(),
-            ),
-            CloudProtocol::Anthropic => (
-                join_api_url(&self.record.endpoint, "messages"),
-                json!({
-                    "model": self.record.model_name,
-                    "system": system_text,
-                    "messages": [
-                        {"role": "user", "content": req.prompt},
-                    ],
-                    "temperature": req.temperature,
-                    "max_tokens": req.max_tokens.max(16),
-                })
-                .to_string(),
-            ),
+            CloudProtocol::OpenAiCompat => {
+                let mut msgs = vec![json!({"role": "system", "content": system_text})];
+                msgs.extend(build_chat_messages(
+                    &req.messages,
+                    json!({"role": "user", "content": req.prompt}),
+                    false,
+                ));
+                (
+                    join_api_url(&self.record.endpoint, "chat/completions"),
+                    json!({
+                        "model": self.record.model_name,
+                        "messages": msgs,
+                        "temperature": req.temperature,
+                        "max_tokens": req.max_tokens,
+                    })
+                    .to_string(),
+                )
+            }
+            CloudProtocol::Anthropic => {
+                let msgs = build_chat_messages(
+                    &req.messages,
+                    json!({"role": "user", "content": req.prompt}),
+                    true,
+                );
+                (
+                    join_api_url(&self.record.endpoint, "messages"),
+                    json!({
+                        "model": self.record.model_name,
+                        "system": system_text,
+                        "messages": msgs,
+                        "temperature": req.temperature,
+                        "max_tokens": req.max_tokens.max(16),
+                    })
+                    .to_string(),
+                )
+            }
         };
 
         let (status, body) =
@@ -626,6 +696,8 @@ impl InferenceAdapter for DeterministicEngine {
     }
 }
 
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn build_ollama_chat_payload(
     model: &str,
     stream: bool,
@@ -635,17 +707,45 @@ fn build_ollama_chat_payload(
     system_content: &str,
     user: serde_json::Value,
 ) -> serde_json::Value {
+    build_ollama_chat_payload_full(
+        model,
+        stream,
+        enable_think,
+        max_tokens,
+        temperature,
+        None,
+        system_content,
+        &[],
+        user,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_ollama_chat_payload_full(
+    model: &str,
+    stream: bool,
+    enable_think: bool,
+    max_tokens: u32,
+    temperature: f32,
+    num_ctx: Option<u32>,
+    system_content: &str,
+    history: &[ChatMessage],
+    user: serde_json::Value,
+) -> serde_json::Value {
+    let mut messages = vec![json!({"role": "system", "content": system_content})];
+    messages.extend(build_chat_messages(history, user, false));
+    let mut options = json!({
+        "num_predict": max_tokens,
+        "temperature": temperature,
+    });
+    if let Some(ctx) = num_ctx {
+        options["num_ctx"] = json!(ctx);
+    }
     let mut payload = json!({
         "model": model,
         "stream": stream,
-        "options": {
-            "num_predict": max_tokens,
-            "temperature": temperature,
-        },
-        "messages": [
-            {"role": "system", "content": system_content},
-            user
-        ]
+        "options": options,
+        "messages": messages,
     });
     if enable_think {
         payload["think"] = json!(true);
@@ -793,13 +893,15 @@ impl InferenceAdapter for OllamaAdapter {
             }
             user["images"] = json!(req.generation.images());
         }
-        let payload = build_ollama_chat_payload(
+        let payload = build_ollama_chat_payload_full(
             &self.model_name,
             preview.is_some(),
             enable_think,
             req.max_tokens,
             req.temperature,
+            req.num_ctx,
             &system_content,
+            &req.messages,
             user,
         )
         .to_string();
@@ -950,12 +1052,15 @@ impl InferenceAdapter for OpenAiCompatAdapter {
             .api_key_env
             .as_deref()
             .and_then(|var| std::env::var(var).ok());
+        let mut msgs = vec![json!({"role": "system", "content": build_system_message(req)})];
+        msgs.extend(build_chat_messages(
+            &req.messages,
+            json!({"role": "user", "content": req.prompt}),
+            false,
+        ));
         let payload = json!({
             "model": self.model_name,
-            "messages": [
-                {"role": "system", "content": build_system_message(req)},
-                {"role": "user", "content": req.prompt}
-            ],
+            "messages": msgs,
             "temperature": req.temperature,
             "max_tokens": req.max_tokens,
         })
@@ -1642,6 +1747,31 @@ mod tests {
             json!({"role": "user", "content": "hi"}),
         );
         assert_eq!(on.get("think"), Some(&json!(true)));
+
+        let multi = build_ollama_chat_payload_full(
+            "qwen2.5:1.5b",
+            false,
+            false,
+            1024,
+            0.15,
+            Some(8192),
+            "sys",
+            &[
+                ChatMessage {
+                    role: "user".into(),
+                    content: "First topic: MTMC".into(),
+                },
+                ChatMessage {
+                    role: "assistant".into(),
+                    content: "MTMC is in Jamshedpur.".into(),
+                },
+            ],
+            json!({"role": "user", "content": "What about its intake?"}),
+        );
+        assert_eq!(multi["options"]["num_ctx"], json!(8192));
+        assert_eq!(multi["messages"].as_array().map(Vec::len), Some(4));
+        assert_eq!(multi["messages"][1]["role"], json!("user"));
+        assert_eq!(multi["messages"][2]["role"], json!("assistant"));
     }
 
     #[test]

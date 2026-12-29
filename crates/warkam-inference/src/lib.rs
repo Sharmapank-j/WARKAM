@@ -21,7 +21,7 @@ pub use adapters::{
     LlamaCppNativeAdapter, MlcLlmAdapter, OllamaAdapter, OpenAiCompatAdapter, PocketNpuAdapter,
 };
 pub use gateway::{
-    verify_adapter_descriptor, InferenceAdapter, InferenceRequest, InferenceResponse,
+    verify_adapter_descriptor, ChatMessage, InferenceAdapter, InferenceRequest, InferenceResponse,
     IntelligentInferenceRouter, ModelCapabilityKind, ProviderDescriptor, ProviderRegistry,
     ReasoningEffort, RoutingContext, RoutingDecision, UniversalModelGateway,
 };

@@ -98,6 +98,8 @@ type RunInput = {
     mode?: string;
     preferred_provider?: string;
     history?: string;
+    messages?: Array<{ role: "user" | "assistant"; content: string }>;
+    project_context?: string;
     session?: string;
     intelligence_depth?: IntelligenceDepth;
     max_inference_calls?: number;

@@ -155,7 +155,21 @@ impl InferenceAdapter for LlamaCppAdapter {
             message: message.into(),
         };
         let system_prompt = crate::adapters::build_system_message(req);
-        let prompt = req.prompt.clone();
+        let prompt = if req.messages.is_empty() {
+            req.prompt.clone()
+        } else {
+            let mut joined = String::from("Conversation so far:\n");
+            for m in &req.messages {
+                let role = if m.role.eq_ignore_ascii_case("assistant") {
+                    "Assistant"
+                } else {
+                    "User"
+                };
+                joined.push_str(&format!("{role}: {}\n\n", m.content.trim()));
+            }
+            joined.push_str(&format!("User: {}", req.prompt.trim()));
+            joined
+        };
         let timeout_ms = req.reasoning_effort.timeout_ms(120_000);
         let visual = !req.generation.images().is_empty();
         let text = if visual {

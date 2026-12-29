@@ -165,6 +165,7 @@ export function ChatView({
     activeProjectId,
     activeSessionId,
     projects,
+    savedSessions,
     setSelectedProjectId,
     assignSessionProject,
   } = useWarkamStore();
@@ -173,7 +174,9 @@ export function ChatView({
   const [splitPct, setSplitPct] = useState(52);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [localRefreshBump, setLocalRefreshBump] = useState(0);
+  const [showJumpBottom, setShowJumpBottom] = useState(false);
   const draggingRef = useRef(false);
+  const feedScrollRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const effectiveSeed = homeRefreshSeed + localRefreshBump;
 
@@ -182,7 +185,7 @@ export function ChatView({
       ? "max-w-none"
       : contentWidth === "wide"
         ? "max-w-5xl"
-        : "max-w-3xl";
+        : "max-w-[780px]";
 
   const handleCopy = (turnId: string, text: string) => {
     void navigator.clipboard?.writeText(text).then(() => {
@@ -414,6 +417,55 @@ export function ChatView({
         ? "\n\nNo raster image-generation backend is configured yet. Briefly state that in one short sentence and IMMEDIATELY output a complete, compact, self-contained fenced ```svg``` artwork (under 12 lines, 4–7 simple colorful shapes/polygons/circles, explicit width, height, and viewBox; skip long multi-stop gradients so it finishes cleanly) right now. Output the SVG directly without asking first or suggesting Python/Pillow."
         : "";
 
+    const cleanTurns = [...turns]
+      .filter(
+        (t) =>
+          !t.pending &&
+          !t.error &&
+          t.text.trim().length > 0 &&
+          !/\[(?:ProtectedPolicies|ActiveWorkingContext|CurrentObjective|ComputedOutput)\]|<\/?untrusted_data|\[end of text\]/.test(
+            t.text
+          )
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .slice(-40);
+
+    const messagesPayload = cleanTurns.map((t) => {
+      const attachNote = t.attachments?.length
+        ? `\n[Attachments in this turn: ${t.attachments.map((a) => a.name).join(", ")}]`
+        : "";
+      return {
+        role: t.role,
+        content: `${t.text.slice(0, 2400)}${attachNote}`,
+      };
+    });
+
+    const projectParts: string[] = [];
+    if (activeProject) {
+      projectParts.push(`Project name: ${activeProject.name}`);
+      if (activeProject.description.trim()) {
+        projectParts.push(`Description: ${activeProject.description.trim()}`);
+      }
+      if (activeProject.instructions?.trim()) {
+        projectParts.push(`Project instructions:\n${activeProject.instructions.trim()}`);
+      }
+      if (activeProject.shareContext !== false) {
+        const siblings = savedSessions
+          .filter((s) => s.projectId === activeProject.id && s.id !== activeSessionId && s.turns.length > 0)
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .slice(0, 5);
+        if (siblings.length > 0) {
+          const digests = siblings.map((s) => {
+            const firstUser = s.turns.find((t) => t.role === "user")?.text.slice(0, 120) ?? "";
+            const lastAsst = [...s.turns].reverse().find((t) => t.role === "assistant" && !t.error)?.text.slice(0, 180) ?? "";
+            return `- ${s.title}: asked "${firstUser}"${lastAsst ? ` -> ${lastAsst}` : ""}`;
+          });
+          projectParts.push(`Recent sibling chats in this project:\n${digests.join("\n")}`);
+        }
+      }
+    }
+    const projectContextText = projectParts.length > 0 ? projectParts.join("\n\n") : undefined;
+
     void runMutation.mutateAsync(
       {
         objective: `${promptText}${svgHint}`,
@@ -425,18 +477,11 @@ export function ChatView({
         output_format: outputFormat,
         web_research: webResearchRequested && !status?.privacy_strict ? true : undefined,
         search_provider: webResearchRequested && !status?.privacy_strict ? searchProvider : undefined,
-        history: turns
-          .filter(
-            (t) =>
-              !t.pending &&
-              !t.error &&
-              !t.attachments?.length &&
-              !/\[(?:ProtectedPolicies|ActiveWorkingContext|CurrentObjective|ComputedOutput)\]|<\/?untrusted_data|\[end of text\]/.test(
-                t.text
-              )
-          )
-          .slice(-8)
-          .map((t) => `${t.role} ${t.text.slice(0, 900)}`)
+        messages: messagesPayload.length > 0 ? messagesPayload : undefined,
+        project_context: projectContextText,
+        history: messagesPayload
+          .slice(-12)
+          .map((m) => `${m.role} ${m.content.replace(/\s+/g, " ").slice(0, 700)}`)
           .join("\n"),
       }
     ).then(outcome => {
@@ -547,6 +592,17 @@ export function ChatView({
 
   const isEmptyHome = turns.length === 0;
 
+  const contextTurnCount = turns.filter((t) => !t.pending && !t.error).length;
+  const contextSummary =
+    contextTurnCount > 0 || activeProject
+      ? [
+          contextTurnCount > 0 ? `${contextTurnCount} turn${contextTurnCount === 1 ? "" : "s"}` : null,
+          activeProject ? `Project: ${activeProject.name}` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
+
   const composerEl = (
     <div className="space-y-2">
       {pending && stopMut.error && <p role="alert" className="text-xs text-danger">{stopMut.error.message}</p>}
@@ -566,6 +622,7 @@ export function ChatView({
         busy={pending || runMutation.isPending}
         offline={!online || !!status?.emergency_stop_active}
         offlineOnly={status?.privacy_strict}
+        contextSummary={contextSummary}
         onStop={runId && !stopMut.isPending ? () => stopMut.mutate(runId) : undefined}
         skills={skills}
         onSkillsChange={setSkills}
@@ -680,16 +737,24 @@ export function ChatView({
   ) : (
     <div className="flex h-full min-h-0 flex-1 flex-col">
       {projectBarEl}
-      <div className="flex-1 overflow-y-auto px-4 py-6" onScroll={e => {
-        const el = e.currentTarget;
-        followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
-      }}>
+      <div
+        ref={feedScrollRef}
+        className="wk-feed relative flex-1 overflow-y-auto px-4 py-6"
+        onScroll={e => {
+          const el = e.currentTarget;
+          const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+          followBottom.current = nearBottom;
+          setShowJumpBottom(!nearBottom);
+        }}
+      >
         <div className={`mx-auto flex ${widthClass} flex-col gap-7`}>
-          {turns.map((turn) => {
+          {[...turns]
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            .map((turn) => {
             if (turn.role === "user") {
               return (
                 <div key={turn.id} className="wk-enter flex justify-end">
-                  <div className="max-w-[78%] rounded-2xl bg-elevated px-4 py-2.5 text-[14.5px] leading-relaxed text-text">
+                  <div className="max-w-[82%] rounded-2xl border border-border/70 bg-elevated/90 px-4 py-2.5 text-[14.5px] leading-relaxed text-text shadow-[var(--wk-shadow-card)]">
                     <div className="whitespace-pre-wrap break-words">{turn.text}</div>
                     {turn.attachments && turn.attachments.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1">
@@ -1031,7 +1096,16 @@ export function ChatView({
         </div>
       </div>
 
-      <div className="shrink-0 bg-gradient-to-t from-bg via-bg to-transparent px-4 pb-4 pt-2">
+      <div className="relative shrink-0 bg-gradient-to-t from-bg via-bg to-transparent px-4 pb-4 pt-2">
+        {showJumpBottom && (
+          <button
+            type="button"
+            onClick={() => feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })}
+            className="absolute -top-9 left-1/2 -translate-x-1/2 rounded-full border border-border bg-surface/95 px-3 py-1 text-[11px] font-medium text-text shadow-[var(--wk-shadow-card)] backdrop-blur transition-colors hover:border-accent/50 hover:text-accent"
+          >
+            Jump to latest ↓
+          </button>
+        )}
         <div className={`mx-auto ${widthClass}`}>{composerEl}</div>
       </div>
     </div>

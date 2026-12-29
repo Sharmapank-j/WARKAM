@@ -43,12 +43,16 @@ export function ProjectsView() {
   const [creating, setCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [draftDesc, setDraftDesc] = useState("");
+  const [draftInstructions, setDraftInstructions] = useState("");
   const [draftColor, setDraftColor] = useState(PROJECT_COLORS[0]);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDesc] = useState("");
+  const [editInstructions, setEditInstructions] = useState("");
+  const [editShareContext, setEditShareContext] = useState(true);
   const [editColor, setEditColor] = useState(PROJECT_COLORS[0]);
+  const [chatSort, setChatSort] = useState<"newest" | "oldest" | "messages">("newest");
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [addExistingId, setAddExistingId] = useState("");
@@ -60,10 +64,15 @@ export function ProjectsView() {
 
   const projectChats = useMemo(() => {
     if (!activeProject) return [];
-    return savedSessions
-      .filter((s) => s.projectId === activeProject.id)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  }, [savedSessions, activeProject]);
+    const list = savedSessions.filter((s) => s.projectId === activeProject.id);
+    if (chatSort === "oldest") {
+      return [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    }
+    if (chatSort === "messages") {
+      return [...list].sort((a, b) => b.turns.length - a.turns.length);
+    }
+    return [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }, [savedSessions, activeProject, chatSort]);
 
   const availableToAdd = useMemo(() => {
     if (!activeProject) return [];
@@ -75,10 +84,13 @@ export function ProjectsView() {
     createProject({
       name: draftName,
       description: draftDesc,
+      instructions: draftInstructions,
+      shareContext: true,
       color: draftColor,
     });
     setDraftName("");
     setDraftDesc("");
+    setDraftInstructions("");
     setDraftColor(PROJECT_COLORS[0]);
     setCreating(false);
   };
@@ -88,6 +100,8 @@ export function ProjectsView() {
     setEditingId(activeProject.id);
     setEditName(activeProject.name);
     setEditDesc(activeProject.description);
+    setEditInstructions(activeProject.instructions ?? "");
+    setEditShareContext(activeProject.shareContext !== false);
     setEditColor(activeProject.color);
   };
 
@@ -96,6 +110,8 @@ export function ProjectsView() {
     updateProject(editingId, {
       name: editName,
       description: editDesc,
+      instructions: editInstructions,
+      shareContext: editShareContext,
       color: editColor,
     });
     setEditingId(null);
@@ -150,6 +166,13 @@ export function ProjectsView() {
                 className="text-xs"
               />
             </div>
+            <textarea
+              value={draftInstructions}
+              onChange={(e) => setDraftInstructions(e.target.value)}
+              rows={3}
+              placeholder="Shared project instructions & context (goals, domain rules, coding conventions, facts every chat inside this project should remember)…"
+              className="w-full rounded-control border border-border bg-bg px-3 py-2 text-xs text-text placeholder:text-muted/65 focus:border-accent/70 focus:outline-none"
+            />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-muted">Color</span>
@@ -246,6 +269,22 @@ export function ProjectsView() {
                         placeholder="Description"
                       />
                     </div>
+                    <textarea
+                      value={editInstructions}
+                      onChange={(e) => setEditInstructions(e.target.value)}
+                      rows={4}
+                      placeholder="Shared project instructions & background context injected into every chat inside this project…"
+                      className="w-full rounded-control border border-border bg-bg px-3 py-2 text-xs text-text placeholder:text-muted/65 focus:border-accent/70 focus:outline-none"
+                    />
+                    <label className="flex items-center gap-2 text-[11px] text-muted">
+                      <input
+                        type="checkbox"
+                        checked={editShareContext}
+                        onChange={(e) => setEditShareContext(e.target.checked)}
+                        className="rounded border-border accent-accent"
+                      />
+                      Share summaries of recent sibling conversations across chats in this project
+                    </label>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         {PROJECT_COLORS.map((c) => (
@@ -316,6 +355,22 @@ export function ProjectsView() {
               </CardHeader>
 
               <CardContent className="space-y-3 text-xs">
+                {activeProject.instructions?.trim() && editingId !== activeProject.id && (
+                  <div className="rounded-control border border-accent/25 bg-accent/5 p-3">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-accent">
+                        Shared project context
+                      </span>
+                      <Badge variant="outline">
+                        {activeProject.shareContext !== false ? "Sibling chats shared" : "Instructions only"}
+                      </Badge>
+                    </div>
+                    <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-text/90">
+                      {activeProject.instructions}
+                    </p>
+                  </div>
+                )}
+
                 {confirmDeleteId === activeProject.id && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-danger/40 bg-danger/10 p-3">
                     <span className="text-danger">
@@ -354,7 +409,7 @@ export function ProjectsView() {
                     <NativeSelect
                       value={addExistingId}
                       onChange={(e) => setAddExistingId(e.target.value)}
-                      className="min-w-[200px] flex-1 text-xs"
+                      className="h-8 min-w-[200px] flex-1 py-0 text-xs"
                     >
                       <option value="">Move an existing chat into this project…</option>
                       {availableToAdd.map((ses) => (
@@ -396,8 +451,22 @@ export function ProjectsView() {
                   </div>
                 ) : (
                   <div className="space-y-1.5">
-                    <div className="text-[11px] text-muted">
-                      {projectChats.length} conversation{projectChats.length === 1 ? "" : "s"}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] text-muted">
+                        {projectChats.length} conversation{projectChats.length === 1 ? "" : "s"}
+                      </div>
+                      <NativeSelect
+                        aria-label="Sort project conversations"
+                        value={chatSort}
+                        onChange={(e) =>
+                          setChatSort(e.target.value as "newest" | "oldest" | "messages")
+                        }
+                        className="h-7 w-auto py-0 text-[11px]"
+                      >
+                        <option value="newest">Newest first</option>
+                        <option value="oldest">Oldest first (chronological)</option>
+                        <option value="messages">Most messages</option>
+                      </NativeSelect>
                     </div>
                     {projectChats.map((ses) => (
                       <div

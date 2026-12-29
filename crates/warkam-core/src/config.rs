@@ -117,7 +117,7 @@ impl Default for WarkamConfig {
             offline_only: true,
             max_parallel_agents: 2,
             max_retries: 2,
-            default_context_budget_bytes: 16_384,
+            default_context_budget_bytes: 32_768,
             default_cost_limit_usd: 0.0,
             ollama_endpoint: "http://127.0.0.1:11434".to_string(),
             ollama_model: None,

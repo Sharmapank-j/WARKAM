@@ -171,33 +171,49 @@ export function PageHeading({
 }
 
 function renderInlineMarkdown(text: string) {
-  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g).map((part, pIdx) => {
-    if (part.startsWith("`") && part.endsWith("`")) {
-      return (
-        <code
-          key={pIdx}
-          className="rounded bg-elevated px-1 py-0.5 font-mono text-[12px] text-accent"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return (
-        <strong key={pIdx} className="font-semibold text-text">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
-      return (
-        <em key={pIdx} className="italic text-text">
-          {part.slice(1, -1)}
-        </em>
-      );
-    }
-    return <span key={pIdx}>{part}</span>;
-  });
+  return text
+    .split(/(\[[^\]\n]+\]\(https:\/\/[^)\s]+\)|`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g)
+    .map((part, pIdx) => {
+      const linkMatch = part.match(/^\[([^\]\n]+)\]\((https:\/\/[^)\s]+)\)$/);
+      if (linkMatch) {
+        return (
+          <a
+            key={pIdx}
+            href={linkMatch[2]}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent underline decoration-accent/40 underline-offset-2 transition-colors hover:decoration-accent"
+          >
+            {linkMatch[1]}
+          </a>
+        );
+      }
+      if (part.startsWith("`") && part.endsWith("`")) {
+        return (
+          <code
+            key={pIdx}
+            className="rounded border border-border/60 bg-elevated/80 px-1.5 py-0.5 font-mono text-[12px] text-accent"
+          >
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      if (part.startsWith("**") && part.endsWith("**")) {
+        return (
+          <strong key={pIdx} className="font-semibold text-text">
+            {part.slice(2, -2)}
+          </strong>
+        );
+      }
+      if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+        return (
+          <em key={pIdx} className="italic text-text">
+            {part.slice(1, -1)}
+          </em>
+        );
+      }
+      return <span key={pIdx}>{part}</span>;
+    });
 }
 
 export function buildSafePreviewDoc(lang: string, code: string): string {
@@ -205,7 +221,7 @@ export function buildSafePreviewDoc(lang: string, code: string): string {
     `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';">`;
   const lower = lang.toLowerCase();
   if (lower === "svg" || (lower === "xml" && /<svg[\s>]/i.test(code))) {
-    return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>html,body{margin:0;padding:16px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#101114;color:#ECEDF0;}svg{max-width:100%;max-height:280px;height:auto;}</style></head><body>${code}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>html,body{margin:0;padding:8px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#101114;color:#ECEDF0;overflow:hidden;}svg{max-width:100%;max-height:240px;height:auto;display:block;}</style></head><body>${code}</body></html>`;
   }
   return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#101114;}</style></head><body>${code}</body></html>`;
 }
@@ -295,7 +311,7 @@ function CodeBlock({
             sandbox=""
             referrerPolicy="no-referrer"
             srcDoc={buildSafePreviewDoc(lang || "html", inner)}
-            className="h-64 w-full rounded border border-border/70 bg-bg"
+            className="h-[272px] w-full rounded border border-border/70 bg-[#101114]"
           />
           <div className="text-[10px] text-muted/80">
             Sandboxed static preview · scripts, network &amp; storage disabled
@@ -335,13 +351,24 @@ export function SafeProse({
         const nodes: React.ReactNode[] = [];
         let listItems: string[] = [];
         let orderedItems: string[] = [];
+        let tableRows: string[][] = [];
+
+        const splitTableRow = (row: string) =>
+          row
+            .trim()
+            .replace(/^\||\|$/g, "")
+            .split("|")
+            .map((c) => c.trim());
+
+        const isTableSeparator = (row: string) =>
+          /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(row);
 
         const flushLists = (keyPrefix: string) => {
           if (listItems.length > 0) {
             nodes.push(
-              <ul key={`${keyPrefix}-ul`} className="list-disc space-y-1 pl-5">
+              <ul key={`${keyPrefix}-ul`} className="list-disc space-y-1.5 pl-5 marker:text-accent/70">
                 {listItems.map((item, li) => (
-                  <li key={li}>{renderInlineMarkdown(item)}</li>
+                  <li key={li} className="leading-relaxed">{renderInlineMarkdown(item)}</li>
                 ))}
               </ul>
             );
@@ -349,13 +376,43 @@ export function SafeProse({
           }
           if (orderedItems.length > 0) {
             nodes.push(
-              <ol key={`${keyPrefix}-ol`} className="list-decimal space-y-1 pl-5">
+              <ol key={`${keyPrefix}-ol`} className="list-decimal space-y-1.5 pl-5 marker:font-mono marker:text-xs marker:text-accent/80">
                 {orderedItems.map((item, li) => (
-                  <li key={li}>{renderInlineMarkdown(item)}</li>
+                  <li key={li} className="leading-relaxed">{renderInlineMarkdown(item)}</li>
                 ))}
               </ol>
             );
             orderedItems = [];
+          }
+          if (tableRows.length > 0) {
+            const [head, ...body] = tableRows;
+            nodes.push(
+              <div key={`${keyPrefix}-tbl`} className="my-2 overflow-x-auto rounded-lg border border-border/80 bg-surface/60">
+                <table className="w-full border-collapse text-left text-[12.5px]">
+                  <thead className="border-b border-border/80 bg-elevated/60">
+                    <tr>
+                      {head.map((cell, ci) => (
+                        <th key={ci} className="px-3 py-2 font-semibold text-text">
+                          {renderInlineMarkdown(cell)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {body.map((row, ri) => (
+                      <tr key={ri} className="border-b border-border/40 last:border-0">
+                        {row.map((cell, ci) => (
+                          <td key={ci} className="px-3 py-1.5 text-text/90">
+                            {renderInlineMarkdown(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+            tableRows = [];
           }
         };
 
@@ -366,16 +423,24 @@ export function SafeProse({
             flushLists(`${idx}-${lIdx}`);
             return;
           }
-          const headingMatch = trimmed.match(/^(#{1,3})\s+(.*)$/);
+          if (trimmed.includes("|") && (trimmed.startsWith("|") || tableRows.length > 0)) {
+            if (isTableSeparator(trimmed)) return;
+            if (listItems.length > 0 || orderedItems.length > 0) flushLists(`${idx}-${lIdx}-pre`);
+            tableRows.push(splitTableRow(trimmed));
+            return;
+          }
+          const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
           if (headingMatch) {
             flushLists(`${idx}-${lIdx}`);
             const level = headingMatch[1].length;
             const cls =
               level === 1
-                ? "mt-2 text-base font-semibold tracking-tight text-text"
+                ? "mt-3 border-b border-border/50 pb-1 text-[16.5px] font-semibold tracking-tight text-text"
                 : level === 2
-                  ? "mt-1.5 text-sm font-semibold text-text"
-                  : "mt-1 text-xs font-semibold uppercase tracking-wide text-muted";
+                  ? "mt-2.5 text-[14.5px] font-semibold tracking-tight text-text"
+                  : level === 3
+                    ? "mt-2 text-[13px] font-semibold text-accent/95"
+                    : "mt-1.5 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted";
             nodes.push(
               <div key={`${idx}-${lIdx}`} className={cls}>
                 {renderInlineMarkdown(headingMatch[2])}
@@ -383,42 +448,42 @@ export function SafeProse({
             );
             return;
           }
-          const ulMatch = trimmed.match(/^[-*]\s+(.*)$/);
+          const ulMatch = trimmed.match(/^[-*•]\s+(.*)$/);
           if (ulMatch) {
-            if (orderedItems.length > 0) flushLists(`${idx}-${lIdx}-pre`);
+            if (orderedItems.length > 0 || tableRows.length > 0) flushLists(`${idx}-${lIdx}-pre`);
             listItems.push(ulMatch[1]);
             return;
           }
-          const olMatch = trimmed.match(/^\d+\.\s+(.*)$/);
+          const olMatch = trimmed.match(/^\d+[.)]\s+(.*)$/);
           if (olMatch) {
-            if (listItems.length > 0) flushLists(`${idx}-${lIdx}-pre`);
+            if (listItems.length > 0 || tableRows.length > 0) flushLists(`${idx}-${lIdx}-pre`);
             orderedItems.push(olMatch[1]);
             return;
           }
           flushLists(`${idx}-${lIdx}`);
           if (/^([-*_]){3,}$/.test(trimmed)) {
-            nodes.push(<hr key={`${idx}-${lIdx}`} className="my-2 border-border/70" />);
+            nodes.push(<hr key={`${idx}-${lIdx}`} className="my-3 border-border/60" />);
             return;
           }
           if (trimmed.startsWith("> ")) {
             nodes.push(
               <blockquote
                 key={`${idx}-${lIdx}`}
-                className="border-l-2 border-accent/60 pl-3 text-muted"
+                className="my-1.5 rounded-r-md border-l-2 border-accent/65 bg-surface/50 py-1.5 pl-3 pr-2 text-muted"
               >
                 {renderInlineMarkdown(trimmed.slice(2))}
               </blockquote>
             );
           } else {
             nodes.push(
-              <p key={`${idx}-${lIdx}`} className="break-words">
+              <p key={`${idx}-${lIdx}`} className="break-words leading-[1.68]">
                 {renderInlineMarkdown(line)}
               </p>
             );
           }
         });
         flushLists(`${idx}-end`);
-        return <div key={idx} className="space-y-1.5">{nodes}</div>;
+        return <div key={idx} className="space-y-2">{nodes}</div>;
       })}
     </div>
   );
