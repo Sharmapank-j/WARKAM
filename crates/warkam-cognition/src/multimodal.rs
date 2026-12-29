@@ -154,7 +154,7 @@ fn detect_flac_meta(bytes: &[u8]) -> Option<Value> {
         | ((s[15] as u64) << 16)
         | ((s[16] as u64) << 8)
         | (s[17] as u64);
-    let duration_s = (sample_rate > 0).then(|| (total_samples as f64) / (sample_rate as f64));
+    let duration_s = (sample_rate > 0).then_some((total_samples as f64) / (sample_rate as f64));
     Some(json!({
         "format": "flac",
         "channels": channels,

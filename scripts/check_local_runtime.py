@@ -19,6 +19,7 @@ seen_images = []
 waiting = threading.Event()
 release = threading.Event()
 prompts = []
+all_turns = []
 models = []
 
 
@@ -45,10 +46,13 @@ class Fixture(BaseHTTPRequestHandler):
             self.respond({"capabilities": ["completion", "vision"] if body["model"] == "first" else ["completion"]})
             return
         assert self.path == "/api/chat"
-        prompt = next(m["content"] for m in body["messages"] if m["role"] == "user")
+        user_messages = [m for m in body["messages"] if m["role"] == "user"]
+        last_user = user_messages[-1]
+        prompt = last_user["content"]
         prompts.append(prompt)
+        all_turns.append("\n".join(m["content"] for m in body["messages"] if m["role"] in ("user", "assistant")))
         models.append(body["model"])
-        images = next(m.get("images", []) for m in body["messages"] if m["role"] == "user")
+        images = last_user.get("images", [])
         if images:
             seen_images.append(images)
         if body.get("stream") and ("live-answers" in prompt or images):
@@ -140,7 +144,7 @@ def run_checks():
     assert trace["steps"][0]["sequence"] == trace["total"]
     assert "prior-message" not in json.dumps(trace) and "fixture reply" not in json.dumps(trace)
     call("models/specialists", {"models": []})
-    assert "prior-message" in prompts[-1] and "fixture reply" in prompts[-1]
+    assert "prior-message" in all_turns[-1] and "fixture reply" in prompts[-1]
     assert "prior-message" not in result["task"]["objective"]
     print("PASS model switch, invalid selection, two role calls, synthesis and history")
     task = result["task"]

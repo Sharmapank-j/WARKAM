@@ -3358,10 +3358,15 @@ fn parse_history_lines(history: &str) -> Vec<warkam_inference::ChatMessage> {
                 role: "assistant".into(),
                 content: rest.trim().to_string(),
             });
-        } else if let Some(last) = out.last_mut() {
-            if !trimmed.is_empty() {
+        } else if !trimmed.is_empty() {
+            if let Some(last) = out.last_mut() {
                 last.content.push('\n');
                 last.content.push_str(raw);
+            } else {
+                out.push(warkam_inference::ChatMessage {
+                    role: "user".into(),
+                    content: trimmed.to_string(),
+                });
             }
         }
     }
@@ -3542,5 +3547,9 @@ mod prompt_budget_tests {
             sanitize_history_text(dirty),
             "user hi\nassistant clean answer"
         );
+        let legacy = parse_history_lines("prior-message");
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].role, "user");
+        assert_eq!(legacy[0].content, "prior-message");
     }
 }
