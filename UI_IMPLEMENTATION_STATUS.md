@@ -2,7 +2,7 @@
 
 ## Unreleased integration branch
 
-Chat → Skills offers Auto, Off, search, individual selection and three combinations for one message. Observer shows the selected stages, synthesis guidance bytes and selection reason. The embedded fallback uses automatic routing only.
+Chat applies relevant skills automatically and displays their names below the reply. The names link to Observer. Chat → Skills offers Auto, Off, search, individual selection and three combinations for one message. Observer shows the selected stages, synthesis guidance bytes and selection reason. The embedded fallback uses automatic routing only.
 
 Live drafts render as plain text until the saved answer is ready. Image previews are transient. The React composer accepts JPEG, PNG and WebP and resizes to at most 1600 pixels on the longest side. It sends JPEG data with the current message. Text files over 6,000 characters prompt for an excerpt. The embedded fallback supports a single PNG or JPEG.
 

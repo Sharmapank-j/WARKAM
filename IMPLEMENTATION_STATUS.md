@@ -2,7 +2,7 @@
 
 ## v0.2 foundation · Unreleased
 
-Experimental · The kernel selects up to four built-in [skills](skills/README.md) per task. Ordered guidance shares the existing synthesis call and any eligible reviewer slots. The deterministic provider skips guidance.
+Experimental · The kernel uses task phrasing and image presence to automatically select up to four built-in [skills](skills/README.md) per task. Ordered guidance shares the existing synthesis call and any eligible reviewer slots. The deterministic provider skips guidance.
 
 Native llama.cpp and PocketNPU CLI requests size the context window using the composed prompt, requested generation length and current device profile.
 

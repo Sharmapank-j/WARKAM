@@ -476,6 +476,9 @@ pub struct TaskInferenceConfig {
     pub preferred_provider: Option<String>,
     pub selected_provider: Option<String>,
     pub selected_model: Option<String>,
+    /// Display names of guides included in the successful synthesis request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied_skills: Vec<String>,
     pub estimated_cost_usd: f64,
 }
 
@@ -594,6 +597,7 @@ impl UniversalTaskContract {
                 preferred_provider: None,
                 selected_provider: None,
                 selected_model: None,
+                applied_skills: Vec::new(),
                 estimated_cost_usd: 0.0,
             },
             environment_config: TaskEnvironmentConfig {

@@ -106,6 +106,13 @@ def check_chat(url):
                 wait("""return document.querySelector('[aria-label="Choose skills"]').innerText.includes('Auto')""")
                 new_chat()
                 wait("return !!document.querySelector('main')?.innerText.includes('What would you like to work on?')")
+                el = wd("/element", {"using": "css selector", "value": 'textarea[aria-label="Objective composer"]'})
+                wd("/element/" + next(iter(el.values())) + "/value", {"text": "My app keeps crashing\ue007"})
+                wait("""return document.querySelector('button[aria-label="Applied skills"]')
+                     ?.innerText.includes('Debugging')""")
+                print(f"PASS {width}px automatic text skill without opening the picker")
+                new_chat()
+                wait("return !!document.querySelector('main')?.innerText.includes('What would you like to work on?')")
                 if width < 600:
                     wait("""return ![...document.querySelectorAll('nav[aria-label="Primary navigation"]')].some(x => x.offsetWidth)""")
                     wd("/execute/sync", {"args":[], "script":"""
@@ -126,6 +133,9 @@ def check_chat(url):
                     wait("""return document.querySelector('[data-live-answer]')?.textContent === 'Visible Δ'""")
                     Path(f"ci-artifacts/vision-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
                     wait("""return !document.querySelector('[data-live-answer]') && document.querySelector('main').innerText.includes('Visible Δ final')""")
+                    wait("""return document.querySelector('button[aria-label="Applied skills"]')
+                         ?.innerText.includes('Visual interpretation')""")
+                    print("PASS automatic image skill without opening the picker")
                     print("PASS mobile image input and live partial answer rendered before final response")
                     new_chat()
                 if width > 1000:

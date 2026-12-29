@@ -2,6 +2,8 @@
 
 ## v0.2 multi-agent harness upgrade · Unreleased
 
+- Expanded automatic routing for everyday requests and images. Chat now shows applied guides linked to Observer.
+
 - Added 50 built-in skills, automatic and manual composition, a per-message skills picker, CLI controls and Observer trace metadata.
 
 - Fixed a PocketNPU context limit that counted the prompt against a 512-token reply. Both GGUF runners now size their windows using current resources.

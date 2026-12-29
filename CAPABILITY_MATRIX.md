@@ -2,7 +2,7 @@
 
 ## v0.2 foundation · Unreleased
 
-Experimental · [50 task-scoped model guides](skills/README.md) are available from Chat, `warkam skills` and `GET /api/skills`. They share the existing model and permission boundaries. Native tool counts are unchanged.
+Experimental · [50 task-scoped model guides](skills/README.md) are available from Chat, `warkam skills` and `GET /api/skills`. Matching guides are applied automatically to eligible model requests. The task response lists applied guide names in `inference_config.applied_skills` when present. They share the existing model and permission boundaries. Native tool counts are unchanged.
 
 Native context limits range from 1,024 to 8,192 tokens by resource profile. Short prompts can use a smaller window.
 
