@@ -77,6 +77,9 @@ impl Projects {
         cfg.offline_only = true;
         let mut kernel =
             WarkamKernel::with_stop(cfg, Default::default(), self.stop.clone()).await?;
+        kernel.browse_callback = Some(Arc::new(|url, scroll| {
+            Box::pin(crate::browser::browse_for_chat(url, scroll))
+        }));
         crate::cloud::sync_into_kernel(&mut kernel);
         let live = Live::new(&kernel);
         let shared = (Arc::new(Mutex::new(kernel)), live);

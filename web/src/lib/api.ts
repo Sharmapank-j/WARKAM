@@ -4,6 +4,8 @@ import type {
   CapabilityManifest,
   CloudProtocol,
   CloudStateResponse,
+  ContextPreviewResponse,
+  CrossChatEntry,
   EnvResponse,
   EventsResponse,
   EvolutionResponse,
@@ -100,6 +102,7 @@ type RunInput = {
     history?: string;
     messages?: Array<{ role: "user" | "assistant"; content: string }>;
     project_context?: string;
+    cross_chats?: CrossChatEntry[];
     session?: string;
     intelligence_depth?: IntelligenceDepth;
     max_inference_calls?: number;
@@ -387,10 +390,35 @@ export const warkamApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+  updateMemory: (
+    id: string,
+    payload: {
+      title?: string;
+      content?: string;
+      kind?: string;
+      pinned?: boolean;
+      epistemic_status?: string;
+      retention_days?: number | null;
+    }
+  ) =>
+    apiJson<MemoryEntry>(`/api/memory/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  exportMemory: () =>
+    apiJson<{ schema: string; entries: MemoryEntry[] }>("/api/memory/export"),
   deleteMemory: (id: string) =>
     apiJson<{ deleted: boolean; id: string }>(`/api/memory/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
+  deleteKnowledge: (id: string) =>
+    apiJson<{ deleted: boolean; id: string }>(`/api/knowledge/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  contextPreview: () => apiJson<ContextPreviewResponse>("/api/context/preview"),
+  exportUserProfile: () =>
+    apiJson<{ schema: string; items: UserProfileResponse["items"] }>("/api/user-profile/export"),
   knowledge: (q?: string) =>
     apiJson<KnowledgeResponse>(`/api/knowledge${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   addKnowledge: (payload: {

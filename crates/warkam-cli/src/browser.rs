@@ -973,6 +973,51 @@ pub struct NavigatePayload {
     url: String,
 }
 
+/// Read-only headless browser helper for permission-gated chat tool calls.
+/// Does NOT lock `SharedKernel` so it cannot deadlock when invoked from inside `execute_prepared`.
+pub async fn browse_for_chat(url: String, scroll: Option<String>) -> Result<Value> {
+    let validated_url = validate_browse_url(&url)?;
+    let mut guard = global_browser().lock().await;
+    if guard.is_none() {
+        *guard = Some(launch_session().await?);
+    }
+    let session = guard
+        .as_mut()
+        .ok_or_else(|| WarkamError::CapabilityFailed("browser session unavailable".into()))?;
+    let final_url = navigate_checked(session, &validated_url).await?;
+    if let Some(dir) = scroll.as_deref() {
+        let payload = ActionPayload {
+            action: "scroll".into(),
+            direction: Some(dir.to_string()),
+            amount: Some(640),
+            ref_id: None,
+            x: None,
+            y: None,
+            text: None,
+            submit: false,
+            key: None,
+            url: None,
+        };
+        let _ = apply_action(session, &payload).await?;
+    }
+    let snap = capture_snapshot(session, false).await?;
+    Ok(json!({
+        "url": final_url,
+        "title": snap.title,
+        "scroll_y": snap.scroll_y,
+        "scroll_height": snap.scroll_height,
+        "captcha_detected": snap.captcha_detected,
+        "captcha_reason": snap.captcha_reason,
+        "text_excerpt": snap.text_excerpt.chars().take(1800).collect::<String>(),
+        "links": snap.elements.iter().take(12).map(|e| json!({
+            "ref": e.ref_id,
+            "tag": e.tag,
+            "text": e.text.chars().take(80).collect::<String>(),
+            "href": e.href,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
 pub async fn navigate(
     Extension(k): Extension<SharedKernel>,
     Json(payload): Json<NavigatePayload>,

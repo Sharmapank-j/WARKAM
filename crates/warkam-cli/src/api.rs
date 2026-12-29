@@ -7,7 +7,7 @@ use axum::{
     http::{header, HeaderValue, StatusCode, Uri},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -178,6 +178,8 @@ struct RunTaskPayload {
     messages: Vec<warkam_inference::ChatMessage>,
     #[serde(default)]
     project_context: Option<String>,
+    #[serde(default)]
+    cross_chats: Vec<warkam_kernel::CrossChatEntry>,
     session: Option<String>,
     objective: String,
     mode: Option<String>,
@@ -200,6 +202,16 @@ struct AddMemoryPayload {
     kind: Option<String>,
     pinned: Option<bool>,
     epistemic_status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateMemoryPayload {
+    title: Option<String>,
+    content: Option<String>,
+    kind: Option<String>,
+    pinned: Option<bool>,
+    epistemic_status: Option<String>,
+    retention_days: Option<Option<u32>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -382,12 +394,19 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
         )
         .route("/api/tasks/{id}/blackboard", get(crate::live::blackboard))
         .route("/api/memory", get(api_list_memory).post(api_add_memory))
-        .route("/api/memory/{id}", delete(api_delete_memory))
+        .route("/api/memory/export", get(api_export_memory))
+        .route(
+            "/api/memory/{id}",
+            patch(api_update_memory).delete(api_delete_memory),
+        )
         .route("/api/knowledge", get(api_knowledge).post(api_add_knowledge))
+        .route("/api/knowledge/{id}", delete(api_delete_knowledge))
+        .route("/api/context/preview", get(api_context_preview))
         .route(
             "/api/user-profile",
             get(api_get_user_profile).post(api_upsert_user_profile),
         )
+        .route("/api/user-profile/export", get(api_export_user_profile))
         .route(
             "/api/user-profile/{category}/{key}",
             delete(api_delete_user_profile),
@@ -445,6 +464,9 @@ pub async fn serve_http(kernel: WarkamKernel, bind: &str, web_dir: Option<PathBu
     let mut kernel = kernel;
     kernel.config.workspace_root = kernel.config.data_dir.join("workspace");
     std::fs::create_dir_all(&kernel.config.workspace_root)?;
+    kernel.browse_callback = Some(Arc::new(|url, scroll| {
+        Box::pin(crate::browser::browse_for_chat(url, scroll))
+    }));
     crate::cloud::sync_into_kernel(&mut kernel);
     let config = kernel.config.clone();
     let live = Live::new(&kernel);
@@ -776,6 +798,7 @@ async fn api_run_task(
     req.history = payload.history.unwrap_or_default();
     req.messages = payload.messages;
     req.project_context = payload.project_context;
+    req.cross_chats = payload.cross_chats;
     req.mode = kernel.config.mode;
     req.budget.max_retries = kernel.config.max_retries;
     req.budget.max_context_bytes = kernel.config.default_context_budget_bytes;
@@ -939,6 +962,117 @@ async fn api_add_memory(
         StatusCode::CREATED,
         Json(serde_json::to_value(entry).unwrap_or_else(|_| json!({}))),
     ))
+}
+
+async fn api_update_memory(
+    Extension(k): Extension<SharedKernel>,
+    Path(id): Path<String>,
+    Json(payload): Json<UpdateMemoryPayload>,
+) -> ApiResult {
+    let kind = payload.kind.as_deref().map(|raw| match raw {
+        "episodic" => MemoryKind::Episodic,
+        "procedural" => MemoryKind::Procedural,
+        "project" => MemoryKind::Project,
+        "failure" => MemoryKind::Failure,
+        "evidence" => MemoryKind::Evidence,
+        "creative" => MemoryKind::Creative,
+        "research" => MemoryKind::Research,
+        "device" => MemoryKind::Device,
+        "performance" => MemoryKind::Performance,
+        "evolutionary" => MemoryKind::Evolutionary,
+        _ => MemoryKind::Semantic,
+    });
+    let epistemic = payload
+        .epistemic_status
+        .as_deref()
+        .map(|s| parse_epistemic(Some(s), EpistemicStatus::UserBelief));
+    let mut kernel = k.lock().await;
+    let entry = kernel
+        .memory
+        .update(
+            &MemoryId::from_raw(id),
+            payload.title,
+            payload.content,
+            kind,
+            epistemic,
+            payload.pinned,
+            payload.retention_days,
+        )
+        .map_err(err_response)?;
+    kernel.reindex_hybrid_stores().await.map_err(err_response)?;
+    Ok((
+        StatusCode::OK,
+        Json(serde_json::to_value(entry).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn api_export_memory(Extension(k): Extension<SharedKernel>) -> ApiResult {
+    let kernel = k.lock().await;
+    let exported = kernel.memory.export_json().map_err(err_response)?;
+    let parsed: Value = serde_json::from_str(&exported).unwrap_or_else(|_| json!([]));
+    Ok((
+        StatusCode::OK,
+        Json(json!({ "schema": "warkam-memory-v1", "entries": parsed })),
+    ))
+}
+
+async fn api_delete_knowledge(
+    Extension(k): Extension<SharedKernel>,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let mut kernel = k.lock().await;
+    let removed = kernel
+        .knowledge
+        .remove_node(&warkam_core::KnowledgeNodeId::from_raw(id.clone()))
+        .map_err(err_response)?;
+    if !removed {
+        return Err(err_response(WarkamError::NotFound(format!(
+            "knowledge node {id}"
+        ))));
+    }
+    kernel.reindex_hybrid_stores().await.map_err(err_response)?;
+    Ok((StatusCode::OK, Json(json!({ "deleted": true, "id": id }))))
+}
+
+async fn api_export_user_profile(Extension(k): Extension<SharedKernel>) -> ApiResult {
+    let kernel = k.lock().await;
+    let exported = kernel.user_profile.export_json().map_err(err_response)?;
+    let parsed: Value = serde_json::from_str(&exported).unwrap_or_else(|_| json!([]));
+    Ok((
+        StatusCode::OK,
+        Json(json!({ "schema": "warkam-user-profile-v1", "items": parsed })),
+    ))
+}
+
+async fn api_context_preview(Extension(k): Extension<SharedKernel>) -> Json<Value> {
+    let kernel = k.lock().await;
+    let (core_directive, background) = kernel.user_profile.format_for_prompt();
+    let pinned_memories: Vec<_> = kernel
+        .memory
+        .list(None)
+        .into_iter()
+        .filter(|m| m.pinned)
+        .map(|m| json!({ "id": m.id, "title": m.title, "kind": m.kind, "bytes": m.content.len() }))
+        .collect();
+    Json(json!({
+        "context_budget_bytes": kernel.config.default_context_budget_bytes,
+        "offline_only": kernel.config.offline_only,
+        "privacy_strict": kernel.config.privacy_strict,
+        "profile_directive": core_directive,
+        "profile_background": background,
+        "profile_items_count": kernel.user_profile.items.len(),
+        "pinned_memories": pinned_memories,
+        "total_memories": kernel.memory.list(None).len(),
+        "knowledge_nodes": kernel.knowledge.nodes.len(),
+        "tools_available": [
+            "chats.list", "chats.search", "chats.read", "projects.list",
+            "profile.get", "profile.update", "memory.search", "memory.save", "memory.delete",
+            "automation.list", "automation.add_objective", "automation.add_schedule",
+            "hardware.telemetry", "device.discover", "fs.list", "fs.read",
+            "compute.eval_math", "compute.sha256", "json.inspect", "text.analyze",
+            "env.probe_os", "web.search", "browser.browse"
+        ],
+    }))
 }
 
 async fn api_delete_memory(

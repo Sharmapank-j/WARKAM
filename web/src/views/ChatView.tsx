@@ -265,6 +265,7 @@ export function ChatView({
   const runId = current?.runId;
   const turnId = current?.id;
   const [skills, setSkills] = useState<Skill[]>();
+  const [expandedToolKey, setExpandedToolKey] = useState<string | null>(null);
   useEffect(() => setSkills(undefined), [activeSessionId]);
   const [draft, setDraft] = useState("");
   const followBottom = useRef(true);
@@ -314,7 +315,7 @@ export function ChatView({
           inference_model:task.inference_config.selected_model ?? "",
         }});
       }
-      for (const key of ["tasks","status","audit","events","trace","task"]) void qc.invalidateQueries({queryKey:[key]});
+      for (const key of ["tasks","status","audit","events","trace","task","user-profile","memory","knowledge","context-preview","automation"]) void qc.invalidateQueries({queryKey:[key]});
     }).catch((err:Error) => {
       if (!signal.aborted) replaceTurn(turnId, {pending:false,error:err.message});
     });
@@ -466,6 +467,28 @@ export function ChatView({
     }
     const projectContextText = projectParts.length > 0 ? projectParts.join("\n\n") : undefined;
 
+    const crossChatsPayload = savedSessions
+      .filter((s) => s.id !== activeSessionId && s.turns.length > 0)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 20)
+      .map((s) => {
+        const clean = s.turns.filter((t) => !t.pending && !t.error && t.text.trim().length > 0);
+        const firstUser = clean.find((t) => t.role === "user")?.text.slice(0, 140) ?? "";
+        const lastAsst = [...clean].reverse().find((t) => t.role === "assistant")?.text.slice(0, 180) ?? "";
+        const preview = clean
+          .slice(-6)
+          .map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.text.replace(/\s+/g, " ").slice(0, 220)}`)
+          .join(" | ");
+        return {
+          id: s.id,
+          title: s.title,
+          project_id: s.projectId,
+          updated_at: s.updatedAt,
+          snippet: lastAsst ? `${firstUser} -> ${lastAsst}` : firstUser,
+          messages_preview: preview.slice(0, 1100),
+        };
+      });
+
     void runMutation.mutateAsync(
       {
         objective: `${promptText}${svgHint}`,
@@ -479,6 +502,7 @@ export function ChatView({
         search_provider: webResearchRequested && !status?.privacy_strict ? searchProvider : undefined,
         messages: messagesPayload.length > 0 ? messagesPayload : undefined,
         project_context: projectContextText,
+        cross_chats: crossChatsPayload.length > 0 ? crossChatsPayload : undefined,
         history: messagesPayload
           .slice(-12)
           .map((m) => `${m.role} ${m.content.replace(/\s+/g, " ").slice(0, 700)}`)
@@ -491,6 +515,9 @@ export function ChatView({
       } else {
         replaceTurn(assistantId,{pending:false,text:outcome.output_text,outcome});
         setSelectedTaskId(outcome.task.id);
+        for (const key of ["user-profile","memory","knowledge","context-preview","automation"]) {
+          void qc.invalidateQueries({ queryKey: [key] });
+        }
       }
     }).catch((err:Error) => replaceTurn(assistantId,{
       pending:false, error:err.message, errorStatus:err instanceof ApiError ? err.status : undefined,
@@ -1000,6 +1027,69 @@ export function ChatView({
                       <span>Vector SVG preview · Configure a raster image backend in Models</span>
                     </button>
                   )}
+
+                  {(() => {
+                    const toolItems = o?.chat_tool_results?.length
+                      ? o.chat_tool_results.map((r, idx) => ({
+                          key: `${turn.id}:tr:${idx}`,
+                          tool: r.tool,
+                          ok: r.ok,
+                          summary: r.summary,
+                          detail: JSON.stringify(r.data, null, 2),
+                        }))
+                      : (o?.task.evidence_references ?? [])
+                          .filter(
+                            (ev) =>
+                              ev.source_artifact_ref === "chat_tool_ok" ||
+                              ev.source_artifact_ref === "chat_tool_err"
+                          )
+                          .map((ev) => ({
+                            key: `${turn.id}:ev:${ev.id}`,
+                            tool: ev.source.replace(/^tool:/, ""),
+                            ok: ev.source_artifact_ref === "chat_tool_ok",
+                            summary: ev.summary,
+                            detail: ev.summary,
+                          }));
+                    if (toolItems.length === 0) return null;
+                    return (
+                      <div className="space-y-1.5 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="text-muted">Tools:</span>
+                          {toolItems.map((it) => {
+                            const open = expandedToolKey === it.key;
+                            return (
+                              <button
+                                key={it.key}
+                                type="button"
+                                onClick={() => setExpandedToolKey(open ? null : it.key)}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono transition-colors ${
+                                  it.ok
+                                    ? "border-verified/40 bg-verified/10 text-verified hover:bg-verified/20"
+                                    : "border-warn/40 bg-warn/10 text-warn hover:bg-warn/20"
+                                }`}
+                              >
+                                <span>{it.ok ? "✓" : "!"}</span>
+                                <span>{it.tool}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {toolItems
+                          .filter((it) => it.key === expandedToolKey)
+                          .map((it) => (
+                            <div
+                              key={`${it.key}:panel`}
+                              className="max-h-52 overflow-auto rounded-control border border-border bg-bg p-2.5 text-[11px]"
+                            >
+                              <div className="mb-1 font-medium text-text">{it.summary}</div>
+                              <pre className="whitespace-pre-wrap font-mono text-[10.5px] text-muted">
+                                {it.detail}
+                              </pre>
+                            </div>
+                          ))}
+                      </div>
+                    );
+                  })()}
 
                   {!!o?.task.evidence_references?.some(
                     (ev) => ev.source_artifact_ref === "web_source" && /^https:\/\//.test(ev.source)

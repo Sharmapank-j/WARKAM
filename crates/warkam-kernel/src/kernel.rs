@@ -81,6 +81,8 @@ pub struct TaskRequest {
     pub search_provider: Option<String>,
     /// Requested output format (`code`, `markdown`, `json`, `summary`, `structured_report`).
     pub output_format: Option<String>,
+    /// Lightweight summaries of other UI sessions so chat tools can search across conversations.
+    pub cross_chats: Vec<crate::chat_tools::CrossChatEntry>,
 }
 
 impl TaskRequest {
@@ -109,6 +111,7 @@ impl TaskRequest {
             web_research: false,
             search_provider: None,
             output_format: None,
+            cross_chats: Vec::new(),
         }
     }
 }
@@ -122,6 +125,8 @@ pub struct TaskOutcome {
     pub reused_experience_id: Option<String>,
     pub knowledge_integrity_healthy: bool,
     pub tool_outputs: Vec<Value>,
+    #[serde(default)]
+    pub chat_tool_results: Vec<crate::chat_tools::ChatToolResult>,
     pub inference_provider: String,
     pub inference_model: String,
     pub output_text: String,
@@ -176,6 +181,7 @@ pub struct WarkamKernel {
     pub skills: SkillRegistry,
     pub meta_learning: MetaLearningTracker,
     pub evolution: SelfEvolutionEngine,
+    pub browse_callback: Option<crate::chat_tools::BrowseCallback>,
 }
 
 impl std::fmt::Debug for WarkamKernel {
@@ -291,6 +297,7 @@ impl WarkamKernel {
             skills,
             meta_learning,
             evolution,
+            browse_callback: None,
         };
         kernel.reindex_hybrid_stores().await?;
         Ok(kernel)
@@ -1063,8 +1070,7 @@ impl WarkamKernel {
     /// Executes the full unified end-to-end vertical slice (Section 41).
     pub async fn execute_objective(&mut self, request: TaskRequest) -> Result<TaskOutcome> {
         let task = self.prepare_task(&request)?;
-        self.execute_prepared(request, task, Default::default())
-            .await
+        Box::pin(self.execute_prepared(request, task, Default::default())).await
     }
 
     pub fn prepare_task(&self, request: &TaskRequest) -> Result<UniversalTaskContract> {
@@ -1396,7 +1402,6 @@ impl WarkamKernel {
         // Older turns exceeding `history_budget` are folded into a chronological digest so long
         // conversations keep early facts instead of silently dropping turn 1.
         let mut native_messages: Vec<warkam_inference::ChatMessage> = Vec::new();
-        let mut history_digest: Option<String> = None;
         if !casual_greeting {
             let source_turns: Vec<warkam_inference::ChatMessage> = if !request.messages.is_empty() {
                 request.messages.clone()
@@ -1478,13 +1483,43 @@ impl WarkamKernel {
                 base_segments.push(ContextSegment {
                     layer: ContextLayer::CompressedExecutionHistory,
                     label: "earlier_conversation_digest".into(),
-                    content: digest.clone(),
+                    content: digest,
                     pinned: false,
                 });
-                history_digest = Some(digest);
             }
         }
-        let _ = history_digest;
+        // Inject persisted UserKnowledgeProfile (name, role, tone, response style, instructions,
+        // interests, beliefs, facts) while keeping epistemic labels explicit.
+        let (profile_directive, profile_background) = self.user_profile.format_for_prompt();
+        if !casual_greeting {
+            if let Some(bg) = profile_background.as_deref() {
+                let guarded = PromptBoundaryGuard::wrap_untrusted(
+                    "user-profile",
+                    bg,
+                    DataTrustLevel::UserInstruction,
+                );
+                if guarded.injection_suspected {
+                    self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Warn,
+                        EventKind::SecurityDenied,
+                        "warkam-security",
+                        "Prompt-injection marker isolated inside user profile background",
+                        json!({"patterns": guarded.matched_patterns}),
+                    ))?;
+                }
+                base_segments.push(ContextSegment {
+                    layer: ContextLayer::UserKnowledge,
+                    label: "user_knowledge_profile".into(),
+                    content: if guarded.injection_suspected {
+                        guarded.bounded_content
+                    } else {
+                        bg.to_string()
+                    },
+                    pinned: false,
+                });
+            }
+        }
         // Opaque RRF UUID/score rows belong in Knowledge search UI, not in natural chat prompts.
         for n in if casual_greeting {
             &[][..]
@@ -1549,6 +1584,91 @@ impl WarkamKernel {
                 content: guarded.bounded_content,
                 pinned: m.pinned,
             });
+        }
+
+        // Execute deterministic chat intent tools (cross-chat search, hardware/device telemetry,
+        // profile read/update, memory save/search, workspace files, automation, CDP browse).
+        let chat_web_allowed =
+            request.mode != OperatingMode::Offline && !self.config.privacy_strict;
+        let mut chat_tool_results: Vec<crate::chat_tools::ChatToolResult> = Vec::new();
+        let mut chat_tool_outputs: Vec<Value> = Vec::new();
+        if !casual_greeting {
+            let intent_calls =
+                crate::chat_tools::detect_intent_tools(&task.objective, chat_web_allowed);
+            let browse_cb = self.browse_callback.clone();
+            for call in intent_calls {
+                self.emit(ExecutionEvent::new(
+                    Some(task.id.clone()),
+                    EventSeverity::Info,
+                    EventKind::ToolInvoked,
+                    "warkam-chat-tools",
+                    format!("Executing chat tool '{}'", call.tool),
+                    json!({ "tool": call.tool, "args": call.args }),
+                ))?;
+                let res = Box::pin(crate::chat_tools::execute_chat_tool(
+                    self,
+                    &request,
+                    &call,
+                    chat_web_allowed,
+                    browse_cb.as_ref(),
+                ))
+                .await;
+                let summary_json = serde_json::to_string(&res.data).unwrap_or_default();
+                let clipped: String = summary_json.chars().take(2800).collect();
+                let guarded = PromptBoundaryGuard::wrap_untrusted(
+                    &format!("chat-tool:{}", res.tool),
+                    &format!("{} => {}", res.summary, clipped),
+                    if res.tool == "browser.browse" || res.tool == "web.search" {
+                        DataTrustLevel::ExternalUntrusted
+                    } else {
+                        DataTrustLevel::VerifiedEvidence
+                    },
+                );
+                base_segments.push(ContextSegment {
+                    layer: ContextLayer::ExternalEvidence,
+                    label: format!("tool_{}", res.tool),
+                    content: guarded.bounded_content,
+                    pinned: false,
+                });
+                chat_tool_outputs.push(json!({
+                    "tool": res.tool,
+                    "ok": res.ok,
+                    "summary": res.summary,
+                    "data": res.data,
+                }));
+                task.evidence_references.push(EvidenceRecord::from_content(
+                    format!("tool:{}", res.tool),
+                    format!("{}: {}", res.tool, res.summary),
+                    summary_json.as_bytes(),
+                    if res.ok && res.tool != "browser.browse" && res.tool != "web.search" {
+                        EpistemicStatus::VerifiedFact
+                    } else {
+                        EpistemicStatus::ProvisionalFinding
+                    },
+                    Some(if res.ok {
+                        "chat_tool_ok".into()
+                    } else {
+                        "chat_tool_err".into()
+                    }),
+                ));
+                self.emit(ExecutionEvent::new(
+                    Some(task.id.clone()),
+                    if res.ok {
+                        EventSeverity::Info
+                    } else {
+                        EventSeverity::Warn
+                    },
+                    if res.ok {
+                        EventKind::ToolCompleted
+                    } else {
+                        EventKind::ToolFailed
+                    },
+                    "warkam-chat-tools",
+                    format!("{}: {}", res.tool, res.summary),
+                    json!({ "tool": res.tool, "ok": res.ok }),
+                ))?;
+                chat_tool_results.push(res);
+            }
         }
 
         // Optional opt-in grounded web search (strictly disabled in Offline mode or strict privacy).
@@ -1675,7 +1795,7 @@ impl WarkamKernel {
         }
 
         // 7. Authorized Tool Execution with Bounded Retries, Idempotency & Observer Supervision
-        let mut tool_outputs = Vec::new();
+        let mut tool_outputs = chat_tool_outputs;
         let mut safety_gate_passed = true;
         let mut blocked_reason: Option<String> = None;
         let mut all_tools_ok = true;
@@ -2164,10 +2284,18 @@ impl WarkamKernel {
             if !policy_lines.is_empty() {
                 parts.push(policy_lines.join(" "));
             }
+            if let Some(dir) = &profile_directive {
+                parts.push(dir.clone());
+            }
             if !tool_outputs.is_empty() {
                 parts.push(
                     "When verified tool outputs are supplied, stay strictly faithful to their exact computed values.".into(),
                 );
+            }
+            if !is_code_task && !casual_greeting {
+                parts.push(crate::chat_tools::chat_tools_system_prompt(
+                    chat_web_allowed,
+                ));
             }
             if let Some(note) = web_search_note {
                 parts.push(note.to_string());
@@ -2515,7 +2643,7 @@ impl WarkamKernel {
             }
             output = work => output,
         };
-        let (decision, response) = match result {
+        let (decision, mut response) = match result {
             Ok(output) if !stop.is_active() && control.seal() => output,
             other => {
                 task.current_state = if stop.is_active() || control.cancelled() {
@@ -2538,6 +2666,72 @@ impl WarkamKernel {
                     .unwrap_or_else(|| WarkamError::EmergencyStop("Stopped".into())));
             }
         };
+        // Bounded LLM `<tool_call>` follow-up hop (max 3 tool calls) for agentic local/cloud models.
+        if !response.is_deterministic && !casual_greeting && !stop.is_active() {
+            let requested_calls = crate::chat_tools::parse_tool_calls(&response.output_text);
+            if !requested_calls.is_empty() {
+                let browse_cb = self.browse_callback.clone();
+                let mut results_block = Vec::new();
+                for call in requested_calls {
+                    self.emit(ExecutionEvent::new(
+                        Some(task.id.clone()),
+                        EventSeverity::Info,
+                        EventKind::ToolInvoked,
+                        "warkam-chat-tools",
+                        format!("Agent invoked tool '{}'", call.tool),
+                        json!({ "tool": call.tool, "args": call.args }),
+                    ))?;
+                    let res = Box::pin(crate::chat_tools::execute_chat_tool(
+                        self,
+                        &request,
+                        &call,
+                        chat_web_allowed,
+                        browse_cb.as_ref(),
+                    ))
+                    .await;
+                    let data_str: String = serde_json::to_string(&res.data)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(2400)
+                        .collect();
+                    results_block.push(format!(
+                        "<tool_result tool=\"{}\" ok=\"{}\">{} | {}</tool_result>",
+                        res.tool, res.ok, res.summary, data_str
+                    ));
+                    tool_outputs.push(json!({
+                        "tool": res.tool,
+                        "ok": res.ok,
+                        "summary": res.summary,
+                        "data": res.data,
+                    }));
+                    chat_tool_results.push(res);
+                }
+                if task.budget.inference_calls_used < task.budget.max_inference_calls {
+                    let mut followup_req = infer_req.clone();
+                    followup_req.generation.preview = None;
+                    followup_req.prompt = format!(
+                        "{}\n\nVerified tool results:\n{}\n\nAnswer the user concisely and accurately using ONLY these verified tool results. Do not emit another <tool_call>.",
+                        task.objective,
+                        results_block.join("\n")
+                    );
+                    self.record_call(&mut task, "ToolSynthesis", &decision.selected_model)?;
+                    if let Ok((_, final_resp)) =
+                        self.gateway.infer_routed(&routing_ctx, &followup_req).await
+                    {
+                        response = final_resp;
+                    }
+                }
+            }
+            let cleaned_text = crate::chat_tools::strip_tool_call_tags(&response.output_text);
+            if !cleaned_text.is_empty() {
+                response.output_text = cleaned_text;
+            }
+        }
+        // When deterministic fallback runs after real tools executed, surface exact verified outputs.
+        if response.is_deterministic && !chat_tool_results.is_empty() {
+            let digest = crate::chat_tools::format_tool_results_digest(&chat_tool_results);
+            response.output_text = digest;
+        }
         task.inference_config.selected_provider = Some(decision.selected_provider_id.clone());
         task.inference_config.selected_model = Some(decision.selected_model.clone());
         task.budget.cost_usd_used += response.estimated_cost_usd;
@@ -2735,19 +2929,22 @@ impl WarkamKernel {
             .record(&response.provider_id, exp.succeeded);
         // Skill activation requires separate reviewed replay. Never promote during a task.
         self.experiences.record(exp)?;
-        let _ = self.memory.record(
-            if proof.status == CompletionStatus::VerifiedComplete {
-                MemoryKind::Episodic
-            } else {
-                MemoryKind::Failure
-            },
-            format!("Task {}", task.id),
-            proof.summary.clone(),
-            task.relevant_disciplines.clone(),
-            EpistemicStatus::ProvisionalFinding,
-            "warkam-kernel",
-            false,
-        );
+        // Only auto-record genuine failure lessons into MemoryStore so normal chat turns
+        // do not drown user-curated memories with boilerplate task receipts.
+        if matches!(
+            proof.status,
+            CompletionStatus::Failed | CompletionStatus::Blocked
+        ) {
+            let _ = self.memory.record(
+                MemoryKind::Failure,
+                format!("Failed task {}", task.id),
+                proof.summary.clone(),
+                task.relevant_disciplines.clone(),
+                EpistemicStatus::ProvisionalFinding,
+                "warkam-kernel",
+                false,
+            );
+        }
 
         self.state_store.save_task(&task)?;
         Ok(TaskOutcome {
@@ -2758,6 +2955,7 @@ impl WarkamKernel {
             reused_experience_id: reused_exp_id,
             knowledge_integrity_healthy: integrity.healthy,
             tool_outputs,
+            chat_tool_results,
             inference_provider: response.provider_id,
             inference_model: response.model_name,
             output_text: response.output_text,

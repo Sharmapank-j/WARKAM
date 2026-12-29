@@ -112,6 +112,63 @@ fn probe_adb_devices() -> Vec<String> {
         .collect()
 }
 
+/// Read-only allowlisted Android device info probe via ADB (zero root/su, strict serial validation).
+pub fn probe_android_device_details() -> Vec<Value> {
+    if !cmd_exists("adb") {
+        return Vec::new();
+    }
+    let devices = probe_adb_devices();
+    let mut details = Vec::new();
+    for line in devices.into_iter().take(4) {
+        let mut parts = line.split('\t');
+        let Some(serial) = parts.next() else {
+            continue;
+        };
+        let state = parts.next().unwrap_or("").trim();
+        if state != "device"
+            || serial.is_empty()
+            || !serial
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '_'))
+        {
+            details.push(json!({ "serial": serial, "state": state }));
+            continue;
+        }
+        let read_prop = |prop: &str| -> Option<String> {
+            let mut cmd = Command::new("adb");
+            cmd.args(["-s", serial, "shell", "getprop", prop]);
+            let out = run_command_with_timeout(&mut cmd, Duration::from_secs(3))?;
+            if !out.status.success() {
+                return None;
+            }
+            let val = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (!val.is_empty()).then_some(val)
+        };
+        let model = read_prop("ro.product.model");
+        let brand = read_prop("ro.product.brand");
+        let android_version = read_prop("ro.build.version.release");
+        let mut batt_cmd = Command::new("adb");
+        batt_cmd.args(["-s", serial, "shell", "dumpsys", "battery"]);
+        let battery_level = run_command_with_timeout(&mut batt_cmd, Duration::from_secs(3))
+            .filter(|o| o.status.success())
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .find_map(|l| l.trim().strip_prefix("level:"))
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+            });
+        details.push(json!({
+            "serial": serial,
+            "state": state,
+            "brand": brand,
+            "model": model,
+            "android_version": android_version,
+            "battery_pct": battery_level,
+        }));
+    }
+    details
+}
+
 /// Isolated working directory allocated for a single `WorkUnitId`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkUnitSandbox {

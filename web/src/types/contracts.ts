@@ -367,6 +367,35 @@ export interface TaskSummary {
   updated_at: string;
 }
 
+export interface ChatToolResult {
+  tool: string;
+  ok: boolean;
+  summary: string;
+  data: unknown;
+}
+
+export interface CrossChatEntry {
+  id: string;
+  title: string;
+  project_id?: string | null;
+  updated_at?: string;
+  snippet?: string;
+  messages_preview?: string;
+}
+
+export interface ContextPreviewResponse {
+  context_budget_bytes: number;
+  offline_only: boolean;
+  privacy_strict: boolean;
+  profile_directive: string | null;
+  profile_background: string | null;
+  profile_items_count: number;
+  pinned_memories: Array<{ id: string; title: string; kind: string; bytes: number }>;
+  total_memories: number;
+  knowledge_nodes: number;
+  tools_available: string[];
+}
+
 export interface TaskOutcome {
   task: UniversalTaskContract;
   proof: ProofOfCompletion;
@@ -379,6 +408,7 @@ export interface TaskOutcome {
   reused_experience_id?: string | null;
   knowledge_integrity_healthy?: boolean;
   tool_outputs?: unknown[];
+  chat_tool_results?: ChatToolResult[];
   inference_provider: string;
   inference_model: string;
   output_text: string;
@@ -393,6 +423,8 @@ export interface MemoryEntry {
   epistemic_status: string;
   source: string;
   pinned: boolean;
+  revision?: number;
+  retention_days?: number | null;
   created_at?: string;
   updated_at?: string;
 }
