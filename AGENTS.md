@@ -22,7 +22,7 @@ All AI coding agents (Antigravity, Codex, Claude Code, GitHub Copilot, etc.) wor
 4. **Never weaken protected security boundaries:** Do not bypass or relax `ProtectedPolicyKernel`, `PermissionEngine`, `PathGuard`, `PrivilegedExecutionBroker`, `AuditLedger`, `EvolutionGovernanceEngine`, or mandatory Observer hard-gate overrides.
 5. **No secrets or sensitive data in Git:** Never commit API keys, `.env`, GGUF/model weights, user memory DBs, patient data, or rooted-device credentials.
 6. **Commit `Cargo.lock`** for reproducible builds; keep dependency licenses compliant with `deny.toml`.
-7. **Branch & commit conventions:** Use `main` as the only long-lived branch. Merge short-lived `feature/*`, `fix/*`, `experiment/*`, `agent/*`, `release/*`, `hotfix/*` branches into `main` and delete them after verification. Use Conventional Commits (`feat:`, `fix:`, `docs:`, `ci:`, `chore:`, `test:`, `refactor:`) and Semantic Versioning.
+7. **Branch & commit conventions:** Keep `develop` and `main` as permanent branches. Start every change on the latest `develop`, including fixes, documentation and dependency updates. Target `develop` for any contributor PRs. Promote verified changes only through a `develop` → `main` pull request. Never delete or force-push either branch. Follow the synchronization steps in `CONTRIBUTING.md`. Use Conventional Commits (`feat:`, `fix:`, `docs:`, `ci:`, `chore:`, `test:`, `refactor:`) and Semantic Versioning.
 8. **PR verification:** Automated AI PRs must never auto-approve or auto-merge without passing CI checks and independent verification.
 
 ## Required Verification Loop

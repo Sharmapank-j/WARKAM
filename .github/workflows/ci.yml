@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: ["main"]
+    branches: ["main", "develop"]
   push:
-    branches: ["main"]
+    branches: ["main", "develop"]
 
 permissions:
   contents: read
@@ -21,6 +21,16 @@ jobs:
     name: Format, Clippy & Tests (Ubuntu)
     runs-on: ubuntu-latest
     steps:
+      - name: Require the repository's develop branch for promotion to main
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          SOURCE_ID: ${{ github.event.pull_request.head.repo.id }}
+        run: |
+          if [[ "$GITHUB_HEAD_REF" != "develop" || "$SOURCE_ID" != "$GITHUB_REPOSITORY_ID" ]]; then
+            echo "::error::Target develop for changes. Only this repository's develop branch can be promoted to main."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

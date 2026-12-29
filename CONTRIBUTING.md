@@ -8,6 +8,13 @@
 4. **Protected boundaries:** Do not weaken `ProtectedPolicyKernel`, `PathGuard`, `AuditLedger`, or mandatory safety/verification gate overrides.
 5. **Zero unintended cloud spend:** Keep tests offline-safe and deterministic by default.
 
+## Branch workflow
+
+1. Start every update on the latest `develop`. Contributors who need a pull request should target `develop`.
+2. Run the verification cycle below. Open a pull request from this repository’s `develop` into `main` and check the complete diff.
+3. Merge after the checks and independent verification pass. Keep both branches protected and retain `develop` after the merge.
+4. After a squash merge, fetch both branches and merge `origin/main` back into `develop` before starting the next update. Verify the resulting files match `main` if no new work landed. Preserve any concurrent updates and resolve conflicts before pushing. Never reset or force-push either branch.
+
 ## Verification Cycle
 
 Before committing any change:
