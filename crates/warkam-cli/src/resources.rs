@@ -232,16 +232,17 @@ async fn import(
     let mut stream = body.into_data_stream();
     let mut total = 0u64;
     let mut digest = Sha256::new();
-    while let Some(frame) = stream.next().await {
+    while let Some(frame) = tokio::time::timeout(Duration::from_secs(60), stream.next())
+        .await
+        .map_err(|_| invalid("Resource transfer stalled for 60 seconds"))?
+    {
         stop.check("import")?;
         let bytes = frame.map_err(|_| invalid("Transfer interrupted"))?;
         total += bytes.len() as u64;
         if total > length {
             return Err(invalid("Incorrect size"));
         }
-        if !model {
-            digest.update(&bytes);
-        }
+        digest.update(&bytes);
         file.write_all(&bytes).await?;
     }
     file.flush().await?;
@@ -250,8 +251,9 @@ async fn import(
     if total != length {
         return Err(invalid("Incomplete transfer"));
     }
+    let sha256 = hex::encode(digest.finalize());
     let ready = if let Some(pkg) = pkg {
-        if hex::encode(digest.finalize()) != pkg.sha256 {
+        if sha256 != pkg.sha256 {
             return Err(invalid(
                 "Runtime verification failed. Download the pinned release again.",
             ));
@@ -293,7 +295,7 @@ async fn import(
     } else {
         fs::rename(ready, &target)?;
     }
-    Ok(json!({"name":name,"bytes":total}))
+    Ok(json!({"name":name,"bytes":total,"sha256":sha256}))
 }
 
 #[derive(Deserialize)]
@@ -315,6 +317,11 @@ fn change(k: &mut WarkamKernel, kind: &str, name: &str) -> Result<()> {
     let providers = k.gateway.list_providers();
     match kind {
         "models" if valid_name(name) => {
+            if crate::models::is_projector_file(name)
+                && providers.iter().any(|p| p.available && p.id == "llama-cpp")
+            {
+                return Err(invalid("Unload llama.cpp before removing a projector"));
+            }
             if providers
                 .iter()
                 .any(|p| p.available && p.model_name == name)

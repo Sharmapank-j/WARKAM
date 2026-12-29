@@ -1,7 +1,12 @@
-name: Benchmark (Placeholder)
+name: Skill routing benchmark
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/warkam-kernel/src/skills/**"
+      - "crates/warkam-kernel/tests/skill-routing.tsv"
+      - ".github/workflows/benchmark.yml"
 
 permissions:
   contents: read
@@ -11,12 +16,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  benchmark-placeholder:
-    name: Reproducible Benchmark Gate (Pending Local/CI Model Setup)
+  skill-routing:
+    name: Multilingual skill selection
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Notice
-        run: echo "Full LLM benchmark runs (SWE-bench, GAIA, BFCL, etc.) are pending model weight setup; see BENCHMARKS.md."
+      - uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Measure skill routing on labelled requests
+        run: cargo test --locked -p warkam-kernel --lib multilingual_routing_regression -- --nocapture

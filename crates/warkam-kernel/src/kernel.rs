@@ -2622,7 +2622,9 @@ impl WarkamKernel {
                                 return Err(WarkamError::PolicyViolation(reason));
                             }
                             if ctx.prompt.len() > effective_context_budget {
-                                return Err(WarkamError::BudgetExhausted("Repair too large".into()));
+                                return Err(WarkamError::BudgetExhausted(
+                                    "Repair too large".into(),
+                                ));
                             }
                             self.emergency_stop.check("repair")?;
                             control.check()?;
@@ -2708,7 +2710,8 @@ impl WarkamKernel {
         if !is_code_task && response.output_text.contains("<tool_call>") {
             response.output_text = crate::chat_tools::strip_tool_call_tags(&response.output_text);
             if response.output_text.is_empty() {
-                response.output_text = "No additional tool ran. Request the action directly.".into();
+                response.output_text =
+                    "No additional tool ran. Request the action directly.".into();
                 all_tools_ok = false;
             }
         }

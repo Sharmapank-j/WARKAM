@@ -55,7 +55,8 @@ fn candidates(
     // Bound and normalize the input once, then reuse it across the catalogue.
     let mut query = String::from(" ");
     for c in objective.chars().take(4096) {
-        if c.is_alphanumeric() {
+        // Devanagari vowel signs, nukta, nasal marks and virama belong to the word.
+        if c.is_alphanumeric() || matches!(c, '\u{0900}'..='\u{0903}' | '\u{093a}'..='\u{094f}' | '\u{0951}'..='\u{0957}' | '\u{0962}'..='\u{0963}') {
             query.push(c.to_ascii_lowercase());
         } else if !query.ends_with(' ') {
             query.push(' ');
@@ -67,7 +68,10 @@ fn candidates(
             let before = &query[..i];
             before.ends_with(' ')
                 && query.as_bytes()[i + matched.len()] == b' '
-                && !["not ", "don t ", "no ", "without ", "skip "]
+                && ![" मत ", " नहीं ", " mat ", " nahi "]
+                    .iter()
+                    .any(|negative| query[i + matched.len()..].starts_with(negative))
+                && !["not ", "don t ", "no ", "without ", "skip ", "मत ", "mat "]
                     .iter()
                     .any(|negative| before.ends_with(negative))
         })
@@ -264,6 +268,29 @@ mod tests {
         assert!(auto("Hello [Attached File: debug.rs] write tests", false).is_empty());
         let off = SkillPlan::for_input("read this", Some(&[]), Balanced, 4096, None, true);
         assert!(off.steps.is_empty());
+    }
+
+    #[test]
+    fn multilingual_routing_regression() {
+        let mut expected = 0;
+        let mut selected = 0;
+        let mut hits = 0;
+        let cases = include_str!("../../tests/skill-routing.tsv");
+        assert!(cases.lines().count() >= 250);
+        for row in cases.lines() {
+            let (ids, text) = row.split_once('\t').expect("expected labels and request");
+            let wanted: Vec<_> = ids.split(',').filter(|s| *s != "-").collect();
+            let plan = SkillPlan::for_input(text, None, Balanced, 4096, None, false);
+            if wanted.is_empty() {
+                assert!(plan.steps.is_empty(), "unexpected match for {text}");
+            }
+            expected += wanted.len();
+            selected += plan.steps.len();
+            hits += plan.steps.iter().filter(|s| wanted.contains(&s.id)).count();
+        }
+        println!("Skill labels matched {hits}, selected {selected}, expected {expected}");
+        assert!(hits * 100 >= selected * 90, "precision below 90%");
+        assert!(hits * 100 >= expected * 85, "recall below 85%");
     }
 
     #[test]

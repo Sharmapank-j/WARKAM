@@ -512,7 +512,9 @@ pub async fn test_connection(
             .check("test cloud connection")
             .map_err(err_response)?;
         let adapter = resolve_draft_adapter(&kernel, payload, true).map_err(err_response)?;
-        if !adapter.is_local() && (!remote_allowed(&kernel) || kernel.config.default_cost_limit_usd < 0.002) {
+        if !adapter.is_local()
+            && (!remote_allowed(&kernel) || kernel.config.default_cost_limit_usd < 0.002)
+        {
             return Err(err_response(WarkamError::BudgetExhausted(
                 "Enable cloud and allow at least $0.002 for the test.".into(),
             )));

@@ -29,7 +29,8 @@ struct ImageStoreFile {
 // Hold a permit in the blocking closure, even after the HTTP client disconnects.
 static HEAVY_WORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
-fn heavy_slot() -> std::result::Result<tokio::sync::SemaphorePermit<'static>, (StatusCode, Json<Value>)> {
+fn heavy_slot(
+) -> std::result::Result<tokio::sync::SemaphorePermit<'static>, (StatusCode, Json<Value>)> {
     HEAVY_WORK.try_acquire().map_err(|_| {
         (
             StatusCode::TOO_MANY_REQUESTS,
@@ -236,9 +237,9 @@ pub async fn ingest_multimodal(
         let _slot = slot;
         ingest_bytes(&bytes, &filename, mime.as_deref())
     })
-        .await
-        .map_err(|e| err_response(WarkamError::CapabilityFailed(format!("ingest join: {e}"))))?
-        .map_err(err_response)?;
+    .await
+    .map_err(|e| err_response(WarkamError::CapabilityFailed(format!("ingest join: {e}"))))?
+    .map_err(err_response)?;
 
     let _ = audit.record(
         None,

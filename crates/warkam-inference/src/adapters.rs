@@ -113,9 +113,9 @@ fn truncate_error_body(body: &str, secret: Option<&str>) -> String {
 /// A user-supplied backend must never resolve arbitrary process variables.
 pub(crate) fn trusted_key(endpoint: &str, name: &str) -> bool {
     !name.is_empty()
-        && default_cloud_presets().iter().any(|p| {
-            p.endpoint == endpoint.trim_end_matches('/') && p.default_api_key_env == name
-        })
+        && default_cloud_presets()
+            .iter()
+            .any(|p| p.endpoint == endpoint.trim_end_matches('/') && p.default_api_key_env == name)
 }
 
 /// Supported remote/cloud API wire protocols.

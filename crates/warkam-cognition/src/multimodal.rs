@@ -205,21 +205,36 @@ fn ingest_pdf(bytes: &[u8]) -> (Value, Option<String>, bool, Vec<String>, Vec<St
                 notes.push("PDF is encrypted; text could not be extracted.".into());
                 return (meta, None, false, notes, missing);
             }
-            let extracted_raw = doc
-                .extract_text(&page_nums)
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            if extracted_raw.is_empty() {
-                notes.push("PDF has no extractable text layer (may be scanned images).".into());
-                missing.push("ocr".into());
-                (meta, None, false, notes, missing)
-            } else {
-                let (bounded, truncated) = truncate_utf8(&extracted_raw, MAX_EXTRACTED_TEXT_BYTES);
-                if truncated {
-                    notes.push("Extracted PDF text truncated to 32 KiB.".into());
+            // Stop parsing additional pages as soon as the context budget is full.
+            let mut text = String::new();
+            let mut truncated = page_count > 128;
+            let mut failed = 0;
+            for page in page_nums.into_iter().take(128) {
+                let Ok(raw) = doc.extract_text(&[page]) else {
+                    failed += 1;
+                    continue;
+                };
+                let left = MAX_EXTRACTED_TEXT_BYTES.saturating_sub(text.len());
+                let (chunk, clipped) = truncate_utf8(&raw, left);
+                text.push_str(&chunk);
+                if clipped {
+                    truncated = true;
+                    break;
                 }
-                (meta, Some(bounded), truncated, notes, missing)
+            }
+            if failed > 0 {
+                notes.push(format!("Could not read {failed} PDF page(s)."));
+            }
+            if truncated {
+                notes.push("PDF text limited to the first 128 pages and 32 KiB.".into());
+            }
+            let text = text.trim();
+            if text.is_empty() {
+                notes.push("No text found in processed pages. Scans may need OCR.".into());
+                missing.push("ocr".into());
+                (meta, None, truncated, notes, missing)
+            } else {
+                (meta, Some(text.to_owned()), truncated, notes, missing)
             }
         }
         Err(err) => {

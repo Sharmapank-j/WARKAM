@@ -197,11 +197,18 @@ async fn https_request_via_curl(
     cfg.push_str("write-out = \"\\n%{http_code}\"\n");
 
     let mut cmd = tokio::process::Command::new(&curl_bin);
-    cmd.args(["--disable", "--globoff", "--max-filesize", "33554432", "--config", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    cmd.args([
+        "--disable",
+        "--globoff",
+        "--max-filesize",
+        "33554432",
+        "--config",
+        "-",
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
     #[cfg(windows)]
     {
         cmd.creation_flags(0x0800_0000);
