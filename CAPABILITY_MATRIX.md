@@ -64,6 +64,9 @@ Experimental features include saved sessions, distinct Ollama reviewer pairs, GG
 | Component | Module | Status | Notes |
 | --- | --- | --- | --- |
 | `ToolProvider` & `WorkspaceSandboxRunner` (`SandboxRunner`) | `warkam-core`, `warkam-capabilities` | tested | Pure-Rust provider/consumer decoupling; `PathGuard` + `PermissionEngine` always enforced |
+| `WasmSandboxRunner` (`SandboxRunner`) | `warkam-capabilities` | tested | Pure-Rust `wasmi` (`0.42.1`, zero C deps) fuel-metered WebAssembly sandbox (1 MiB module cap, 16 MiB memory cap, zero host/WASI imports); exposed at `POST /api/sandbox/wasm` |
+| `ingest_bytes` (PDF / Container Metadata) | `warkam-cognition` | tested | Pure-Rust `lopdf` (`0.36.0`) PDF text extraction (≤ 32 KiB) + WAV/FLAC/MP3/OGG/MP4/WebM/PNG/JPEG/WebP container headers (`POST /api/multimodal/ingest`); honestly flags missing OCR/ASR/video decoders |
+| `ImageGenerationAdapter` | `warkam-inference` | tested | OpenAI-compatible `/v1/images/generations` adapter for local (`sd-server`, LocalAI, ComfyUI bridge) or opt-in cloud endpoints (`POST /api/images/generate`); never fabricates fake images |
 | `ProviderRegistry` & `verify_adapter_descriptor` | `warkam-inference` | tested | Dynamic inference adapter registration honoring `disabled_providers` (keeping `deterministic-local` safety fallback) |
 | `EnvironmentAdapter` & `VerifierPolicy` traits | `warkam-core` | interface-only | Pure extensible contracts for future environment probes and domain verifiers |
 | `HarnessProfile`, `HarnessPatch`, `HarnessRecipe`, `CapabilityBundle` | `warkam-core`, `profiles/`, `recipes/`, `warkam-cli` | tested | Builtin + TOML/JSON profiles (`--profile`), variable-interpolated recipes (`--recipe --var`), and unpatchable-security `patch.toml` (`--patch`) |

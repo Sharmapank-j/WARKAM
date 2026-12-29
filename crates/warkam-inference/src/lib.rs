@@ -1,7 +1,12 @@
 //! Universal Model Gateway (11), Intelligent Inference Router (12), and PocketNPU audit hook.
 
 pub mod adapters;
+pub mod images;
 pub mod llama;
+pub use images::{
+    default_image_presets, ImageBackendPreset, ImageBackendRecord, ImageGenerationAdapter,
+    ImageGenerationOutput, ALLOWED_IMAGE_SIZES,
+};
 pub use llama::LlamaCppAdapter;
 pub mod generation;
 pub use generation::{Generation, Preview};

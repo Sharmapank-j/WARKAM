@@ -3,6 +3,7 @@
 pub mod mcp;
 pub mod registry;
 pub mod tools;
+pub mod wasm;
 
 pub use mcp::{McpRequest, McpResponse, McpServer, MCP_PROTOCOL_VERSION};
 pub use registry::{
@@ -12,3 +13,4 @@ pub use registry::{
 pub use tools::{
     PipelineStep, ProgrammaticPipeline, ToolExecutionResult, ToolExecutor, WorkspaceSandboxRunner,
 };
+pub use wasm::{WasmExecutionResult, WasmSandboxRunner, DEFAULT_WASM_FUEL, MAX_WASM_BYTES};

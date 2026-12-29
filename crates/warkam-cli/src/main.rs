@@ -2,6 +2,7 @@
 
 mod api;
 mod cloud;
+mod extensions;
 mod live;
 mod models;
 mod projects;

@@ -307,6 +307,30 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
             "/api/models/cloud/{id}/clear-key",
             post(crate::cloud::clear_key),
         )
+        .route(
+            "/api/sandbox/wasm",
+            post(crate::extensions::run_wasm)
+                .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
+        .route(
+            "/api/multimodal/ingest",
+            post(crate::extensions::ingest_multimodal)
+                .layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024)),
+        )
+        .route(
+            "/api/images/config",
+            get(crate::extensions::image_config_get)
+                .post(crate::extensions::image_config_set)
+                .delete(crate::extensions::image_config_delete),
+        )
+        .route(
+            "/api/images/config/clear-key",
+            post(crate::extensions::image_clear_key),
+        )
+        .route(
+            "/api/images/generate",
+            post(crate::extensions::image_generate),
+        )
         .route("/api/hardware", get(api_hardware))
         .route("/api/skills", get(api_skills))
         .route("/api/capabilities", get(api_capabilities))

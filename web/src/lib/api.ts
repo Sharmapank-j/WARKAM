@@ -167,6 +167,84 @@ export const warkamApi = {
     apiJson<CloudStateResponse>(`/api/models/cloud/${encodeURIComponent(id)}/clear-key`, {
       method: "POST",
     }),
+  runWasmSandbox: (payload: {
+    module_base64?: string;
+    wat?: string;
+    export: string;
+    args?: number[];
+    fuel_limit?: number;
+  }) =>
+    apiJson<{
+      module_sha256: string;
+      export: string;
+      results: Array<number | null>;
+      fuel_limit: number;
+      fuel_consumed: number;
+      duration_ms: number;
+    }>("/api/sandbox/wasm", post(payload)),
+  ingestMultimodal: (payload: { filename: string; mime_type?: string; data_base64: string }) =>
+    apiJson<{
+      artifact: {
+        id: string;
+        modality: string;
+        mime_type: string;
+        source_ref: string;
+        sha256_digest: string;
+        byte_len: number;
+        metadata: Record<string, unknown>;
+        preview_text: string | null;
+      };
+      extracted_text: string | null;
+      truncated: boolean;
+      notes: string[];
+      capabilities_missing: string[];
+    }>("/api/multimodal/ingest", post(payload)),
+  imageConfig: () =>
+    apiJson<{
+      allow_cloud: boolean;
+      backend: {
+        preset: string;
+        display_name: string;
+        endpoint: string;
+        model: string;
+        api_key_env: string | null;
+        is_local: boolean;
+        key_configured: boolean;
+        key_source: "session" | "env" | "none";
+        available: boolean;
+      } | null;
+      presets: Array<{
+        id: string;
+        display_name: string;
+        endpoint: string;
+        default_model: string;
+        default_api_key_env: string;
+        is_local: boolean;
+        notes: string;
+      }>;
+      allowed_sizes: string[];
+    }>("/api/images/config"),
+  saveImageConfig: (payload: {
+    preset: string;
+    display_name: string;
+    endpoint: string;
+    model: string;
+    api_key_env?: string;
+    api_key?: string;
+  }) => apiJson<ReturnType<typeof warkamApi.imageConfig> extends Promise<infer T> ? T : never>("/api/images/config", post(payload)),
+  removeImageConfig: () =>
+    apiJson<ReturnType<typeof warkamApi.imageConfig> extends Promise<infer T> ? T : never>("/api/images/config", { method: "DELETE" }),
+  clearImageKey: () =>
+    apiJson<ReturnType<typeof warkamApi.imageConfig> extends Promise<infer T> ? T : never>("/api/images/config/clear-key", { method: "POST" }),
+  generateImage: (payload: { prompt: string; size?: string }) =>
+    apiJson<{
+      mime_type: string;
+      image_base64: string;
+      provider: string;
+      model: string;
+      latency_ms: number;
+      revised_prompt?: string | null;
+    }>("/api/images/generate", post(payload)),
   health: () => apiJson<{ status: string; version: string; ui_bundle: string }>("/api/health"),
   status: () => apiJson<StatusResponse>("/api/status"),
   hardware: () => apiJson<HardwareResponse>("/api/hardware"),

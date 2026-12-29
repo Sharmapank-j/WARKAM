@@ -215,12 +215,28 @@ export function UniversalComposer({
           throw Error("Use up to three images. Try a smaller image or remove one.");
         }
         attachment = {...meta, kind:"image", image};
+      } else if (file.type === "application/pdf" || /\.pdf$/i.test(file.name) || /^(audio|video)\//i.test(file.type) || /\.(wav|flac|mp3|ogg|mp4|webm|mkv)$/i.test(file.name)) {
+        if (file.size > 10 * 1024 * 1024) throw Error("Choose a PDF, audio, or video file under 10 MB.");
+        const buf = new Uint8Array(await file.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < buf.length; i += 0x8000) {
+          bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+        }
+        const ingested = await warkamApi.ingestMultimodal({
+          filename: file.name,
+          mime_type: file.type || undefined,
+          data_base64: btoa(bin),
+        });
+        const textContent = ingested.extracted_text
+          ? ingested.extracted_text.slice(0, 6000)
+          : `[${ingested.artifact.modality} metadata: ${JSON.stringify(ingested.artifact.metadata)}]${ingested.notes.length ? ` Note: ${ingested.notes.join(" ")}` : ""}`;
+        attachment = { ...meta, kind: ingested.artifact.modality, textContent };
       } else if (file.type.startsWith("text/") || /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log)$/i.test(file.name)) {
         if (file.size > 64 * 1024) throw Error("Choose a text file under 64 KB.");
         const textContent = await file.text();
         if (!textContent.trim() || textContent.length > 6000) throw Error("Attach a text excerpt of 1–6,000 characters.");
         attachment = {...meta, kind:"text", textContent};
-      } else throw Error("Choose a JPEG, PNG, WebP or text file.");
+      } else throw Error("Choose a JPEG, PNG, WebP, PDF, audio, video, or text file.");
       if (activeSessionId === useWarkamStore.getState().activeSessionId) addAttachment(attachment);
     } catch (e) {
       setFileError(e instanceof Error ? e.message : "Could not read file.");
