@@ -28,6 +28,7 @@ import {
   MeterBar,
   SafeProse,
 } from "@/components/shared/StateBlocks";
+import type { Skill } from "@/lib/api";
 import { UniversalComposer } from "@/components/workspace/UniversalComposer";
 import { ObserverSummary } from "@/components/workspace/ObserverSummary";
 import { CodeArtifactEditor, KernelEventTerminal } from "@/components/editors/LazyEditors";
@@ -231,6 +232,8 @@ export function ChatView({
   const pending = !!current;
   const runId = current?.runId;
   const turnId = current?.id;
+  const [skills, setSkills] = useState<Skill[]>();
+  useEffect(() => setSkills(undefined), [activeSessionId]);
   const [draft, setDraft] = useState("");
   const followBottom = useRef(true);
   useEffect(() => {
@@ -338,10 +341,12 @@ export function ChatView({
       pending: true,
     });
 
+    setSkills(undefined);
     stopMut.reset();
     void runMutation.mutateAsync(
       {
         objective: promptText,
+        skills: skills?.map(s => s.id),
         images: images.length ? images : undefined,
         intelligence_depth: intelligenceDepth,
         max_inference_calls: callLimit || undefined,
@@ -477,6 +482,8 @@ export function ChatView({
         busy={pending || runMutation.isPending}
         offline={!online || !!status?.emergency_stop_active}
         onStop={runId && !stopMut.isPending ? () => stopMut.mutate(runId) : undefined}
+        skills={skills}
+        onSkillsChange={setSkills}
         onSubmit={handleSubmit}
       />
     </div>

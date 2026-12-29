@@ -381,6 +381,9 @@ print(json.dumps(dict(text="fixture reply")))
                     release.clear()
                     try:
                         check_chat(url)
+                        selected = [p for p in prompts if "Explain typography" in p and
+                                    "Trace changed paths" in p and "Task guidance only." in p]
+                        assert len(selected) >= 2, "Both browser sizes should submit selected skills"
                         assert any(base64.b64decode(image[0]).startswith(bytes([255,216,255])) for image in seen_images)
                         assert waiting.is_set()
                         assert not call("security/emergency-stop")["active"]

@@ -85,9 +85,18 @@ def check_chat(url):
                 button("Load and test")
                 button("Open chat")
                 wait("return !!document.querySelector('textarea')")
+                button("Skills")
+                button("Fix a bug")
+                wait("""const dialog = document.querySelector('[role="dialog"]');
+                     return dialog && dialog.scrollWidth <= dialog.clientWidth &&
+                        dialog.querySelector('[aria-label="Remove Debugging"]')""")
+                Path(f"ci-artifacts/skills-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                button("Done")
+                wait("""return document.querySelector('[aria-label="Choose skills"]').innerText.includes('3')""")
                 el = wd("/element", {"using": "css selector", "value": 'textarea[aria-label="Objective composer"]'})
                 wd("/element/" + next(iter(el.values())) + "/value", {"text": "Explain typography\ue007"})
                 wait("return !!document.querySelector('main')?.innerText.includes('fixture reply')")
+                wait("""return document.querySelector('[aria-label="Choose skills"]').innerText.includes('Auto')""")
                 new_chat()
                 wait("return !!document.querySelector('main')?.innerText.includes('What would you like to work on?')")
                 if width < 600:

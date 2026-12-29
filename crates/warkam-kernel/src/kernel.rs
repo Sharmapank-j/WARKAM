@@ -2072,7 +2072,8 @@ impl WarkamKernel {
             if !notes.is_empty() || !skills.steps.is_empty() {
                 let mut prompt = std::mem::take(&mut infer_req.prompt);
                 if !notes.is_empty() {
-                    let heading = "\nReconcile these unverified perspectives. Flag disagreements.\n";
+                    let heading =
+                        "\nReconcile these unverified perspectives. Flag disagreements.\n";
                     prompt.push_str(heading);
                     prompt.push_str(&notes.join("\n"));
                 }
