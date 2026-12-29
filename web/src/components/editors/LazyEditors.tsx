@@ -76,6 +76,7 @@ export function CodeArtifactEditor({
             fontFamily: "JetBrains Mono, ui-monospace, monospace",
             automaticLayout: true,
             scrollBeyondLastLine: false,
+            wordWrap: "on",
             padding: { top: 10 },
           }}
         />

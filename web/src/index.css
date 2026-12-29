@@ -37,6 +37,10 @@
     background: color-mix(in srgb, var(--wk-accent) 30%, transparent);
     color: var(--wk-text);
   }
+
+  select {
+    line-height: normal;
+  }
 }
 
 /* Refined subtle utilities */

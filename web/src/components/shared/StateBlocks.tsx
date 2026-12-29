@@ -4,16 +4,24 @@ import {
   Code2,
   Copy,
   Database,
+  Download,
   ExternalLink,
   Eye,
   Lock,
   Loader2,
+  Play,
   RefreshCw,
   WifiOff,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  ActionChecklistBlock,
+  FlowchartBlock,
+  MindmapBlock,
+  TimelineBlock,
+} from "./VisualBlocks";
 import { cn } from "@/lib/utils";
 
 export function LoadingState({ label = "Loading live data..." }: { label?: string }) {
@@ -171,43 +179,106 @@ export function PageHeading({
 }
 
 function renderInlineMarkdown(text: string) {
-  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g).map((part, pIdx) => {
-    if (part.startsWith("`") && part.endsWith("`")) {
-      return (
-        <code
-          key={pIdx}
-          className="rounded bg-elevated px-1 py-0.5 font-mono text-[12px] text-accent"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return (
-        <strong key={pIdx} className="font-semibold text-text">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
-      return (
-        <em key={pIdx} className="italic text-text">
-          {part.slice(1, -1)}
-        </em>
-      );
-    }
-    return <span key={pIdx}>{part}</span>;
-  });
+  return text
+    .split(/(\[[^\]\n]+\]\(https:\/\/[^)\s]+\)|`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g)
+    .map((part, pIdx) => {
+      const linkMatch = part.match(/^\[([^\]\n]+)\]\((https:\/\/[^)\s]+)\)$/);
+      if (linkMatch) {
+        return (
+          <a
+            key={pIdx}
+            href={linkMatch[2]}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent underline decoration-accent/40 underline-offset-2 transition-colors hover:decoration-accent"
+          >
+            {linkMatch[1]}
+          </a>
+        );
+      }
+      if (part.startsWith("`") && part.endsWith("`")) {
+        return (
+          <code
+            key={pIdx}
+            className="rounded border border-border/60 bg-elevated/80 px-1.5 py-0.5 font-mono text-[12px] text-accent"
+          >
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      if (part.startsWith("**") && part.endsWith("**")) {
+        return (
+          <strong key={pIdx} className="font-semibold text-text">
+            {part.slice(2, -2)}
+          </strong>
+        );
+      }
+      if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+        return (
+          <em key={pIdx} className="italic text-text">
+            {part.slice(1, -1)}
+          </em>
+        );
+      }
+      return <span key={pIdx}>{part}</span>;
+    });
 }
 
-export function buildSafePreviewDoc(lang: string, code: string): string {
-  const csp =
-    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';">`;
+export function buildSafePreviewDoc(
+  lang: string,
+  code: string,
+  interactive = false
+): string {
+  const csp = interactive
+    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;">`
+    : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';">`;
   const lower = lang.toLowerCase();
   if (lower === "svg" || (lower === "xml" && /<svg[\s>]/i.test(code))) {
-    return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>html,body{margin:0;padding:16px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#101114;color:#ECEDF0;}svg{max-width:100%;max-height:280px;height:auto;}</style></head><body>${code}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>html,body{margin:0;padding:8px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#101114;color:#ECEDF0;overflow:hidden;}svg{max-width:100%;max-height:240px;height:auto;display:block;}</style></head><body>${code}</body></html>`;
+  }
+  // If the snippet is already a full HTML document, inject our CSP cleanly instead of nesting <html>.
+  if (lower === "html" && /<(?:!doctype\s+html|html[\s>])/i.test(code)) {
+    const injectedHead = code.replace(/<head(?:\s[^>]*)?>/i, (m) => `${m}<meta charset="utf-8">${csp}`);
+    if (injectedHead !== code) {
+      return injectedHead;
+    }
+    const injectedHtml = code.replace(
+      /<html(?:\s[^>]*)?>/i,
+      (m) => `${m}<head><meta charset="utf-8">${csp}</head>`
+    );
+    if (injectedHtml !== code) {
+      return injectedHtml;
+    }
   }
   return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#101114;}</style></head><body>${code}</body></html>`;
+}
+
+function downloadFilenameForLang(lang: string | undefined): string {
+  const lower = (lang ?? "").toLowerCase();
+  const map: Record<string, string> = {
+    html: "index.html",
+    svg: "artwork.svg",
+    xml: "artwork.xml",
+    python: "script.py",
+    py: "script.py",
+    rust: "main.rs",
+    rs: "main.rs",
+    typescript: "app.ts",
+    ts: "app.ts",
+    tsx: "App.tsx",
+    javascript: "app.js",
+    js: "app.js",
+    jsx: "App.jsx",
+    css: "styles.css",
+    json: "data.json",
+    markdown: "notes.md",
+    md: "notes.md",
+    sh: "script.sh",
+    bash: "script.sh",
+    sql: "query.sql",
+    wat: "module.wat",
+  };
+  return map[lower] ?? "snippet.txt";
 }
 
 export function isPreviewableLanguage(lang: string | undefined, code: string): boolean {
@@ -231,14 +302,19 @@ function normalizeStudioLanguage(lang: string | undefined): string {
 function CodeBlock({
   lang,
   inner,
+  truncated = false,
   onOpenInStudio,
 }: {
   lang?: string;
   inner: string;
+  truncated?: boolean;
   onOpenInStudio?: (code: string, lang: string) => void;
 }) {
-  const previewable = isPreviewableLanguage(lang, inner);
-  const [mode, setMode] = useState<"code" | "preview">(previewable ? "preview" : "code");
+  const previewable = !truncated && isPreviewableLanguage(lang, inner);
+  const canInteractive = previewable && (lang ?? "").toLowerCase() === "html";
+  const [mode, setMode] = useState<"code" | "preview" | "interactive">(
+    previewable ? "preview" : "code"
+  );
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
@@ -248,24 +324,69 @@ function CodeBlock({
     });
   };
 
+  const handleDownload = () => {
+    const blob = new Blob([inner], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = downloadFilenameForLang(lang);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   return (
     <div className="overflow-hidden rounded-control border border-border bg-bg">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-elevated/50 px-3 py-1">
-        <span className="font-mono text-[10px] uppercase tracking-wider text-muted">
-          {lang || "code"}
-        </span>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[10px] uppercase tracking-wider text-muted">
+            {lang || "code"}
+          </span>
+          {truncated && (
+            <span className="rounded border border-warn/40 bg-warn/15 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+              Truncated / incomplete
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
           {previewable && (
             <button
               type="button"
               onClick={() => setMode((m) => (m === "preview" ? "code" : "preview"))}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-accent transition-colors hover:bg-bg/80"
-              title={mode === "preview" ? "Show source code" : "Show sandboxed preview (no scripts)"}
+              className={cn(
+                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-bg/80",
+                mode === "preview" ? "text-accent" : "text-muted hover:text-text"
+              )}
+              title="Show static sandboxed preview (no scripts)"
             >
               {mode === "preview" ? <Code2 className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-              <span>{mode === "preview" ? "Code" : "Preview"}</span>
+              <span>{mode === "preview" ? "Code" : "Static"}</span>
             </button>
           )}
+          {canInteractive && (
+            <button
+              type="button"
+              onClick={() => setMode((m) => (m === "interactive" ? "preview" : "interactive"))}
+              className={cn(
+                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-bg/80",
+                mode === "interactive" ? "text-verified" : "text-muted hover:text-text"
+              )}
+              title="Run interactive JS in isolated opaque iframe (no network, cookies, or host access)"
+            >
+              <Play className="h-3 w-3" />
+              <span>{mode === "interactive" ? "Stop JS" : "Run Interactive"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted transition-colors hover:bg-bg/80 hover:text-text"
+            title={`Download as ${downloadFilenameForLang(lang)}`}
+          >
+            <Download className="h-3 w-3" />
+            <span className="hidden sm:inline">Save</span>
+          </button>
           <button
             type="button"
             onClick={handleCopy}
@@ -288,21 +409,27 @@ function CodeBlock({
           )}
         </div>
       </div>
-      {previewable && mode === "preview" ? (
+      {previewable && (mode === "preview" || mode === "interactive") ? (
         <div className="space-y-1 p-2">
           <iframe
-            title={`Sandboxed ${lang} preview`}
-            sandbox=""
+            key={mode}
+            title={`Sandboxed ${lang} ${mode === "interactive" ? "interactive" : "static"} preview`}
+            sandbox={mode === "interactive" ? "allow-scripts" : ""}
             referrerPolicy="no-referrer"
-            srcDoc={buildSafePreviewDoc(lang || "html", inner)}
-            className="h-64 w-full rounded border border-border/70 bg-bg"
+            srcDoc={buildSafePreviewDoc(lang || "html", inner, mode === "interactive")}
+            className={cn(
+              "w-full rounded border border-border/70 bg-[#101114]",
+              mode === "interactive" ? "h-[420px]" : "h-[272px]"
+            )}
           />
           <div className="text-[10px] text-muted/80">
-            Sandboxed static preview · scripts, network &amp; storage disabled
+            {mode === "interactive"
+              ? "Interactive isolated sandbox · scripts enabled, no network/cookies/storage (use Save to persist locally)"
+              : "Sandboxed static preview · scripts, network & storage disabled"}
           </div>
         </div>
       ) : (
-        <pre className="overflow-x-auto p-3 font-mono text-xs text-text">
+        <pre className="max-h-[460px] overflow-auto p-3 font-mono text-xs text-text">
           <code>{inner}</code>
         </pre>
       )}
@@ -313,49 +440,170 @@ function CodeBlock({
 export function SafeProse({
   content,
   onOpenInStudio,
+  onRunAction,
+  onSaveMemory,
 }: {
   content: string;
   onOpenInStudio?: (code: string, lang: string) => void;
+  onRunAction?: (prompt: string) => void;
+  onSaveMemory?: (title: string, content: string) => void;
 }) {
   const normalized = (content || "(no text output)").replace(/\r\n/g, "\n");
-  const blocks = normalized.split(/(```[\s\S]*?```)/g);
+  // Split closed fenced blocks AND gracefully capture a trailing unclosed fence as truncated code.
+  const blocks: Array<{ kind: "text" | "code"; raw: string; lang?: string; truncated?: boolean }> = [];
+  let cursor = 0;
+  while (cursor < normalized.length) {
+    const openIdx = normalized.indexOf("```", cursor);
+    if (openIdx === -1) {
+      blocks.push({ kind: "text", raw: normalized.slice(cursor) });
+      break;
+    }
+    if (openIdx > cursor) {
+      blocks.push({ kind: "text", raw: normalized.slice(cursor, openIdx) });
+    }
+    const afterOpen = openIdx + 3;
+    const closeIdx = normalized.indexOf("```", afterOpen);
+    if (closeIdx === -1) {
+      const rest = normalized.slice(afterOpen);
+      const m = rest.match(/^([a-zA-Z0-9_-]+)\n([\s\S]*)$/);
+      blocks.push({
+        kind: "code",
+        lang: m?.[1],
+        raw: (m ? m[2] : rest).trimEnd(),
+        truncated: true,
+      });
+      break;
+    }
+    const innerAll = normalized.slice(afterOpen, closeIdx);
+    const m = innerAll.match(/^([a-zA-Z0-9_-]+)\n([\s\S]*)$/);
+    blocks.push({
+      kind: "code",
+      lang: m?.[1],
+      raw: (m ? m[2] : innerAll).trim(),
+      truncated: false,
+    });
+    cursor = closeIdx + 3;
+  }
   return (
     <div className="space-y-2 text-sm leading-relaxed text-text">
-      {blocks.map((block, idx) => {
-        if (block.startsWith("```") && block.endsWith("```")) {
-          const match = block.slice(3, -3).match(/^([a-zA-Z0-9_-]+)\n([\s\S]*)$/);
-          const lang = match?.[1];
-          const inner = (match ? match[2] : block.slice(3, -3)).trim();
+      {blocks.map((b, idx) => {
+        if (b.kind === "code") {
+          const lc = (b.lang ?? "").toLowerCase();
+          if (!b.truncated) {
+            if (lc === "mindmap") {
+              return (
+                <MindmapBlock key={idx} raw={b.raw} onOpenInStudio={onOpenInStudio} />
+              );
+            }
+            if (lc === "flowchart" || lc === "mermaid" || lc === "graph") {
+              return (
+                <FlowchartBlock
+                  key={idx}
+                  raw={b.raw}
+                  label={lc === "mermaid" ? "Mermaid Diagram" : "Flowchart"}
+                  onOpenInStudio={onOpenInStudio}
+                />
+              );
+            }
+            if (lc === "timeline") {
+              return <TimelineBlock key={idx} raw={b.raw} />;
+            }
+            if (lc === "actions" || lc === "checklist") {
+              return (
+                <ActionChecklistBlock
+                  key={idx}
+                  raw={b.raw}
+                  onRunAction={onRunAction}
+                  onSaveMemory={onSaveMemory}
+                />
+              );
+            }
+          }
           return (
-            <CodeBlock key={idx} lang={lang} inner={inner} onOpenInStudio={onOpenInStudio} />
+            <CodeBlock
+              key={idx}
+              lang={b.lang}
+              inner={b.raw}
+              truncated={b.truncated}
+              onOpenInStudio={onOpenInStudio}
+            />
           );
         }
+        const block = b.raw;
 
         const lines = block.split("\n");
         const nodes: React.ReactNode[] = [];
         let listItems: string[] = [];
-        let orderedItems: string[] = [];
+        let orderedItems: Array<{ num: number; text: string }> = [];
+        let tableRows: string[][] = [];
+
+        const splitTableRow = (row: string) =>
+          row
+            .trim()
+            .replace(/^\||\|$/g, "")
+            .split("|")
+            .map((c) => c.trim());
+
+        const isTableSeparator = (row: string) =>
+          /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(row);
 
         const flushLists = (keyPrefix: string) => {
           if (listItems.length > 0) {
             nodes.push(
-              <ul key={`${keyPrefix}-ul`} className="list-disc space-y-1 pl-5">
+              <ul key={`${keyPrefix}-ul`} className="list-disc space-y-1.5 pl-5 marker:text-accent/70">
                 {listItems.map((item, li) => (
-                  <li key={li}>{renderInlineMarkdown(item)}</li>
+                  <li key={li} className="leading-relaxed">{renderInlineMarkdown(item)}</li>
                 ))}
               </ul>
             );
             listItems = [];
           }
           if (orderedItems.length > 0) {
+            const startNum = orderedItems[0].num;
             nodes.push(
-              <ol key={`${keyPrefix}-ol`} className="list-decimal space-y-1 pl-5">
+              <ol
+                key={`${keyPrefix}-ol`}
+                start={startNum}
+                className="list-decimal space-y-1.5 pl-6 marker:font-mono marker:text-xs marker:text-accent/90"
+              >
                 {orderedItems.map((item, li) => (
-                  <li key={li}>{renderInlineMarkdown(item)}</li>
+                  <li key={li} value={item.num} className="leading-relaxed">
+                    {renderInlineMarkdown(item.text)}
+                  </li>
                 ))}
               </ol>
             );
             orderedItems = [];
+          }
+          if (tableRows.length > 0) {
+            const [head, ...body] = tableRows;
+            nodes.push(
+              <div key={`${keyPrefix}-tbl`} className="my-2 overflow-x-auto rounded-lg border border-border/80 bg-surface/60">
+                <table className="w-full border-collapse text-left text-[12.5px]">
+                  <thead className="border-b border-border/80 bg-elevated/60">
+                    <tr>
+                      {head.map((cell, ci) => (
+                        <th key={ci} className="px-3 py-2 font-semibold text-text">
+                          {renderInlineMarkdown(cell)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {body.map((row, ri) => (
+                      <tr key={ri} className="border-b border-border/40 last:border-0">
+                        {row.map((cell, ci) => (
+                          <td key={ci} className="px-3 py-1.5 text-text/90">
+                            {renderInlineMarkdown(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+            tableRows = [];
           }
         };
 
@@ -366,16 +614,24 @@ export function SafeProse({
             flushLists(`${idx}-${lIdx}`);
             return;
           }
-          const headingMatch = trimmed.match(/^(#{1,3})\s+(.*)$/);
+          if (trimmed.includes("|") && (trimmed.startsWith("|") || tableRows.length > 0)) {
+            if (isTableSeparator(trimmed)) return;
+            if (listItems.length > 0 || orderedItems.length > 0) flushLists(`${idx}-${lIdx}-pre`);
+            tableRows.push(splitTableRow(trimmed));
+            return;
+          }
+          const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
           if (headingMatch) {
             flushLists(`${idx}-${lIdx}`);
             const level = headingMatch[1].length;
             const cls =
               level === 1
-                ? "mt-2 text-base font-semibold tracking-tight text-text"
+                ? "mt-3 border-b border-border/50 pb-1 text-[16.5px] font-semibold tracking-tight text-text"
                 : level === 2
-                  ? "mt-1.5 text-sm font-semibold text-text"
-                  : "mt-1 text-xs font-semibold uppercase tracking-wide text-muted";
+                  ? "mt-2.5 text-[14.5px] font-semibold tracking-tight text-text"
+                  : level === 3
+                    ? "mt-2 text-[13px] font-semibold text-accent/95"
+                    : "mt-1.5 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted";
             nodes.push(
               <div key={`${idx}-${lIdx}`} className={cls}>
                 {renderInlineMarkdown(headingMatch[2])}
@@ -383,42 +639,42 @@ export function SafeProse({
             );
             return;
           }
-          const ulMatch = trimmed.match(/^[-*]\s+(.*)$/);
+          const ulMatch = trimmed.match(/^[-*•]\s+(.*)$/);
           if (ulMatch) {
-            if (orderedItems.length > 0) flushLists(`${idx}-${lIdx}-pre`);
+            if (orderedItems.length > 0 || tableRows.length > 0) flushLists(`${idx}-${lIdx}-pre`);
             listItems.push(ulMatch[1]);
             return;
           }
-          const olMatch = trimmed.match(/^\d+\.\s+(.*)$/);
+          const olMatch = trimmed.match(/^(\d+)[.)]\s+(.*)$/);
           if (olMatch) {
-            if (listItems.length > 0) flushLists(`${idx}-${lIdx}-pre`);
-            orderedItems.push(olMatch[1]);
+            if (listItems.length > 0 || tableRows.length > 0) flushLists(`${idx}-${lIdx}-pre`);
+            orderedItems.push({ num: Number(olMatch[1]), text: olMatch[2] });
             return;
           }
           flushLists(`${idx}-${lIdx}`);
           if (/^([-*_]){3,}$/.test(trimmed)) {
-            nodes.push(<hr key={`${idx}-${lIdx}`} className="my-2 border-border/70" />);
+            nodes.push(<hr key={`${idx}-${lIdx}`} className="my-3 border-border/60" />);
             return;
           }
           if (trimmed.startsWith("> ")) {
             nodes.push(
               <blockquote
                 key={`${idx}-${lIdx}`}
-                className="border-l-2 border-accent/60 pl-3 text-muted"
+                className="my-1.5 rounded-r-md border-l-2 border-accent/65 bg-surface/50 py-1.5 pl-3 pr-2 text-muted"
               >
                 {renderInlineMarkdown(trimmed.slice(2))}
               </blockquote>
             );
           } else {
             nodes.push(
-              <p key={`${idx}-${lIdx}`} className="break-words">
+              <p key={`${idx}-${lIdx}`} className="break-words leading-[1.68]">
                 {renderInlineMarkdown(line)}
               </p>
             );
           }
         });
         flushLists(`${idx}-end`);
-        return <div key={idx} className="space-y-1.5">{nodes}</div>;
+        return <div key={idx} className="space-y-2">{nodes}</div>;
       })}
     </div>
   );

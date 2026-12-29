@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Check, Copy } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Check, Copy, Play } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input, Textarea } from "@/components/ui/input";
 import {
   CapabilityTag,
   ErrorState,
@@ -15,6 +16,24 @@ import { KernelEventTerminal } from "@/components/editors/LazyEditors";
 export function DeveloperView() {
   const [subFilter, setSubFilter] = useState("all");
   const [copiedMcp, setCopiedMcp] = useState(false);
+  const [wat, setWat] = useState(
+    '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))'
+  );
+  const [wasmExport, setWasmExport] = useState("add");
+  const [wasmArgs, setWasmArgs] = useState("[19, 23]");
+  const [wasmFuel, setWasmFuel] = useState("50000");
+  const wasmMut = useMutation({
+    mutationFn: () => {
+      const parsedArgs = JSON.parse(wasmArgs || "[]") as number[];
+      if (!Array.isArray(parsedArgs)) throw new Error("Args must be a JSON array of numbers.");
+      return warkamApi.runWasmSandbox({
+        wat,
+        export: wasmExport.trim() || "main",
+        args: parsedArgs,
+        fuel_limit: Number(wasmFuel) || 50000,
+      });
+    },
+  });
   const eventsQuery = useQuery({ queryKey: ["events"], queryFn: warkamApi.events, refetchInterval: 8000 });
   const archQuery = useQuery({ queryKey: ["architecture"], queryFn: warkamApi.architecture });
   const subQuery = useQuery({ queryKey: ["subsystems"], queryFn: warkamApi.subsystems });
@@ -51,6 +70,44 @@ export function DeveloperView() {
           <p className="mt-2 text-[11px] text-muted">
             Interactive shell execution is intentionally disabled in the browser UI; run CLI commands locally via <code className="font-mono text-accent">warkam mcp-serve</code> or <code className="font-mono text-accent">warkam run</code>.
           </p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>WASM Sandbox (wasmi · Fuel-Metered, Zero Host Access)</CardTitle>
+          <Badge variant="verified">pure-Rust air-gapped</Badge>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs">
+          <p className="text-muted">
+            Executes <code className="font-mono">.wat</code> text or <code className="font-mono">.wasm</code> binaries with strict fuel metering, 16 MiB memory cap, and zero WASI/filesystem/network imports.
+          </p>
+          <Textarea
+            rows={4}
+            value={wat}
+            onChange={(e) => setWat(e.target.value)}
+            aria-label="WAT module source"
+            className="font-mono text-xs"
+          />
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+            <Input value={wasmExport} onChange={(e) => setWasmExport(e.target.value)} placeholder="export fn" aria-label="Export function name" className="h-9 font-mono text-xs" />
+            <Input value={wasmArgs} onChange={(e) => setWasmArgs(e.target.value)} placeholder="[19, 23]" aria-label="WASM JSON arguments" className="h-9 font-mono text-xs" />
+            <Input value={wasmFuel} onChange={(e) => setWasmFuel(e.target.value)} placeholder="50000" aria-label="Fuel limit" className="h-9 font-mono text-xs" />
+            <Button size="sm" variant="default" disabled={wasmMut.isPending} onClick={() => wasmMut.mutate()} className="h-9">
+              <Play className="h-3.5 w-3.5" />
+              {wasmMut.isPending ? "Running…" : "Run in Sandbox"}
+            </Button>
+          </div>
+          {wasmMut.isError && (
+            <div role="alert" className="rounded-control border border-danger/40 bg-danger/10 p-2.5 text-danger">
+              {(wasmMut.error as Error).message}
+            </div>
+          )}
+          {wasmMut.data && (
+            <div role="status" className="rounded-control border border-verified/40 bg-verified/10 p-2.5 font-mono text-[11px] text-text">
+              result={JSON.stringify(wasmMut.data.results)} · fuel={wasmMut.data.fuel_consumed}/{wasmMut.data.fuel_limit} · {wasmMut.data.duration_ms}ms · sha256={wasmMut.data.module_sha256.slice(0, 12)}…
+            </div>
+          )}
         </CardContent>
       </Card>
 

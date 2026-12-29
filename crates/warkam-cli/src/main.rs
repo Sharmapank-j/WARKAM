@@ -1,7 +1,9 @@
 //! `warkam` CLI entrypoint (delegates HTTP API + frontend serving to `mod api`).
 
 mod api;
+mod browser;
 mod cloud;
+mod extensions;
 mod live;
 mod models;
 mod projects;

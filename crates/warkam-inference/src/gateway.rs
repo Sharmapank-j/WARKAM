@@ -91,6 +91,13 @@ pub struct ProviderDescriptor {
     pub notes: String,
 }
 
+/// Native multi-turn chat message passed through model adapters that support role arrays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InferenceRequest {
     #[serde(skip)]
@@ -99,6 +106,10 @@ pub struct InferenceRequest {
     pub resource_profile: Option<warkam_core::ResourceProfile>,
     pub objective: String,
     pub prompt: String,
+    #[serde(default)]
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub num_ctx: Option<u32>,
     pub disciplines: Vec<String>,
     pub required_capability: ModelCapabilityKind,
     pub max_tokens: u32,
@@ -122,18 +133,24 @@ impl InferenceRequest {
     pub(crate) fn native_context(&self, prompt: &str) -> usize {
         use warkam_core::ResourceProfile;
         let ceiling = match self.resource_profile {
-            Some(ResourceProfile::Critical) | None => 1024,
-            Some(ResourceProfile::Constrained) => 2048,
-            Some(ResourceProfile::Balanced) => 4096,
-            Some(ResourceProfile::HighCapacity) => 8192,
+            Some(ResourceProfile::Critical) | None => 2048,
+            Some(ResourceProfile::Constrained) => 4096,
+            Some(ResourceProfile::Balanced) => 8192,
+            Some(ResourceProfile::HighCapacity) => 16384,
         };
+        let history_bytes: usize = self.messages.iter().map(|m| m.content.len() + 16).sum();
+        let system_tokens = (2_750usize
+            .saturating_add(self.system_prefix.as_deref().map_or(0, str::len)))
+        .div_ceil(3);
         let vision_tokens = self.generation.images().len().saturating_mul(1024);
         prompt
             .len()
+            .saturating_add(history_bytes)
+            .saturating_add(system_tokens)
             .saturating_add(self.max_tokens as usize)
             .saturating_add(vision_tokens)
             .saturating_add(128)
-            .clamp(512, ceiling)
+            .clamp(1024, ceiling)
             .next_power_of_two()
     }
 }
@@ -145,10 +162,12 @@ impl Default for InferenceRequest {
             resource_profile: None,
             objective: String::new(),
             prompt: String::new(),
+            messages: Vec::new(),
+            num_ctx: None,
             disciplines: Vec::new(),
             required_capability: ModelCapabilityKind::Language,
-            max_tokens: 512,
-            temperature: 0.2,
+            max_tokens: 1024,
+            temperature: 0.15,
             reasoning_effort: ReasoningEffort::Medium,
             system_prefix: None,
             prefix_cache_key: None,
@@ -174,11 +193,15 @@ pub struct InferenceResponse {
 #[test]
 fn native_window_reserves_generation_space_within_the_device_profile() {
     let mut req = InferenceRequest::default();
-    assert_eq!(req.native_context("Say hello"), 1024);
-    assert_eq!(req.native_context(&"a".repeat(9000)), 1024);
+    assert_eq!(req.native_context("Say hello"), 2048);
+    assert_eq!(req.native_context(&"a".repeat(9000)), 2048);
     req.resource_profile = Some(warkam_core::ResourceProfile::Balanced);
     assert_eq!(req.native_context(&"a".repeat(2000)), 4096);
-    assert_eq!(req.native_context(&"a".repeat(9000)), 4096);
+    assert_eq!(req.native_context(&"a".repeat(9000)), 8192);
+    // Regression: GGUF load probe uses max_tokens=8 and must still leave room for DEFAULT_SYSTEM_PROMPT.
+    req.resource_profile = None;
+    req.max_tokens = 8;
+    assert!(req.native_context("Reply with OK") >= 1024);
 }
 
 impl InferenceResponse {

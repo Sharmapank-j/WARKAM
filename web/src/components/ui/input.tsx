@@ -38,7 +38,7 @@ export const NativeSelect = React.forwardRef<
   <select
     ref={ref}
     className={cn(
-      "h-9 rounded-control border border-border bg-bg px-2.5 text-sm text-text transition-colors hover:border-muted/35 focus:border-accent/70 focus:outline-none disabled:opacity-50",
+      "h-9 rounded-control border border-border bg-bg px-2.5 py-1.5 text-sm leading-tight text-text transition-colors hover:border-muted/35 focus:border-accent/70 focus:outline-none disabled:opacity-50",
       className
     )}
     {...props}

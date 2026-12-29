@@ -11,9 +11,13 @@ import {
   Eye,
   FlaskConical,
   FolderKanban,
+  GitBranch,
   Lightbulb,
+  ListChecks,
+  Network,
   RefreshCw,
   RotateCcw,
+  Save,
   Sparkles,
   Target,
   UserRound,
@@ -119,6 +123,12 @@ function inferAutoLayout(text: string): "conversational" | "professional" | "adv
   return "conversational";
 }
 
+function isImageGenerationRequest(text: string): boolean {
+  const l = text.trim().toLowerCase();
+  if (/^(how|why|what|explain|can you explain|tell me about)\b/.test(l)) return false;
+  return /\b(generate|create|draw|make|render|paint|sketch|produce|design)\b.{0,40}\b(image|picture|photo|illustration|artwork|graphic|icon|logo|wallpaper|poster|drawing|pic)\b/.test(l);
+}
+
 export function ChatView({
   status,
   online,
@@ -138,6 +148,7 @@ export function ChatView({
     outputFormat,
     callLimit,
     webResearchRequested,
+    searchProvider,
     workspaceLayout,
     setWorkspaceLayout,
     autoWorkspace,
@@ -158,6 +169,7 @@ export function ChatView({
     activeProjectId,
     activeSessionId,
     projects,
+    savedSessions,
     setSelectedProjectId,
     assignSessionProject,
   } = useWarkamStore();
@@ -166,7 +178,9 @@ export function ChatView({
   const [splitPct, setSplitPct] = useState(52);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [localRefreshBump, setLocalRefreshBump] = useState(0);
+  const [showJumpBottom, setShowJumpBottom] = useState(false);
   const draggingRef = useRef(false);
+  const feedScrollRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const effectiveSeed = homeRefreshSeed + localRefreshBump;
 
@@ -175,7 +189,7 @@ export function ChatView({
       ? "max-w-none"
       : contentWidth === "wide"
         ? "max-w-5xl"
-        : "max-w-3xl";
+        : "max-w-[780px]";
 
   const handleCopy = (turnId: string, text: string) => {
     void navigator.clipboard?.writeText(text).then(() => {
@@ -214,6 +228,12 @@ export function ChatView({
     refetchOnMount: "always",
   });
 
+  const imageCfgQuery = useQuery({
+    queryKey: ["image-config"],
+    queryFn: warkamApi.imageConfig,
+    staleTime: 15_000,
+  });
+
   const refetchProfile = userProfileQuery.refetch;
   const refetchAutomation = automationQuery.refetch;
   useEffect(() => {
@@ -249,6 +269,9 @@ export function ChatView({
   const runId = current?.runId;
   const turnId = current?.id;
   const [skills, setSkills] = useState<Skill[]>();
+  const [expandedToolKey, setExpandedToolKey] = useState<string | null>(null);
+  const [expandedStepsTurnId, setExpandedStepsTurnId] = useState<string | null>(null);
+  const [savedTurnId, setSavedTurnId] = useState<string | null>(null);
   useEffect(() => setSkills(undefined), [activeSessionId]);
   const [draft, setDraft] = useState("");
   const followBottom = useRef(true);
@@ -257,7 +280,8 @@ export function ChatView({
   }, [draft]);
   const [step, setStep] = useState<Milestone>();
   const [liveSteps, setLiveSteps] = useState<Milestone[]>([]);
-  const [stepsOpen, setStepsOpen] = useState(false);
+  const liveStepsRef = useRef<Milestone[]>([]);
+  const [stepsOpen, setStepsOpen] = useState(true);
   const stopMut = useMutation({mutationFn: warkamApi.cancelTask});
   const runMutation = useMutation({
     mutationFn: warkamApi.startTask,
@@ -266,7 +290,8 @@ export function ChatView({
   useEffect(() => {
     setStep(undefined);
     setLiveSteps([]);
-    setStepsOpen(false);
+    liveStepsRef.current = [];
+    setStepsOpen(true);
     setDraft("");
     followBottom.current = true;
     if (!runId || !turnId) return;
@@ -276,31 +301,42 @@ export function ChatView({
     void followTask(runId, signal, s => {
       if (!signal.aborted) {
         setStep(s);
-        setLiveSteps(prev =>
-          prev.some(item => item.sequence === s.sequence)
-            ? prev
-            : [...prev, s].slice(-100)
-        );
+        setLiveSteps(prev => {
+          if (prev.some(item => item.sequence === s.sequence)) return prev;
+          const next = [...prev, s].slice(-100);
+          liveStepsRef.current = next;
+          return next;
+        });
       }
     }, text => {
       if (!signal.aborted) setDraft(text);
     }).then(task => {
       if (signal.aborted || !task) return;
       const proof = task.verified_result;
+      const capturedSteps = liveStepsRef.current.map((s) => ({
+        sequence: s.sequence,
+        kind: s.kind,
+        severity: s.severity,
+        source: s.source,
+        message: s.message,
+        role: s.role,
+        model: s.model,
+        timestamp: s.timestamp,
+      }));
       if (task.current_state === "cancelled") {
-        replaceTurn(turnId, {pending:false,text:"Task stopped."});
+        replaceTurn(turnId, {pending:false,text:"Task stopped.",steps:capturedSteps});
       } else if (!proof) {
-        replaceTurn(turnId, {pending:false,error:task.blockers[task.blockers.length - 1] || "Task interrupted. Review the run in Observer."});
+        replaceTurn(turnId, {pending:false,steps:capturedSteps,error:task.blockers[task.blockers.length - 1] || "Task interrupted. Review the run in Observer."});
       } else {
         const text = task.output_summary || proof.summary || "No text returned.";
-        replaceTurn(turnId, {pending:false,text,outcome:{
+        replaceTurn(turnId, {pending:false,text,steps:capturedSteps,outcome:{
           task,proof,output_text:text,inference_provider:task.inference_config.selected_provider ?? "",
           inference_model:task.inference_config.selected_model ?? "",
         }});
       }
-      for (const key of ["tasks","status","audit","events","trace","task"]) void qc.invalidateQueries({queryKey:[key]});
+      for (const key of ["tasks","status","audit","events","trace","task","user-profile","memory","knowledge","context-preview","automation"]) void qc.invalidateQueries({queryKey:[key]});
     }).catch((err:Error) => {
-      if (!signal.aborted) replaceTurn(turnId, {pending:false,error:err.message});
+      if (!signal.aborted) replaceTurn(turnId, {pending:false,steps:liveStepsRef.current,error:err.message});
     });
     return () => controller.abort();
   }, [runId,turnId,qc,replaceTurn,setSelectedTaskId]);
@@ -341,7 +377,7 @@ export function ChatView({
       )
       .join("\n\n");
 
-    const promptText = [rawText || (images.length ? "Describe the attached images." : ""), webResearchRequested ? "(User requested web research note)" : "", attachContext]
+    const promptText = [rawText || (images.length ? "Describe the attached images." : ""), attachContext]
       .filter(Boolean)
       .join("\n\n");
 
@@ -349,6 +385,9 @@ export function ChatView({
       const nextLayout = inferAutoLayout(rawText);
       if (nextLayout !== "conversational") setWorkspaceLayout(nextLayout);
     }
+
+    const isImgGen = images.length === 0 && isImageGenerationRequest(rawText);
+    const rasterReady = Boolean(imageCfgQuery.data?.backend?.available);
 
     const userId = `u_${Date.now()}`;
     const assistantId = `a_${Date.now()}`;
@@ -366,31 +405,127 @@ export function ChatView({
       text: "",
       createdAt: new Date().toISOString(),
       pending: true,
+      svgFallback: isImgGen && !rasterReady,
     });
 
     setSkills(undefined);
     stopMut.reset();
+
+    if (isImgGen && rasterReady) {
+      void warkamApi
+        .generateImage({ prompt: rawText, size: "512x512" })
+        .then((img) => {
+          if (useWarkamStore.getState().attachments === attachments) clearAttachments();
+          replaceTurn(assistantId, {
+            pending: false,
+            text: img.revised_prompt ? img.revised_prompt : "Generated image:",
+            generatedImage: img,
+          });
+        })
+        .catch((err: Error) =>
+          replaceTurn(assistantId, {
+            pending: false,
+            error: err.message,
+            errorStatus: err instanceof ApiError ? err.status : undefined,
+          })
+        );
+      return;
+    }
+
+    const svgHint =
+      isImgGen && !rasterReady
+        ? "\n\nNo raster image-generation backend is configured yet. Briefly state that in one short sentence and IMMEDIATELY output a complete, compact, self-contained fenced ```svg``` artwork (under 12 lines, 4–7 simple colorful shapes/polygons/circles, explicit width, height, and viewBox; skip long multi-stop gradients so it finishes cleanly) right now. Output the SVG directly without asking first or suggesting Python/Pillow."
+        : "";
+
+    const cleanTurns = [...turns]
+      .filter(
+        (t) =>
+          !t.pending &&
+          !t.error &&
+          t.text.trim().length > 0 &&
+          !/\[(?:ProtectedPolicies|ActiveWorkingContext|CurrentObjective|ComputedOutput)\]|<\/?untrusted_data|\[end of text\]/.test(
+            t.text
+          )
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .slice(-40);
+
+    const messagesPayload = cleanTurns.map((t) => {
+      const attachNote = t.attachments?.length
+        ? `\n[Attachments in this turn: ${t.attachments.map((a) => a.name).join(", ")}]`
+        : "";
+      return {
+        role: t.role,
+        content: `${t.text.slice(0, 2400)}${attachNote}`,
+      };
+    });
+
+    const projectParts: string[] = [];
+    if (activeProject) {
+      projectParts.push(`Project name: ${activeProject.name}`);
+      if (activeProject.description.trim()) {
+        projectParts.push(`Description: ${activeProject.description.trim()}`);
+      }
+      if (activeProject.instructions?.trim()) {
+        projectParts.push(`Project instructions:\n${activeProject.instructions.trim()}`);
+      }
+      if (activeProject.shareContext !== false) {
+        const siblings = savedSessions
+          .filter((s) => s.projectId === activeProject.id && s.id !== activeSessionId && s.turns.length > 0)
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .slice(0, 5);
+        if (siblings.length > 0) {
+          const digests = siblings.map((s) => {
+            const firstUser = s.turns.find((t) => t.role === "user")?.text.slice(0, 120) ?? "";
+            const lastAsst = [...s.turns].reverse().find((t) => t.role === "assistant" && !t.error)?.text.slice(0, 180) ?? "";
+            return `- ${s.title}: asked "${firstUser}"${lastAsst ? ` -> ${lastAsst}` : ""}`;
+          });
+          projectParts.push(`Recent sibling chats in this project:\n${digests.join("\n")}`);
+        }
+      }
+    }
+    const projectContextText = projectParts.length > 0 ? projectParts.join("\n\n") : undefined;
+
+    const crossChatsPayload = savedSessions
+      .filter((s) => s.id !== activeSessionId && s.turns.length > 0)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 20)
+      .map((s) => {
+        const clean = s.turns.filter((t) => !t.pending && !t.error && t.text.trim().length > 0);
+        const firstUser = clean.find((t) => t.role === "user")?.text.slice(0, 140) ?? "";
+        const lastAsst = [...clean].reverse().find((t) => t.role === "assistant")?.text.slice(0, 180) ?? "";
+        const preview = clean
+          .slice(-6)
+          .map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.text.replace(/\s+/g, " ").slice(0, 220)}`)
+          .join(" | ");
+        return {
+          id: s.id,
+          title: s.title,
+          project_id: s.projectId,
+          updated_at: s.updatedAt,
+          snippet: lastAsst ? `${firstUser} -> ${lastAsst}` : firstUser,
+          messages_preview: preview.slice(0, 1100),
+        };
+      });
+
     void runMutation.mutateAsync(
       {
-        objective: promptText,
+        objective: `${promptText}${svgHint}`,
         skills: skills?.map(s => s.id),
         images: images.length ? images : undefined,
         intelligence_depth: intelligenceDepth,
         max_inference_calls: callLimit || undefined,
         preferred_provider: preferredProvider,
         output_format: outputFormat,
-        history: turns
-          .filter(
-            (t) =>
-              !t.pending &&
-              !t.error &&
-              !t.attachments?.length &&
-              !/\[(?:ProtectedPolicies|ActiveWorkingContext|CurrentObjective|ComputedOutput)\]|<\/?untrusted_data|\[end of text\]/.test(
-                t.text
-              )
-          )
-          .slice(-8)
-          .map((t) => `${t.role} ${t.text.slice(0, 900)}`)
+        syntax_check: useWarkamStore.getState().pythonSyntaxCheck ? true : undefined,
+        web_research: webResearchRequested && !status?.privacy_strict ? true : undefined,
+        search_provider: webResearchRequested && !status?.privacy_strict ? searchProvider : undefined,
+        messages: messagesPayload.length > 0 ? messagesPayload : undefined,
+        project_context: projectContextText,
+        cross_chats: crossChatsPayload.length > 0 ? crossChatsPayload : undefined,
+        history: messagesPayload
+          .slice(-12)
+          .map((m) => `${m.role} ${m.content.replace(/\s+/g, " ").slice(0, 700)}`)
           .join("\n"),
       }
     ).then(outcome => {
@@ -400,6 +535,9 @@ export function ChatView({
       } else {
         replaceTurn(assistantId,{pending:false,text:outcome.output_text,outcome});
         setSelectedTaskId(outcome.task.id);
+        for (const key of ["user-profile","memory","knowledge","context-preview","automation"]) {
+          void qc.invalidateQueries({ queryKey: [key] });
+        }
       }
     }).catch((err:Error) => replaceTurn(assistantId,{
       pending:false, error:err.message, errorStatus:err instanceof ApiError ? err.status : undefined,
@@ -501,6 +639,17 @@ export function ChatView({
 
   const isEmptyHome = turns.length === 0;
 
+  const contextTurnCount = turns.filter((t) => !t.pending && !t.error).length;
+  const contextSummary =
+    contextTurnCount > 0 || activeProject
+      ? [
+          contextTurnCount > 0 ? `${contextTurnCount} turn${contextTurnCount === 1 ? "" : "s"}` : null,
+          activeProject ? `Project: ${activeProject.name}` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
+
   const composerEl = (
     <div className="space-y-2">
       {pending && stopMut.error && <p role="alert" className="text-xs text-danger">{stopMut.error.message}</p>}
@@ -519,6 +668,8 @@ export function ChatView({
         providers={status?.providers ?? []}
         busy={pending || runMutation.isPending}
         offline={!online || !!status?.emergency_stop_active}
+        offlineOnly={status?.privacy_strict}
+        contextSummary={contextSummary}
         onStop={runId && !stopMut.isPending ? () => stopMut.mutate(runId) : undefined}
         skills={skills}
         onSkillsChange={setSkills}
@@ -633,16 +784,24 @@ export function ChatView({
   ) : (
     <div className="flex h-full min-h-0 flex-1 flex-col">
       {projectBarEl}
-      <div className="flex-1 overflow-y-auto px-4 py-6" onScroll={e => {
-        const el = e.currentTarget;
-        followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
-      }}>
+      <div
+        ref={feedScrollRef}
+        className="wk-feed relative flex-1 overflow-y-auto px-4 py-6"
+        onScroll={e => {
+          const el = e.currentTarget;
+          const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+          followBottom.current = nearBottom;
+          setShowJumpBottom(!nearBottom);
+        }}
+      >
         <div className={`mx-auto flex ${widthClass} flex-col gap-7`}>
-          {turns.map((turn) => {
+          {[...turns]
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            .map((turn) => {
             if (turn.role === "user") {
               return (
                 <div key={turn.id} className="wk-enter flex justify-end">
-                  <div className="max-w-[78%] rounded-2xl bg-elevated px-4 py-2.5 text-[14.5px] leading-relaxed text-text">
+                  <div className="max-w-[82%] rounded-2xl border border-border/70 bg-elevated/90 px-4 py-2.5 text-[14.5px] leading-relaxed text-text shadow-[var(--wk-shadow-card)]">
                     <div className="whitespace-pre-wrap break-words">{turn.text}</div>
                     {turn.attachments && turn.attachments.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1">
@@ -767,6 +926,11 @@ export function ChatView({
                                             .join(" · ")}
                                         </span>
                                       )}
+                                      {s.message && (
+                                        <div className="mt-0.5 break-words text-[11px] text-muted">
+                                          {s.message}
+                                        </div>
+                                      )}
                                     </div>
                                     <span className="hidden shrink-0 font-mono text-[10px] text-muted/60 sm:inline">
                                       {s.source ?? ""}
@@ -786,9 +950,16 @@ export function ChatView({
                     {draft && (
                       <div
                         data-live-answer
-                        className="whitespace-pre-wrap break-words text-[14.5px] leading-[1.68] text-text [overflow-wrap:anywhere]"
+                        className="break-words text-[14.5px] leading-[1.68] text-text [overflow-wrap:anywhere]"
                       >
-                        {draft}
+                        <SafeProse
+                          content={draft}
+                          onOpenInStudio={(code, lang) => {
+                            setStudioCode(code);
+                            useWarkamStore.getState().setStudioLanguage(lang);
+                            setActiveView("studio");
+                          }}
+                        />
                         <span
                           aria-hidden="true"
                           className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-full bg-accent align-middle"
@@ -800,6 +971,14 @@ export function ChatView({
               );
             }
             if (turn.error) {
+              const isTimeout = /timed out|timeout|budget exhausted/i.test(turn.error);
+              const isPolicy = turn.errorStatus === 403 || turn.errorStatus === 423;
+              const prevUser = [...turns]
+                .slice(0, turns.findIndex((t) => t.id === turn.id))
+                .reverse()
+                .find((t) => t.role === "user");
+              const errSteps = turn.steps ?? [];
+              const showErrSteps = expandedStepsTurnId === turn.id;
               return (
                 <div key={turn.id} className="wk-enter flex items-start gap-3">
                   <img
@@ -808,13 +987,68 @@ export function ChatView({
                     aria-hidden="true"
                     className="mt-0.5 h-6 w-6 shrink-0 object-contain opacity-75"
                   />
-                  <div className="min-w-0 flex-1 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
-                    <div className="font-medium">
-                      {turn.errorStatus === 403 || turn.errorStatus === 423
-                        ? "Blocked by safety / permission boundary"
-                        : "Execution failed"}
+                  <div className="min-w-0 flex-1 space-y-2 rounded-xl border border-danger/35 bg-danger/10 px-4 py-3 text-xs text-text">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-danger">
+                        {isPolicy
+                          ? "Blocked by safety / permission boundary"
+                          : isTimeout
+                            ? "Generation timed out"
+                            : "Execution failed"}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {errSteps.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedStepsTurnId(showErrSteps ? null : turn.id)}
+                            className="rounded border border-danger/30 px-2 py-0.5 text-[11px] text-danger hover:bg-danger/15"
+                          >
+                            {showErrSteps ? "Hide steps" : `Steps (${errSteps.length})`}
+                          </button>
+                        )}
+                        {prevUser && (
+                          <button
+                            type="button"
+                            onClick={() => handleSubmit(prevUser.text)}
+                            className="inline-flex items-center gap-1 rounded border border-border bg-bg px-2 py-0.5 text-[11px] font-medium text-text hover:border-accent/50 hover:text-accent"
+                          >
+                            <RefreshCw className="h-3 w-3" /> Retry
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <p className="mt-1 text-xs opacity-90">{turn.error}</p>
+                    <ol className="list-decimal space-y-1 pl-5 text-[12px] text-text/90">
+                      <li>
+                        <strong className="text-danger">Error:</strong> {turn.error}
+                        {turn.errorStatus ? ` (HTTP ${turn.errorStatus})` : ""}
+                      </li>
+                      <li>
+                        <strong>Likely cause:</strong>{" "}
+                        {isPolicy
+                          ? "Action crossed an active safety, offline, privacy, or workspace policy."
+                          : isTimeout
+                            ? "Local model decode exceeded the task wall-time budget (often CPU-only llama.cpp or long output)."
+                            : "Provider connection error, model mismatch, or runtime interruption."}
+                      </li>
+                      <li>
+                        <strong>Suggested fix:</strong>{" "}
+                        {isPolicy
+                          ? "Review Security permissions or switch workspace mode if intentional."
+                          : isTimeout
+                            ? "Switch to Quick/Adaptive depth, enable GPU Vulkan offload (WARKAM_LLAMA_NGL=99), or select Ollama / a faster model."
+                            : "Check active model in Models, verify server status, and click Retry."}
+                      </li>
+                    </ol>
+                    {showErrSteps && errSteps.length > 0 && (
+                      <ol className="max-h-48 space-y-1 overflow-auto rounded border border-border/60 bg-bg/80 p-2 font-mono text-[10.5px] text-muted">
+                        {errSteps.map((s) => (
+                          <li key={s.sequence}>
+                            #{s.sequence} [{s.severity ?? "info"}] {formatStepKind(s.kind)}
+                            {s.message ? ` — ${s.message}` : ""}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
                   </div>
                 </div>
               );
@@ -842,16 +1076,160 @@ export function ChatView({
                   className="mt-0.5 h-6 w-6 shrink-0 object-contain"
                 />
                 <div className="min-w-0 flex-1 space-y-2.5">
-                  <div className="text-[14.5px] leading-[1.68] text-text">
-                    <SafeProse
-                      content={turn.text}
-                      onOpenInStudio={(code, lang) => {
-                        setStudioCode(code);
-                        useWarkamStore.getState().setStudioLanguage(lang);
-                        setActiveView("studio");
-                      }}
-                    />
-                  </div>
+                  {turn.generatedImage ? (
+                    <div className="space-y-2">
+                      {turn.text && (
+                        <div className="text-[14px] text-muted">{turn.text}</div>
+                      )}
+                      <img
+                        src={`data:${turn.generatedImage.mime_type};base64,${turn.generatedImage.image_base64}`}
+                        alt={turn.text || "Generated raster image"}
+                        className="max-h-96 rounded-xl border border-border bg-bg"
+                      />
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted">
+                        <span>
+                          {turn.generatedImage.provider} · {turn.generatedImage.model} ·{" "}
+                          {turn.generatedImage.latency_ms}ms
+                        </span>
+                        <a
+                          download="warkam-generated.png"
+                          href={`data:${turn.generatedImage.mime_type};base64,${turn.generatedImage.image_base64}`}
+                          className="text-accent hover:underline"
+                        >
+                          Download
+                        </a>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-[14.5px] leading-[1.68] text-text">
+                      <SafeProse
+                        content={turn.text}
+                        onOpenInStudio={(code, lang) => {
+                          setStudioCode(code);
+                          useWarkamStore.getState().setStudioLanguage(lang);
+                          setActiveView("studio");
+                        }}
+                        onRunAction={(prompt) => handleSubmit(prompt)}
+                        onSaveMemory={(title, content) => {
+                          void warkamApi
+                            .addMemory({
+                              title,
+                              content,
+                              kind: "procedural",
+                              epistemic_status: "user_preference",
+                              pinned: false,
+                            })
+                            .then(() => {
+                              setSavedTurnId(turn.id);
+                              void qc.invalidateQueries({ queryKey: ["memory"] });
+                              void qc.invalidateQueries({ queryKey: ["context-preview"] });
+                              window.setTimeout(
+                                () => setSavedTurnId((c) => (c === turn.id ? null : c)),
+                                1800
+                              );
+                            });
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {turn.svgFallback && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveView("models")}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-surface/70 px-2.5 py-1 text-[11px] text-muted transition-colors hover:border-accent/40 hover:text-accent"
+                    >
+                      <span>Vector SVG preview · Configure a raster image backend in Models</span>
+                    </button>
+                  )}
+
+                  {(() => {
+                    const toolItems = o?.chat_tool_results?.length
+                      ? o.chat_tool_results.map((r, idx) => ({
+                          key: `${turn.id}:tr:${idx}`,
+                          tool: r.tool,
+                          ok: r.ok,
+                          summary: r.summary,
+                          detail: JSON.stringify(r.data, null, 2),
+                        }))
+                      : (o?.task.evidence_references ?? [])
+                          .filter(
+                            (ev) =>
+                              ev.source_artifact_ref === "chat_tool_ok" ||
+                              ev.source_artifact_ref === "chat_tool_err"
+                          )
+                          .map((ev) => ({
+                            key: `${turn.id}:ev:${ev.id}`,
+                            tool: ev.source.replace(/^tool:/, ""),
+                            ok: ev.source_artifact_ref === "chat_tool_ok",
+                            summary: ev.summary,
+                            detail: ev.summary,
+                          }));
+                    if (toolItems.length === 0) return null;
+                    return (
+                      <div className="space-y-1.5 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="text-muted">Tools:</span>
+                          {toolItems.map((it) => {
+                            const open = expandedToolKey === it.key;
+                            return (
+                              <button
+                                key={it.key}
+                                type="button"
+                                onClick={() => setExpandedToolKey(open ? null : it.key)}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono transition-colors ${
+                                  it.ok
+                                    ? "border-verified/40 bg-verified/10 text-verified hover:bg-verified/20"
+                                    : "border-warn/40 bg-warn/10 text-warn hover:bg-warn/20"
+                                }`}
+                              >
+                                <span>{it.ok ? "✓" : "!"}</span>
+                                <span>{it.tool}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {toolItems
+                          .filter((it) => it.key === expandedToolKey)
+                          .map((it) => (
+                            <div
+                              key={`${it.key}:panel`}
+                              className="max-h-52 overflow-auto rounded-control border border-border bg-bg p-2.5 text-[11px]"
+                            >
+                              <div className="mb-1 font-medium text-text">{it.summary}</div>
+                              <pre className="whitespace-pre-wrap font-mono text-[10.5px] text-muted">
+                                {it.detail}
+                              </pre>
+                            </div>
+                          ))}
+                      </div>
+                    );
+                  })()}
+
+                  {!!o?.task.evidence_references?.some(
+                    (ev) => ev.source_artifact_ref === "web_source" && /^https:\/\//.test(ev.source)
+                  ) && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11.5px]">
+                      <span className="text-muted">Sources:</span>
+                      {o.task.evidence_references
+                        .filter(
+                          (ev) =>
+                            ev.source_artifact_ref === "web_source" &&
+                            /^https:\/\//.test(ev.source)
+                        )
+                        .map((ev) => (
+                          <a
+                            key={ev.id}
+                            href={ev.source}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-surface/75 px-2.5 py-0.5 text-accent transition-colors hover:border-accent/40 hover:bg-elevated/70"
+                          >
+                            <span>{ev.summary}</span>
+                          </a>
+                        ))}
+                    </div>
+                  )}
 
                   {!!o?.task.inference_config.applied_skills?.length && (
                     <button
@@ -898,6 +1276,86 @@ export function ChatView({
                             : "Inspect"}
                         </span>
                       </button>
+                      {turn.steps && turn.steps.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedStepsTurnId(expandedStepsTurnId === turn.id ? null : turn.id)
+                          }
+                          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text"
+                          title="Show progressive numbered execution steps"
+                        >
+                          <ListChecks className="h-3.5 w-3.5" />
+                          <span>Steps ({turn.steps.length})</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSubmit(
+                            `Make a mindmap summarizing your previous response in a \`\`\`mindmap\`\`\` block.`
+                          )
+                        }
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-accent"
+                        title="Visualize as interactive mindmap"
+                      >
+                        <Network className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Mindmap</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSubmit(
+                            `Create a flowchart of your previous response in a \`\`\`flowchart\`\`\` block.`
+                          )
+                        }
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-verified"
+                        title="Visualize as interactive flowchart"
+                      >
+                        <GitBranch className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Flowchart</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSubmit(
+                            `Extract an action checklist from your previous response in an \`\`\`actions\`\`\` block.`
+                          )
+                        }
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text"
+                        title="Convert to interactive action checklist"
+                      >
+                        <ListChecks className="h-3.5 w-3.5" />
+                        <span className="hidden md:inline">Actions</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void warkamApi
+                            .addMemory({
+                              title: turn.text.slice(0, 48).replace(/\s+/g, " ").trim() || "Saved reply",
+                              content: turn.text.slice(0, 2000),
+                              kind: "semantic",
+                              epistemic_status: "provisional_finding",
+                            })
+                            .then(() => {
+                              setSavedTurnId(turn.id);
+                              void qc.invalidateQueries({ queryKey: ["memory"] });
+                              void qc.invalidateQueries({ queryKey: ["context-preview"] });
+                              window.setTimeout(
+                                () => setSavedTurnId((c) => (c === turn.id ? null : c)),
+                                1800
+                              );
+                            });
+                        }}
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text"
+                        title="Save this reply to local memory"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span className="hidden md:inline">
+                          {savedTurnId === turn.id ? "Saved" : "Save"}
+                        </span>
+                      </button>
                       {hasToolsOrCheckpoints && (
                         <button
                           type="button"
@@ -915,6 +1373,35 @@ export function ChatView({
                       </span>
                     </div>
                   )}
+                  {turn.steps && turn.steps.length > 0 && expandedStepsTurnId === turn.id && (
+                    <ol className="max-h-56 space-y-1.5 overflow-auto rounded-control border border-border/70 bg-bg/70 p-2.5 text-xs">
+                      {turn.steps.map((s) => (
+                        <li key={s.sequence} className="flex items-start gap-2 leading-snug">
+                          <span className="mt-0.5 w-7 shrink-0 font-mono text-[10.5px] tabular-nums text-muted/70">
+                            #{s.sequence}
+                          </span>
+                          <span
+                            className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
+                              s.severity === "error"
+                                ? "bg-danger"
+                                : s.severity === "warn"
+                                  ? "bg-warn"
+                                  : "bg-verified/80"
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <span className="font-medium text-text">{formatStepKind(s.kind)}</span>
+                            {s.message && (
+                              <div className="break-words text-[11px] text-muted">{s.message}</div>
+                            )}
+                          </div>
+                          <span className="shrink-0 font-mono text-[10px] text-muted/60">
+                            {formatStepTime(s.timestamp)}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
                 </div>
               </div>
             );
@@ -923,7 +1410,16 @@ export function ChatView({
         </div>
       </div>
 
-      <div className="shrink-0 bg-gradient-to-t from-bg via-bg to-transparent px-4 pb-4 pt-2">
+      <div className="relative shrink-0 bg-gradient-to-t from-bg via-bg to-transparent px-4 pb-4 pt-2">
+        {showJumpBottom && (
+          <button
+            type="button"
+            onClick={() => feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })}
+            className="absolute -top-3 right-5 z-20 rounded-full border border-border bg-elevated px-3 py-1 text-[11px] font-medium text-text shadow-[var(--wk-shadow-card)] transition-colors hover:border-accent/50 hover:text-accent"
+          >
+            Jump to latest ↓
+          </button>
+        )}
         <div className={`mx-auto ${widthClass}`}>{composerEl}</div>
       </div>
     </div>

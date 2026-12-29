@@ -155,9 +155,24 @@ impl InferenceAdapter for LlamaCppAdapter {
             message: message.into(),
         };
         let system_prompt = crate::adapters::build_system_message(req);
-        let prompt = req.prompt.clone();
+        let prompt = if req.messages.is_empty() {
+            req.prompt.clone()
+        } else {
+            let mut joined = String::from("Conversation so far:\n");
+            for m in &req.messages {
+                let role = if m.role.eq_ignore_ascii_case("assistant") {
+                    "Assistant"
+                } else {
+                    "User"
+                };
+                joined.push_str(&format!("{role}: {}\n\n", m.content.trim()));
+            }
+            joined.push_str(&format!("User: {}", req.prompt.trim()));
+            joined
+        };
         let timeout_ms = req.reasoning_effort.timeout_ms(120_000);
         let visual = !req.generation.images().is_empty();
+        let ngl = llama_ngl_layers();
         let text = if visual {
             let (Some(mtmd), Some(mmproj)) = (&self.mtmd_binary, &self.mmproj) else {
                 return Err(WarkamError::Validation(
@@ -183,7 +198,7 @@ impl InferenceAdapter for LlamaCppAdapter {
                 .arg(&joined)
                 .args([
                     "-ngl",
-                    "0",
+                    &ngl,
                     "--no-mmproj-offload",
                     "--no-perf",
                     "--no-warmup",
@@ -194,6 +209,14 @@ impl InferenceAdapter for LlamaCppAdapter {
                 .arg(req.max_tokens.to_string())
                 .arg("--temp")
                 .arg(req.temperature.to_string())
+                .args([
+                    "--top-p",
+                    "0.9",
+                    "--repeat-penalty",
+                    "1.12",
+                    "--repeat-last-n",
+                    "128",
+                ])
                 .arg("-sys")
                 .arg(&system_prompt)
                 .arg("-p")
@@ -220,7 +243,7 @@ impl InferenceAdapter for LlamaCppAdapter {
                     "--no-perf",
                     "--no-warmup",
                     "-ngl",
-                    "0",
+                    &ngl,
                     "-c",
                 ])
                 .arg(req.native_context(&prompt).to_string())
@@ -228,6 +251,14 @@ impl InferenceAdapter for LlamaCppAdapter {
                 .arg(req.max_tokens.to_string())
                 .arg("--temp")
                 .arg(req.temperature.to_string())
+                .args([
+                    "--top-p",
+                    "0.9",
+                    "--repeat-penalty",
+                    "1.12",
+                    "--repeat-last-n",
+                    "128",
+                ])
                 .arg("-sys")
                 .arg(&system_prompt)
                 .arg("-p")
@@ -261,6 +292,14 @@ impl InferenceAdapter for LlamaCppAdapter {
             ],
         })
     }
+}
+
+fn llama_ngl_layers() -> String {
+    std::env::var("WARKAM_LLAMA_NGL")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .map(|n| n.min(999).to_string())
+        .unwrap_or_else(|| "0".to_string())
 }
 
 fn strip_end_tokens(raw: &str) -> String {

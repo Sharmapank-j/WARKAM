@@ -17,6 +17,8 @@ serde_json.workspace = true
 chrono.workspace = true
 sha2.workspace = true
 hex.workspace = true
+wasmi = "0.42.1"
+base64 = "0.22"
 
 [dev-dependencies]
 uuid.workspace = true

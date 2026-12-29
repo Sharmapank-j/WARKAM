@@ -25,6 +25,19 @@ function formatTimestamp(iso: string): string {
   });
 }
 
+function dateBucketLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Earlier";
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayMs = 86_400_000;
+  const ts = d.getTime();
+  if (ts >= startToday) return "Today";
+  if (ts >= startToday - dayMs) return "Yesterday";
+  if (ts >= startToday - 7 * dayMs) return "This week";
+  return "Older";
+}
+
 export function HistoryView() {
   const {
     savedSessions,
@@ -39,6 +52,7 @@ export function HistoryView() {
 
   const [query, setQuery] = useState("");
   const [projectFilter, setProjectFilter] = useState<string>("all");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "messages">("newest");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
@@ -46,7 +60,11 @@ export function HistoryView() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return [...savedSessions]
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .sort((a, b) => {
+        if (sortOrder === "oldest") return a.createdAt.localeCompare(b.createdAt);
+        if (sortOrder === "messages") return b.turns.length - a.turns.length;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      })
       .filter((ses) => {
         if (projectFilter === "none" && ses.projectId !== null) return false;
         if (
@@ -60,7 +78,24 @@ export function HistoryView() {
         if (ses.title.toLowerCase().includes(q)) return true;
         return ses.turns.some((t) => t.text.toLowerCase().includes(q));
       });
-  }, [savedSessions, query, projectFilter]);
+  }, [savedSessions, query, projectFilter, sortOrder]);
+
+  const grouped = useMemo(() => {
+    if (sortOrder === "messages") {
+      return [{ label: "Ranked by message count", items: filtered }];
+    }
+    const groups: Array<{ label: string; items: typeof filtered }> = [];
+    for (const ses of filtered) {
+      const label = dateBucketLabel(sortOrder === "oldest" ? ses.createdAt : ses.updatedAt);
+      const last = groups[groups.length - 1];
+      if (last && last.label === label) {
+        last.items.push(ses);
+      } else {
+        groups.push({ label, items: [ses] });
+      }
+    }
+    return groups;
+  }, [filtered, sortOrder]);
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
@@ -116,7 +151,7 @@ export function HistoryView() {
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
               aria-label="Filter by project"
-              className="w-48 text-xs"
+              className="h-9 w-48 py-1 text-xs"
             >
               <option value="all">All projects ({savedSessions.length})</option>
               <option value="none">
@@ -128,6 +163,16 @@ export function HistoryView() {
                 </option>
               ))}
             </NativeSelect>
+            <NativeSelect
+              value={sortOrder}
+              onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest" | "messages")}
+              aria-label="Sort conversations"
+              className="h-9 w-48 py-1 text-xs"
+            >
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first (chronological)</option>
+              <option value="messages">Most messages</option>
+            </NativeSelect>
           </div>
 
           {filtered.length === 0 ? (
@@ -136,8 +181,13 @@ export function HistoryView() {
               description="Try a different search query or project filter."
             />
           ) : (
-            <div className="space-y-2">
-              {filtered.map((ses) => {
+            <div className="space-y-4">
+              {grouped.map((group) => (
+                <div key={group.label} className="space-y-2">
+                  <div className="px-1 text-[10.5px] font-semibold uppercase tracking-[0.09em] text-muted/75">
+                    {group.label}
+                  </div>
+                  {group.items.map((ses) => {
                 const proj = projects.find((p) => p.id === ses.projectId);
                 return (
                   <Card key={ses.id}>
@@ -248,6 +298,8 @@ export function HistoryView() {
                   </Card>
                 );
               })}
+                </div>
+              ))}
             </div>
           )}
         </>

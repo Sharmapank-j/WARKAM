@@ -166,8 +166,68 @@ impl MemoryStore {
         Ok(removed)
     }
 
+    /// User control: update title/content/kind/epistemic status/pinned/retention with revision bump.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        id: &MemoryId,
+        title: Option<String>,
+        content: Option<String>,
+        kind: Option<MemoryKind>,
+        epistemic_status: Option<EpistemicStatus>,
+        pinned: Option<bool>,
+        retention_days: Option<Option<u32>>,
+    ) -> Result<MemoryEntry> {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|e| &e.id == id)
+            .ok_or_else(|| WarkamError::NotFound(format!("memory {}", id)))?;
+        if let Some(t) = title {
+            let trimmed = t.trim();
+            if !trimmed.is_empty() {
+                entry.title = trimmed.to_string();
+            }
+        }
+        if let Some(c) = content {
+            let trimmed = c.trim();
+            if !trimmed.is_empty() {
+                entry.content = trimmed.to_string();
+            }
+        }
+        if let Some(k) = kind {
+            entry.kind = k;
+        }
+        if let Some(ep) = epistemic_status {
+            entry.epistemic_status = ep;
+        }
+        if let Some(p) = pinned {
+            entry.pinned = p;
+        }
+        if let Some(days) = retention_days {
+            entry.retention_days = days;
+        }
+        entry.revision += 1;
+        entry.updated_at = Utc::now();
+        let cloned = entry.clone();
+        self.persist()?;
+        Ok(cloned)
+    }
+
     /// Selective keyword retrieval with scoring over title, content, and tags.
+    /// Pinned memories are always retained (newest-first, up to `top_k`) even without keyword overlap.
     pub fn retrieve(&self, query: &str, top_k: usize) -> Vec<&MemoryEntry> {
+        if top_k == 0 {
+            return Vec::new();
+        }
+        let mut pinned: Vec<&MemoryEntry> = self.entries.iter().filter(|e| e.pinned).collect();
+        pinned.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        let mut out: Vec<&MemoryEntry> = pinned.into_iter().take(top_k).collect();
+        if out.len() >= top_k {
+            return out;
+        }
+        let remaining = top_k - out.len();
+
         let terms: Vec<String> = query
             .to_lowercase()
             .split(|c: char| !c.is_alphanumeric())
@@ -175,17 +235,18 @@ impl MemoryStore {
             .map(str::to_string)
             .collect();
         if terms.is_empty() {
-            return self.entries.iter().rev().take(top_k).collect();
+            let mut rest: Vec<&MemoryEntry> = self.entries.iter().filter(|e| !e.pinned).collect();
+            rest.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+            out.extend(rest.into_iter().take(remaining));
+            return out;
         }
         let mut scored: Vec<(usize, &MemoryEntry)> = self
             .entries
             .iter()
+            .filter(|e| !e.pinned)
             .filter_map(|e| {
                 let hay = format!("{} {} {}", e.title, e.content, e.tags.join(" ")).to_lowercase();
-                let mut score = terms.iter().filter(|t| hay.contains(t.as_str())).count();
-                if e.pinned && score > 0 {
-                    score += 1;
-                }
+                let score = terms.iter().filter(|t| hay.contains(t.as_str())).count();
                 if score > 0 {
                     Some((score, e))
                 } else {
@@ -197,6 +258,61 @@ impl MemoryStore {
             b.0.cmp(&a.0)
                 .then_with(|| b.1.updated_at.cmp(&a.1.updated_at))
         });
-        scored.into_iter().take(top_k).map(|(_, e)| e).collect()
+        out.extend(scored.into_iter().take(remaining).map(|(_, e)| e));
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_memories_survive_unrelated_queries_and_updates_bump_revision() {
+        let dir = std::env::temp_dir().join(format!("warkam_mem_test_{}", uuid::Uuid::new_v4()));
+        let mut store = MemoryStore::open(dir.join("memory.json")).expect("open memory store");
+        let pinned = store
+            .record(
+                MemoryKind::Procedural,
+                "Concise rule",
+                "Always answer concisely with concrete examples.",
+                vec!["style".into()],
+                EpistemicStatus::UserPreference,
+                "user",
+                true,
+            )
+            .expect("record pinned");
+        let _ = store
+            .record(
+                MemoryKind::Semantic,
+                "Unrelated note",
+                "Bananas ripen faster near apples.",
+                vec![],
+                EpistemicStatus::VerifiedFact,
+                "user",
+                false,
+            )
+            .expect("record unpinned");
+
+        let hits = store.retrieve("quantum field renormalization", 5);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, pinned.id);
+
+        let updated = store
+            .update(
+                &pinned.id,
+                None,
+                Some("Always use short bullet points.".into()),
+                None,
+                Some(EpistemicStatus::UserPreference),
+                Some(false),
+                Some(Some(30)),
+            )
+            .expect("update memory");
+        assert_eq!(updated.revision, 2);
+        assert!(!updated.pinned);
+        assert_eq!(updated.retention_days, Some(30));
+        assert!(store.retrieve("quantum field", 5).is_empty());
+        let _ = fs::remove_dir_all(dir);
     }
 }
