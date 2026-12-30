@@ -13,6 +13,9 @@ import {
   FolderKanban,
   GitBranch,
   Lightbulb,
+  PencilLine,
+  Code2,
+  GraduationCap,
   ListChecks,
   Network,
   RefreshCw,
@@ -162,6 +165,7 @@ export function ChatView({
     setSelectedTaskId,
     setActiveView,
     userDisplayName,
+    draft: composerDraft,
     contentWidth,
     showStarterCards,
     customStarters,
@@ -272,7 +276,7 @@ export function ChatView({
   const [expandedToolKey, setExpandedToolKey] = useState<string | null>(null);
   const [expandedStepsTurnId, setExpandedStepsTurnId] = useState<string | null>(null);
   const [savedTurnId, setSavedTurnId] = useState<string | null>(null);
-  useEffect(() => setSkills(undefined), [activeSessionId]);
+  useEffect(() => setSkills(undefined), [activeSessionId, composerDraft]);
   const [draft, setDraft] = useState("");
   const followBottom = useRef(true);
   useEffect(() => {
@@ -644,6 +648,10 @@ export function ChatView({
   const readyModelLabel = preferredProvider === "auto" ? "Auto routing" : chosenModel?.model_name ?? "Select a model";
 
   const isEmptyHome = turns.length === 0;
+  const insertStarter = (prompt: string) => {
+    composerDraft.setState(({text}) => ({text: text ? text + "\n" + prompt : prompt}));
+    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Objective composer"]')?.focus();
+  };
 
   const contextTurnCount = turns.filter((t) => !t.pending && !t.error).length;
   const contextSummary =
@@ -686,20 +694,20 @@ export function ChatView({
 
   const projectBarEl = activeProject ? (
     <div className="flex shrink-0 items-center justify-center px-4 pb-1 pt-2 text-xs">
-      <div className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-surface/90 px-3 py-1 shadow-[var(--wk-shadow-card)]">
+      <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-border/80 bg-surface/90 px-3 py-1 shadow-[var(--wk-shadow-card)]">
         <button
           type="button"
           onClick={() => {
             setSelectedProjectId(activeProject.id);
             setActiveView("projects");
           }}
-          className="inline-flex items-center gap-1.5 font-medium text-text transition-colors hover:text-accent"
+          className="inline-flex min-w-0 items-center gap-1.5 font-medium text-text transition-colors hover:text-accent"
         >
           <span
             className="h-2 w-2 rounded-full"
             style={{ backgroundColor: activeProject.color }}
           />
-          <span>{activeProject.name}</span>
+          <span className="truncate">{activeProject.name}</span>
         </button>
         {activeSessionId && (
           <button
@@ -716,28 +724,31 @@ export function ChatView({
   ) : null;
 
   const chatPane = isEmptyHome ? (
-    <div className="flex h-full min-h-0 flex-1 flex-col">
+    <div className="wk-chat flex h-full min-h-0 min-w-0 flex-1 flex-col">
       {projectBarEl}
       <div className="wk-welcome flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-6">
-        <div className="wk-enter my-auto flex w-full max-w-[720px] flex-col items-center text-center">
+        <div className="wk-home-content wk-enter my-auto flex w-full max-w-[720px] flex-col items-center text-center">
+          <div className="wk-greeting flex w-full flex-col items-center">
           <img
             src="/logo.svg"
             alt="warkam"
             className="wk-hero-glow mb-4 h-16 w-16 object-contain"
           />
+          <span className="wk-wordmark hidden">WARKAM</span>
           <h1 className="text-[27px] font-semibold leading-tight tracking-[-0.04em] text-text sm:text-[36px]">
             {greetingFor(profileName)}
           </h1>
 
-          <button onClick={() => setActiveView("models")} className="mt-4 inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-muted hover:text-text">
+          <button onClick={() => setActiveView("models")} className="wk-model-route mt-4 inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-muted hover:text-text">
             <span className={online ? "h-2 w-2 shrink-0 rounded-full bg-verified" : "h-2 w-2 shrink-0 rounded-full bg-warn"}/>
             <span className="truncate">{online ? readyModelLabel : "Offline"}</span>
             <span className="shrink-0 border-l border-border pl-2 text-accent">Manage models</span>
           </button>
-          <div className="mt-6 w-full text-left">{composerEl}</div>
+          </div>
+          <div className="wk-home-dock mt-6 w-full text-left">{composerEl}</div>
 
           {visiblePersonalized.length > 0 ? (
-            <div className="mt-5 w-full space-y-2.5 text-left">
+            <div className="wk-starters mt-5 w-full space-y-2.5 text-left">
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {visiblePersonalized.map((opt) => {
                   const Icon = opt.icon;
@@ -745,7 +756,7 @@ export function ChatView({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => handleSubmit(opt.prompt)}
+                      onClick={() => insertStarter(opt.prompt)}
                       className="group rounded-xl border border-border/80 bg-surface/70 px-3.5 py-2.5 text-left transition-all duration-150 hover:border-muted/35 hover:bg-surface"
                     >
                       <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted/85">
@@ -771,14 +782,28 @@ export function ChatView({
               </div>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => setActiveView("settings")}
-              className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-surface/60 px-3.5 py-1.5 text-xs text-muted transition-all duration-150 hover:border-muted/35 hover:bg-surface hover:text-text"
-            >
-              <UserRound className="h-3.5 w-3.5 text-accent" />
-              <span>Tell warkam about you for tailored suggestions</span>
-            </button>
+            <>
+              {showStarterCards && <div className="wk-shortcuts hidden" aria-label="Draft a prompt">
+                {[
+                  { label: "Study", icon: GraduationCap, prompt: "Explain this step by step and quiz me on the key ideas: " },
+                  { label: "Write", icon: PencilLine, prompt: "Help me write a clear draft about " },
+                  { label: "Code", icon: Code2, prompt: "Help me debug this code and suggest a test: " },
+                  { label: "Plan", icon: ListChecks, prompt: "Make a practical step-by-step plan for " },
+                ].map(({ label, icon: Icon, prompt }) => (
+                  <button type="button" key={label} onClick={() => insertStarter(prompt)}>
+                    <Icon aria-hidden="true"/>{label}
+                  </button>
+                ))}
+              </div>}
+              <button
+                type="button"
+                onClick={() => setActiveView("settings")}
+                className="wk-personalize mt-5 inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-surface/60 px-3.5 py-1.5 text-xs text-muted transition-all duration-150 hover:border-muted/35 hover:bg-surface hover:text-text"
+              >
+                <UserRound className="h-3.5 w-3.5 text-accent" />
+                <span>Personalize suggestions</span>
+              </button>
+            </>
           )}
 
           <p className="mt-5 hidden text-xs text-muted sm:block">
@@ -788,7 +813,7 @@ export function ChatView({
       </div>
     </div>
   ) : (
-    <div className="flex h-full min-h-0 flex-1 flex-col">
+    <div className="wk-chat flex h-full min-h-0 min-w-0 flex-1 flex-col">
       {projectBarEl}
       <div
         ref={feedScrollRef}
@@ -1423,7 +1448,7 @@ export function ChatView({
         </div>
       </div>
 
-      <div className="relative shrink-0 bg-gradient-to-t from-bg via-bg to-transparent px-4 pb-4 pt-2">
+      <div className="wk-chat-dock relative shrink-0 bg-gradient-to-t from-bg via-bg to-transparent px-4 pb-4 pt-2">
         {showJumpBottom && (
           <button
             type="button"
@@ -1438,8 +1463,15 @@ export function ChatView({
     </div>
   );
 
-  // 1. Conversational layout (default clean home screen)
-  if (workspaceLayout === "conversational") {
+  // Keep multi-pane layouts on wider displays. Preserve the saved desktop choice.
+  const [compact, setCompact] = useState(() => matchMedia("(max-width: 767px)").matches);
+  useEffect(() => {
+    const small = matchMedia("(max-width: 767px)");
+    const resize = () => setCompact(small.matches);
+    small.addEventListener("change", resize);
+    return () => small.removeEventListener("change", resize);
+  }, []);
+  if (workspaceLayout === "conversational" || compact) {
     return (
       <div className="relative flex h-full min-h-0">
         {chatPane}

@@ -27,7 +27,7 @@ export function ModelPicker({primary = false}: {primary?: boolean}) {
   return <>
     <input ref={picker} type="file" hidden accept=".gguf" aria-label="Choose GGUF model"
       onChange={e => {stage(e.target.files?.[0]); e.target.value = "";}} />
-    <Button type="button" className="rounded-full" variant={primary ? "default" : "secondary"}
+    <Button type="button" className="wk-load-model rounded-full" variant={primary ? "default" : "secondary"}
       disabled={busy} onClick={() => picker.current?.click()}>
       <FileUp className="h-4 w-4"/>Load model file
     </Button>
@@ -42,8 +42,13 @@ export function ModelLibrary() {
   const [runtime, setRuntime] = useState<EngineId>();
   const [message, setMessage] = useState("");
   const {setPreferredProvider, preferredProvider, setActiveView} = useWarkamStore();
-  const chosen = info?.engines.find(e => e.id === runtime) ?? info?.engines.find(e => e.ready) ?? info?.engines[0];
-  const file = info?.models.find(m => m === selected) ?? info?.models[0];
+  const chosen = info?.engines.find(e => !e.disabled && e.id === runtime)
+    ?? info?.engines.find(e => !e.disabled && e.ready && e.id === preferredProvider)
+    ?? info?.engines.find(e => !e.disabled && e.ready)
+    ?? info?.engines.find(e => !e.disabled);
+  const file = info?.models.find(m => m === selected)
+    ?? info?.models.find(m => m === chosen?.active)
+    ?? info?.models.find(m => !info.projectors?.includes(m)) ?? info?.models[0];
   const isProjector = Boolean(file && info?.projectors?.includes(file));
   const matchedProjector = file ? info?.projector_pairs?.[file] : undefined;
   const refresh = () => Promise.all(["gguf","status"].map(key => qc.invalidateQueries({queryKey:[key]})));
@@ -88,7 +93,7 @@ export function ModelLibrary() {
       <p className="mt-1 text-xs text-muted">Project {project} · {info?.platform ?? "Checking device…"}</p></div>
       <ModelPicker primary />
     </header>
-    {staged && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent/30 bg-accent/5 p-3">
+    {staged && <div className="wk-staged flex flex-wrap items-center gap-3 rounded-xl border border-accent/30 bg-accent/5 p-3">
       <HardDrive className="h-5 w-5 text-accent" />
       <div className="min-w-0 flex-1 basis-44"><p className="break-all font-medium">{staged.name}</p>
       <p className="text-xs text-muted">{size(staged.size)} · Copies the file into this project. Only import trusted models.</p></div>
@@ -99,7 +104,7 @@ export function ModelLibrary() {
       <progress max="100" value={percent} className="min-w-0 flex-1 accent-[var(--wk-accent)]"/>
       {percent === 100 ? "Verifying…" : percent + "%"}<Button size="sm" onClick={cancel}>Cancel</Button>
     </div>}
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="wk-model-files flex flex-wrap items-center gap-2">
       <select aria-label="Local GGUF file" className="h-10 min-w-0 max-w-full flex-1 basis-52 truncate rounded-xl border border-border bg-bg px-3" disabled={busy || !file}
         value={file ?? ""} onChange={e => { useTransfer.setState({selected:e.target.value}); action.reset(); setMessage(""); }}>
         {!file && <option value="">No GGUF files imported</option>}
@@ -117,15 +122,17 @@ export function ModelLibrary() {
         Auto-paired with {matchedProjector} for local CPU vision via llama-mtmd-cli.
       </p>
     )}
+    {!file && !staged && info && <p className="text-sm text-muted">Choose a GGUF model from your files. WARKAM will ask before copying it into this project.</p>}
+    <h2 className="text-base font-semibold">Choose an engine</h2>
     <div className="grid gap-3 md:grid-cols-2">
       {info?.engines.map(e => <div key={e.id} className={"min-w-0 rounded-xl border p-4 " + (chosen?.id === e.id ? "border-accent/60 bg-accent/5" : "border-border bg-bg/50")}>
-        <button className="flex w-full flex-wrap items-center gap-2 text-left" aria-pressed={chosen?.id===e.id}
+        <button className="wk-engine flex w-full flex-wrap items-center gap-2 text-left" aria-pressed={chosen?.id===e.id}
           disabled={busy || e.disabled} onClick={() => {setRuntime(e.id); action.reset(); setMessage("");}}>
           <Cpu className="h-4 w-4 text-accent"/><strong>{titles[e.id]}</strong>
           <span className="text-xs text-muted">
             {e.id === "llama-cpp" && (e.vision || (info.mtmd_ready && matchedProjector)) ? "Text + images" : "Text only"}
           </span>
-          <span className={"ml-auto text-xs " + (e.ready ? "text-verified" : "text-muted")}>{e.disabled ? "Disabled by policy" : e.ready ? "Ready" : "Setup required"}</span>
+          <span className={"wk-engine-status ml-auto text-xs " + (e.ready ? "text-verified" : "text-muted")}>{e.disabled ? "Disabled by policy" : e.ready ? "Ready" : "Setup required"}</span>
         </button>
         {e.active && <div className="mt-2 flex items-center gap-1 text-xs"><span className="min-w-0 flex-1 truncate text-verified">{e.active}</span>
           <Button size="sm" disabled={busy} onClick={() => remove("active",e.id)}>Unload</Button></div>}
@@ -143,7 +150,7 @@ export function ModelLibrary() {
         </div>}
       </div>)}
     </div>
-    <div className="flex flex-wrap items-center gap-3">
+    <div className="wk-model-action flex flex-wrap items-center gap-3">
       <Button variant="default" disabled={busy || !file || isProjector || !chosen?.ready} onClick={() => {
         if (!file || isProjector || !chosen) return;
         action.mutate(async () => {
@@ -156,8 +163,8 @@ export function ModelLibrary() {
         });
       }}>{action.isPending ? "Working…" : isProjector ? "Projector only" : "Test & use " + (chosen ? titles[chosen.id] : "model")}</Button>
       {chosen && chosen.active === file && file && <Button onClick={() => {setPreferredProvider(chosen.id); setActiveView("chat");}}>Chat with model</Button>}
-      <span className="text-xs text-muted">{isProjector ? "Vision projector (mmproj) files pair with a vision model and cannot run standalone as text." : "Runs a short local test before switching. Weights load on each call."}</span>
+      <span className="text-xs text-muted">{!file ? "Import a model to start a local test." : !chosen?.ready ? "Set up an engine to test this model." : isProjector ? "Vision projector (mmproj) files pair with a vision model and cannot run standalone as text." : "Runs a short local test before switching. Weights load on each call."}</span>
     </div>
-    {(issue || message) && <p role={issue ? "alert" : "status"} className={"break-words text-sm "+(issue?"text-danger":"text-verified")}>{issue || message}</p>}
+    {(issue || message) && <p role={issue ? "alert" : "status"} className={"[overflow-wrap:anywhere] text-sm "+(issue?"text-danger":"text-verified")}>{issue || message}</p>}
   </section>;
 }

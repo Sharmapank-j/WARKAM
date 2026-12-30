@@ -1,6 +1,6 @@
-# Implementation Status (v0.2.0-beta.2)
+# Implementation Status (v0.2.0-beta.3)
 
-## v0.2.0-beta.2
+## v0.2.0-beta.3
 
 The beta builds the 13 Rust crates, web client, Android shell and portable desktop packages. Release validation checks the version in each manifest, inspects each archive, verifies APK signatures and hashes every package. Real-model quality, physical device behavior and production signing remain open.
 

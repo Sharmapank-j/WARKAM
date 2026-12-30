@@ -1,6 +1,10 @@
 # WARKAM UI Implementation Status (`UI_IMPLEMENTATION_STATUS.md`)
 
-## v0.2.0-beta.2
+## v0.2.0-beta.3
+
+Android now keeps one workspace WebView while switching to Pulse or Device. A connection change creates a new WebView. Draft text survives a visit to Models in the current process. Starting another conversation clears the draft and its attachments. Use the file button in the top bar to select a GGUF, then confirm the import in Models.
+
+Phone checks in scripts/check_chat.py cover the toolbar, short viewports, Back handling and unsent text. They use Chrome against a loopback fixture. Validate IME, system gestures, the document picker and native tab transitions on Android hardware before production signing.
 
 Models shows a per-task USD estimate before session cloud opt-in. Chat and Studio request a price confirmation before sending to a configured remote image backend. Chat presents the review status and links to the evidence inspector. Android allows in-app navigation only to the workspace origin and no longer logs page content.
 

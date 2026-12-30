@@ -25,7 +25,7 @@
             android:id="@+id/widget_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="warkam"
+            android:text="WARKAM"
             android:textColor="#F4F5F7"
             android:textSize="14sp"
             android:textStyle="bold" />

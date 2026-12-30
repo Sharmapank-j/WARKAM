@@ -30,6 +30,8 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -75,6 +77,8 @@ import org.json.JSONObject
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WorkspaceWebView(
+    visible: Boolean,
+    onLeaveWorkspace: () -> Unit,
     baseUrl: String,
     backendReady: Boolean,
     runtimeError: String?,
@@ -85,12 +89,15 @@ fun WorkspaceWebView(
 ) {
     val context = LocalContext.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var canGoBack by remember { mutableStateOf(false) }
+    var opened by remember { mutableStateOf(false) }
     var pageError by remember { mutableStateOf<String?>(null) }
     var pageLoading by remember { mutableStateOf(true) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var pendingAudioRequest by remember { mutableStateOf<PermissionRequest?>(null) }
 
+    androidx.compose.runtime.LaunchedEffect(backendReady) {
+        if (backendReady) opened = true
+    }
     val scope = rememberCoroutineScope()
     var exportUrl by remember { mutableStateOf<String?>(null) }
     val exportPicker = rememberLauncherForActivityResult(
@@ -141,13 +148,23 @@ fun WorkspaceWebView(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         pendingAudioRequest?.let { req ->
-            if (granted) req.grant(req.resources) else req.deny()
+            if (granted) req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else req.deny()
         }
         pendingAudioRequest = null
     }
 
-    BackHandler(enabled = canGoBack) {
-        webViewRef?.goBack()
+    BackHandler(enabled = visible) {
+        val web = webViewRef
+        if (web == null) {
+            onLeaveWorkspace()
+        } else {
+            // A handled back event closes a dialog, drawer or secondary screen first.
+            web.evaluateJavascript("!window.dispatchEvent(new Event('warkam:back',{cancelable:true}))") { handled ->
+                if (handled != "true" && web === webViewRef && web.isShown) {
+                    if (web.canGoBack()) web.goBack() else onLeaveWorkspace()
+                }
+            }
+        }
     }
 
     DisposableEffect(Unit) {
@@ -161,12 +178,13 @@ fun WorkspaceWebView(
         }
     }
 
-    if (!backendReady) {
+    if (!backendReady && !opened) {
+        if (!visible) return
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(WarkamObsidian)
-                .padding(24.dp),
+                .verticalScroll(rememberScrollState()).padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -185,19 +203,19 @@ fun WorkspaceWebView(
                         modifier = Modifier.size(32.dp),
                     )
                     Text(
-                        text = "Starting local WARKAM runtime…",
+                        text = "Opening WARKAM…",
                         color = WarkamText,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Connecting to $baseUrl (loopback only, zero cloud traffic).",
+                        text = "Connecting to your workspace",
                         color = WarkamMuted,
                         fontSize = 12.sp,
                     )
                 } else {
                     Text(
-                        text = "Runtime unreachable",
+                        text = "Workspace unavailable",
                         color = WarkamWarn,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -208,8 +226,9 @@ fun WorkspaceWebView(
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         Button(
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = onRetryStart,
                             colors = ButtonDefaults.buttonColors(containerColor = WarkamAccent, contentColor = WarkamObsidian),
                         ) {
@@ -226,7 +245,16 @@ fun WorkspaceWebView(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(WarkamObsidian)) {
-        if (!sharedText.isNullOrBlank()) {
+        if (visible && !backendReady && runtimeError != null) {
+            Row(
+                Modifier.fillMaxWidth().background(WarkamGraphite).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Connection lost", modifier = Modifier.weight(1f), color = WarkamWarn, fontSize = 14.sp)
+                OutlinedButton(onClick = onRetryStart) { Text("Reconnect") }
+            }
+        }
+        if (visible && !sharedText.isNullOrBlank()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -249,16 +277,19 @@ fun WorkspaceWebView(
                             val script = """
                                 (function() {
                                   var txt = $quoted;
-                                  var el = document.querySelector('textarea[aria-label="Objective composer"]') || document.querySelector('textarea');
-                                  if (!el) return;
+                                  var el = document.querySelector('textarea[aria-label="Objective composer"]');
+                                  if (!el || el.disabled) return false;
                                   var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-                                  setter.call(el, txt);
+                                  setter.call(el, el.value ? el.value + '\n' + txt : txt);
                                   el.dispatchEvent(new Event('input', { bubbles: true }));
                                   el.focus();
+                                  return true;
                                 })();
                             """.trimIndent()
-                            webViewRef?.evaluateJavascript(script, null)
-                            onClearSharedText()
+                            webViewRef?.evaluateJavascript(script) { inserted ->
+                                if (inserted == "true") onClearSharedText()
+                                else Toast.makeText(context, "Open Chat to insert shared text", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     ) {
                         Text("Insert", color = WarkamText, fontSize = 11.sp)
@@ -330,7 +361,7 @@ fun WorkspaceWebView(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 pageLoading = false
-                                canGoBack = view?.canGoBack() == true
+                                if (pageError == null) opened = true
                             }
 
                             override fun onReceivedError(
@@ -349,6 +380,10 @@ fun WorkspaceWebView(
                                 request: WebResourceRequest?,
                                 errorResponse: WebResourceResponse?,
                             ) {
+                                if (request?.isForMainFrame == true) {
+                                    pageError = "Workspace could not load (HTTP ${errorResponse?.statusCode})"
+                                    pageLoading = false
+                                }
                                 Log.w(
                                     "WarkamWebView",
                                     "HTTP response status=" + errorResponse?.statusCode
@@ -388,9 +423,8 @@ fun WorkspaceWebView(
                             override fun onPermissionRequest(request: PermissionRequest?) {
                                 val req = request ?: return
                                 val needsAudio = req.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                                val originHost = req.origin?.host?.lowercase() ?: ""
-                                val isLoopback = originHost == "127.0.0.1" || originHost == "localhost"
-                                if (!isLoopback || !needsAudio) {
+                                val origin = Uri.parse(baseUrl)
+                                if (req.origin.scheme != origin.scheme || req.origin.authority != origin.authority || !needsAudio || pendingAudioRequest != null) {
                                     req.deny()
                                     return
                                 }
@@ -413,6 +447,8 @@ fun WorkspaceWebView(
                     }
                 },
                 update = { view ->
+                    if (!visible) view.clearFocus()
+                    view.visibility = if (visible) View.VISIBLE else View.INVISIBLE
                     if (view.tag != baseUrl) {
                         view.tag = baseUrl
                         view.loadUrl(baseUrl)
@@ -420,7 +456,7 @@ fun WorkspaceWebView(
                 },
             )
 
-            if (pageLoading && pageError == null) {
+            if (visible && pageLoading && pageError == null) {
                 Box(
                     modifier = Modifier.fillMaxSize().background(WarkamObsidian.copy(alpha = 0.65f)),
                     contentAlignment = Alignment.Center,
@@ -429,7 +465,7 @@ fun WorkspaceWebView(
                 }
             }
 
-            if (pageError != null) {
+            if (visible && pageError != null) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)

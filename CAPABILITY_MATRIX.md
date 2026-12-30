@@ -1,6 +1,6 @@
-# Capability Matrix (v0.2.0-beta.2)
+# Capability Matrix (v0.2.0-beta.3)
 
-## v0.2.0-beta.2
+## v0.2.0-beta.3
 
 The skill router includes 50 on-demand guides and multilingual matching. Research uses per-message consent. Named backend projects enforce strict privacy and cannot control the shared browser. Browser-side project folders are organizational. API authentication is optional. Estimated spending checks do not enforce provider billing.
 

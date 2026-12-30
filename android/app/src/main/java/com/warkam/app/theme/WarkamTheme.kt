@@ -7,14 +7,14 @@ import androidx.compose.ui.graphics.Color
 
 // Shared WARKAM design tokens (matches UI_DESIGN_SYSTEM.md).
 val WarkamObsidian = Color(0xFF101114)
-val WarkamGraphite = Color(0xFF1B1D22)
+val WarkamGraphite = Color(0xFF191B21)
 val WarkamSlate = Color(0xFF303238)
 val WarkamAccent = Color(0xFFA5BAFF)
 val WarkamVerified = Color(0xFF73CBA0)
 val WarkamWarn = Color(0xFFE6B566)
 val WarkamDanger = Color(0xFFE57373)
 val WarkamText = Color(0xFFF4F5F7)
-val WarkamMuted = Color(0xFF9AA0AC)
+val WarkamMuted = Color(0xFFABB0BC)
 
 private val DarkColors = darkColorScheme(
     primary = WarkamAccent,
