@@ -16,6 +16,7 @@ import {
   Smartphone,
   X,
 } from "lucide-react";
+import { isSttSupported } from "@/lib/voice";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -73,6 +74,8 @@ export function UniversalComposer({
     addAttachment, activeSessionId,
     removeAttachment,
     setActiveView,
+    voiceSettings,
+    updateVoiceSettings,
   } = useWarkamStore();
 
   const text = useStore(draft, s => s.text);
@@ -80,6 +83,8 @@ export function UniversalComposer({
   const [showControls, setShowControls] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [showVoiceConsent, setShowVoiceConsent] = useState(false);
   const [mediaDialog, setMediaDialog] = useState<"camera" | "screen" | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -88,9 +93,7 @@ export function UniversalComposer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const depthIdx = Math.max(0, DEPTH_LEVELS.indexOf(intelligenceDepth));
-  const speechSupported =
-    typeof window !== "undefined" &&
-    ("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
+  const speechSupported = isSttSupported();
 
   const captureEpoch = useRef(0);
   const recognition = useRef<{abort: () => void} | null>(null);
@@ -139,30 +142,53 @@ export function UniversalComposer({
     }
   };
 
-  const handleVoice = () => {
-    if (!speechSupported) return;
-    if (recognition.current) {
-      recognition.current.abort();
-      return;
-    }
-    if (!window.confirm("Your browser may send audio to an external speech service. Allow dictation for this message?")) return;
+  const startSpeechRecognition = () => {
+    setVoiceError(null);
     const ctor = (window as unknown as Record<string, unknown>).SpeechRecognition ??
       (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
-    if (typeof ctor !== "function") return;
+    if (typeof ctor !== "function") {
+      setVoiceError("Web Speech API unavailable in this browser.");
+      return;
+    }
     const rec = new (ctor as new () => {
       lang: string;
-      onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-      onerror: (() => void) | null;
+      continuous: boolean;
+      interimResults: boolean;
+      onresult: ((ev: {
+        resultIndex: number;
+        results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }>;
+      }) => void) | null;
+      onerror: ((ev: { error?: string }) => void) | null;
       onend: (() => void) | null;
       start: () => void;
       abort: () => void;
     })();
-    rec.lang = "en-US";
+    rec.lang = voiceSettings.language || "en-US";
+    rec.continuous = voiceSettings.continuous;
+    rec.interimResults = false;
     setVoiceListening(true);
     rec.onresult = (ev) => {
-      const transcript = ev.results?.[0]?.[0]?.transcript ?? "";
-      draft.setState(({text}) => ({text: text ? `${text} ${transcript}` : transcript}));
-      setVoiceListening(false);
+      const idx = ev.resultIndex ?? ev.results.length - 1;
+      const item = ev.results?.[idx];
+      if (!item) return;
+      const raw = (item[0]?.transcript ?? "").trim();
+      if (!raw) return;
+      const wake = voiceSettings.wakePhrase.trim().toLowerCase();
+      let cleaned = raw;
+      if (wake) {
+        const lower = raw.toLowerCase();
+        if (!lower.startsWith(wake)) return;
+        cleaned = raw.slice(wake.length).replace(/^[\s,.:;-]+/, "").trim();
+        if (!cleaned) return;
+      }
+      if (voiceSettings.autoSend && !busy && !offline) {
+        onSubmit(cleaned);
+      } else {
+        draft.setState(({ text: prev }) => ({ text: prev ? `${prev} ${cleaned}` : cleaned }));
+      }
+      if (!voiceSettings.continuous) {
+        setVoiceListening(false);
+      }
     };
     const finish = () => {
       if (recognition.current === rec) {
@@ -170,10 +196,35 @@ export function UniversalComposer({
         setVoiceListening(false);
       }
     };
-    rec.onerror = finish;
+    rec.onerror = (ev) => {
+      if (ev?.error && ev.error !== "no-speech" && ev.error !== "aborted") {
+        setVoiceError(`Voice error: ${ev.error}`);
+      }
+      finish();
+    };
     rec.onend = finish;
     recognition.current = rec;
-    try { rec.start(); } catch { finish(); }
+    try {
+      rec.start();
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : "Could not start microphone.");
+      finish();
+    }
+  };
+
+  const handleVoice = () => {
+    if (!speechSupported || !voiceSettings.enabled) return;
+    if (recognition.current) {
+      recognition.current.abort();
+      recognition.current = null;
+      setVoiceListening(false);
+      return;
+    }
+    if (!voiceSettings.consentGranted) {
+      setShowVoiceConsent(true);
+      return;
+    }
+    startSpeechRecognition();
   };
 
   const [fileError, setFileError] = useState("");
@@ -361,6 +412,62 @@ export function UniversalComposer({
           {deviceActionPreview && (
             <Badge variant="outline">Device action preview enabled</Badge>
           )}
+        </div>
+      )}
+
+      {showVoiceConsent && (
+        <div
+          role="dialog"
+          aria-label="Enable free browser voice dictation"
+          className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-control border border-accent/40 bg-accent/10 px-3 py-2 text-xs text-text"
+        >
+          <span>
+            Free browser Web Speech dictation ({voiceSettings.language}). Your browser may route
+            audio through its built-in speech engine.
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              size="sm"
+              className="h-7 px-2.5 text-[11px]"
+              onClick={() => {
+                updateVoiceSettings({ consentGranted: true });
+                setShowVoiceConsent(false);
+                startSpeechRecognition();
+              }}
+            >
+              Allow &amp; Listen
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-[11px]"
+              onClick={() => setShowVoiceConsent(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {voiceListening && (
+        <div className="mb-1.5 flex items-center justify-between rounded-full border border-accent/40 bg-accent/10 px-3 py-1 text-[11px] text-accent">
+          <span>
+            Listening · {voiceSettings.language}
+            {voiceSettings.continuous ? " · continuous" : ""}
+            {voiceSettings.autoSend ? " · auto-send" : ""}
+            {voiceSettings.wakePhrase ? ` · wake "${voiceSettings.wakePhrase}"` : ""}
+          </span>
+          <button
+            type="button"
+            onClick={handleVoice}
+            className="font-medium underline underline-offset-2"
+          >
+            Stop
+          </button>
+        </div>
+      )}
+      {voiceError && (
+        <div className="mb-1.5 rounded-control border border-danger/40 bg-danger/10 px-3 py-1.5 text-[11px] text-danger">
+          {voiceError}
         </div>
       )}
 
@@ -555,13 +662,20 @@ export function UniversalComposer({
             <Button
               variant={voiceListening ? "default" : "ghost"}
               size="icon"
-              disabled={!speechSupported}
-              className={speechSupported ? "wk-mic" : "wk-mic wk-unavailable"}
+              disabled={!speechSupported || !voiceSettings.enabled}
+              className={speechSupported && voiceSettings.enabled ? "wk-mic" : "wk-mic wk-unavailable"}
               aria-label="Voice input"
-              title={speechSupported ? "Voice input" : "Web Speech API unavailable in this browser"}
+              aria-pressed={voiceListening}
+              title={
+                !voiceSettings.enabled
+                  ? "Voice disabled in Settings"
+                  : speechSupported
+                    ? `Voice input (${voiceSettings.language}${voiceSettings.continuous ? ", continuous" : ""})`
+                    : "Web Speech API unavailable in this browser"
+              }
               onClick={handleVoice}
             >
-              <Mic className="h-4 w-4" />
+              <Mic className={`h-4 w-4 ${voiceListening ? "animate-pulse" : ""}`} />
             </Button>
             <SkillPicker value={skills} onChange={onSkillsChange} disabled={busy || offline}
               ready={providers.some(p => p.available && p.id !== "deterministic-local" &&
