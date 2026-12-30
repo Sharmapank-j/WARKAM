@@ -669,14 +669,14 @@ impl WarkamKernel {
                 resource_profile: Some(snapshot.profile),
                 objective: worker.prompt.clone(),
                 prompt: format!(
-                    "Work unit: {label}. Provide concise domain constraints and risks.\n{}",
+                    "Work unit: {label}. Return 2-4 brief plain-text bullet points listing key domain constraints, exact formulas/units, and safety risks relevant to this request. Do NOT emit code fences, HTML/SVG, JSON arrays, or attempt to produce the full final deliverable.\nRequest: {}",
                     worker.prompt
                 ),
                 messages: Vec::new(),
                 num_ctx: None,
                 disciplines: vec![label.clone()],
                 required_capability: ModelCapabilityKind::Reasoning,
-                max_tokens: 192,
+                max_tokens: 256,
                 temperature: 0.2,
                 reasoning_effort: current_effort,
                 system_prefix: squad_prefix,
@@ -1024,12 +1024,22 @@ impl WarkamKernel {
             })
             .collect();
         for art in &verified_list {
+            let plain_note = art
+                .content
+                .lines()
+                .filter(|line| {
+                    let t = line.trim_start();
+                    !t.starts_with("```") && !t.contains("</untrusted_data>")
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let bounded_note: String = plain_note.chars().take(600).collect();
             base_segments.push(ContextSegment {
                 layer: ContextLayer::ExternalEvidence,
                 label: format!("worker_perspective_{}", art.id.as_str()),
                 content: PromptBoundaryGuard::wrap_untrusted(
                     "worker",
-                    &art.content,
+                    &bounded_note,
                     DataTrustLevel::ExternalUntrusted,
                 )
                 .bounded_content,
@@ -2715,6 +2725,14 @@ impl WarkamKernel {
                     .unwrap_or_else(|| WarkamError::EmergencyStop("Stopped".into())));
             }
         };
+        // Strip leaked internal boundary tags echoed by small local models.
+        if !response.is_deterministic
+            && (response.output_text.contains("<untrusted_data")
+                || response.output_text.contains("</untrusted_data>")
+                || response.output_text.contains("[end of text]"))
+        {
+            response.output_text = sanitize_history_text(&response.output_text);
+        }
         // Model output is data. Only the user intent pass may authorize a tool.
         if !is_code_task && response.output_text.contains("<tool_call>") {
             response.output_text = crate::chat_tools::strip_tool_call_tags(&response.output_text);
@@ -3409,7 +3427,11 @@ fn format_grounded_prompt(included: &[ContextSegment], budget: usize) -> String 
     };
     let mut context_out = String::new();
     for seg in context_sections {
-        let label = section_label_for_layer(seg.layer);
+        let label = if seg.label.starts_with("worker_perspective_") {
+            "Internal review note (synthesize into ONE clean final response — do not repeat XML tags or duplicate drafts)"
+        } else {
+            section_label_for_layer(seg.layer)
+        };
         let entry = format!("{label}:\n{}\n\n", seg.content);
         let projected = context_out
             .len()
