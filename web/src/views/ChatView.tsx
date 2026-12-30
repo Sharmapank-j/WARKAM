@@ -1844,15 +1844,21 @@ export function ChatView({
     small.addEventListener("change", resize);
     return () => small.removeEventListener("change", resize);
   }, []);
+  const lastBrowserReply = [...turns]
+    .reverse()
+    .find((t) => t.role === "assistant" && t.browserApproval)?.text;
+
   const withBrowserSplit = (node: JSX.Element) => {
     if (!browserPanelOpen) return node;
     return (
-      <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[minmax(360px,0.95fr)_minmax(460px,1.25fr)]">
+      <div className="grid h-full min-h-0 grid-cols-1 min-[840px]:grid-cols-[minmax(300px,0.88fr)_minmax(420px,1.25fr)]">
         <div className="min-h-0 min-w-0 overflow-hidden">{node}</div>
-        <div className="min-h-[360px] min-w-0 lg:min-h-0">
+        <div className="min-h-[360px] min-w-0 min-[840px]:min-h-0">
           <BrowserSidePanel
             syncTick={browserSyncTick}
             fullscreenSignal={browserFsSignal}
+            lastReply={lastBrowserReply}
+            onCommand={(cmd) => handleSubmit(cmd)}
             onClose={() => setBrowserPanelOpen(false)}
           />
         </div>

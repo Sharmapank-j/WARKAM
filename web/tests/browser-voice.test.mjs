@@ -34,6 +34,12 @@ test("follow-up browser commands work when side-by-side panel is active", () => 
   assert.equal(parseChatBrowserIntent("read this page", true)?.kind, "read_page");
   assert.equal(parseChatBrowserIntent("go fullscreen", true)?.enabled, true);
   assert.equal(parseChatBrowserIntent("exit fullscreen", true)?.enabled, false);
+  assert.deepEqual(parseChatBrowserIntent("press f", true)?.key, "f");
+  assert.deepEqual(parseChatBrowserIntent("press m", true)?.key, "m");
+  assert.deepEqual(parseChatBrowserIntent("press k", true)?.key, "k");
+  assert.deepEqual(parseChatBrowserIntent("mute", true)?.key, "m");
+  assert.deepEqual(parseChatBrowserIntent("pause video", true)?.key, "k");
+  assert.deepEqual(parseChatBrowserIntent("player fullscreen", true)?.key, "f");
   assert.equal(parseChatBrowserIntent("close browser", true)?.kind, "stop");
 });
 

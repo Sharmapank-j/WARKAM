@@ -172,8 +172,17 @@ export function parseChatBrowserIntent(
   if (/\b(exit|leave|close)\s+fullscreen\b/.test(lower)) {
     return { kind: "fullscreen", enabled: false, actionLabel: "Exit browser fullscreen" };
   }
+  if (/\b(player|video)\s+fullscreen\b/.test(lower)) {
+    return { kind: "key", key: "f", actionLabel: "Toggle player fullscreen (F)" };
+  }
   if (/\b(go|enter|open|make\s+it|toggle)\s+fullscreen\b|^fullscreen$/.test(lower)) {
     return { kind: "fullscreen", enabled: true, actionLabel: "Open browser fullscreen" };
+  }
+  if (/^(?:un)?mute(?:\s+video|\s+audio)?$/.test(lower)) {
+    return { kind: "key", key: "m", actionLabel: "Toggle mute (M)" };
+  }
+  if (/^(?:pause|resume)(?:\s+video)?$/.test(lower)) {
+    return { kind: "key", key: "k", actionLabel: "Toggle play/pause (K)" };
   }
   if (/\b(read|summarize|describe)\s+(this|the|current)\s+(page|screen|tab)\b/.test(lower)) {
     return { kind: "read_page", actionLabel: "Read current browser page" };
@@ -219,7 +228,9 @@ export function parseChatBrowserIntent(
     return { kind: "click_ref", ref: r, actionLabel: `Click [${r}]` };
   }
 
-  const keyMatch = lower.match(/^press\s+(enter|escape|esc|tab|backspace|space|arrowup|arrowdown|pageup|pagedown)$/);
+  const keyMatch = lower.match(
+    /^press\s+(enter|escape|esc|tab|backspace|space|arrowup|arrowdown|pageup|pagedown|f|k|m|j|l)$/
+  );
   if (keyMatch) {
     const raw = keyMatch[1];
     const map: Record<string, string> = {
@@ -233,6 +244,11 @@ export function parseChatBrowserIntent(
       arrowdown: "ArrowDown",
       pageup: "PageUp",
       pagedown: "PageDown",
+      f: "f",
+      k: "k",
+      m: "m",
+      j: "j",
+      l: "l",
     };
     return { kind: "key", key: map[raw] ?? "Enter", actionLabel: `Press ${map[raw] ?? raw}` };
   }

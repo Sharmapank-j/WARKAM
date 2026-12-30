@@ -964,8 +964,8 @@ async fn dispatch_wheel(
     Ok((cx, cy))
 }
 
-async fn dispatch_named_key(session: &mut BrowserSession, name: &str) -> Result<()> {
-    let (key, code, vk) = match name.trim() {
+fn resolve_named_key(name: &str) -> Result<(&'static str, &'static str, u32)> {
+    let entry = match name.trim() {
         "Enter" => ("Enter", "Enter", 13),
         "Escape" => ("Escape", "Escape", 27),
         "Tab" => ("Tab", "Tab", 9),
@@ -975,12 +975,22 @@ async fn dispatch_named_key(session: &mut BrowserSession, name: &str) -> Result<
         "PageDown" => ("PageDown", "PageDown", 34),
         "PageUp" => ("PageUp", "PageUp", 33),
         "Space" | " " => (" ", "Space", 32),
+        "f" | "F" => ("f", "KeyF", 70),
+        "k" | "K" => ("k", "KeyK", 75),
+        "m" | "M" => ("m", "KeyM", 77),
+        "j" | "J" => ("j", "KeyJ", 74),
+        "l" | "L" => ("l", "KeyL", 76),
         other => {
             return Err(WarkamError::Validation(format!(
-                "Unsupported key '{other}'. Use Enter, Escape, Tab, Backspace, ArrowDown, ArrowUp, PageDown, PageUp, or Space."
+                "Unsupported key '{other}'. Use Enter, Escape, Tab, Backspace, ArrowDown, ArrowUp, PageDown, PageUp, Space, f, k, m, j, or l."
             )));
         }
     };
+    Ok(entry)
+}
+
+async fn dispatch_named_key(session: &mut BrowserSession, name: &str) -> Result<()> {
+    let (key, code, vk) = resolve_named_key(name)?;
     let _ = session
         .ws
         .call(
@@ -1774,5 +1784,10 @@ mod tests {
         .expect("wheel payload");
         assert_eq!(wheel.delta_x, Some(-120.0));
         assert_eq!(wheel.delta_y, Some(360.0));
+
+        assert_eq!(resolve_named_key("f").ok(), Some(("f", "KeyF", 70)));
+        assert_eq!(resolve_named_key("M").ok(), Some(("m", "KeyM", 77)));
+        assert_eq!(resolve_named_key("k").ok(), Some(("k", "KeyK", 75)));
+        assert!(resolve_named_key("Ctrl+Alt+Del").is_err());
     }
 }
