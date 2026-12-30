@@ -159,7 +159,42 @@ fn extract_fenced_blocks(text: &str) -> Vec<(String, String, bool)> {
     blocks
 }
 
+/// A generated assertion is not a test run. Ignore examples inside fenced code.
+pub fn claims_test_run(text: &str) -> bool {
+    let mut in_code = false;
+    text.lines().any(|line| {
+        let line = line.trim();
+        if line.starts_with("```") {
+            in_code = !in_code;
+            return false;
+        }
+        if in_code || line.starts_with('>') {
+            return false;
+        }
+        let lower = line.to_ascii_lowercase();
+        [
+            "all tests passed",
+            "tests passed successfully",
+            "i ran the tests",
+            "i ran cargo test",
+            "i ran npm test",
+            "verified by running",
+            "test suite passed",
+        ]
+        .iter()
+        .any(|phrase| lower.contains(phrase))
+    })
+}
+
 pub fn inspect_generated_output(text: &str, is_code_task: bool) -> CodeCheckReport {
+    inspect_requested_output(text, is_code_task, false)
+}
+
+pub fn inspect_requested_output(
+    text: &str,
+    is_code_task: bool,
+    multi_file: bool,
+) -> CodeCheckReport {
     let mut warnings = Vec::new();
     let lower_all = text.to_ascii_lowercase();
     if lower_all.contains("<untrusted_data") || lower_all.contains("</untrusted_data>") {
@@ -191,21 +226,55 @@ pub fn inspect_generated_output(text: &str, is_code_task: bool) -> CodeCheckRepo
             }
         })
         .count();
-    if is_code_task && html_blocks >= 2 {
+    if is_code_task && !multi_file && html_blocks >= 2 {
         warnings.push(format!(
             "Emitted {html_blocks} separate HTML blocks instead of ONE self-contained runnable HTML file."
         ));
     }
 
     let json_blocks = blocks.iter().filter(|(lang, _, _)| lang == "json").count();
-    if is_code_task && json_blocks >= 2 {
+    if is_code_task && !multi_file && json_blocks >= 2 {
         warnings.push(format!(
             "Emitted {json_blocks} separate JSON blocks instead of ONE valid JSON document."
         ));
     }
 
-    for (lang, code, _) in &blocks {
+    if is_code_task && claims_test_run(text) {
+        warnings.push("Test execution claimed without a harness run. Label tests as suggested.".into());
+    }
+    for (index, (lang, code, _)) in blocks.iter().enumerate() {
         let lower_code = code.to_ascii_lowercase();
+        let number = index + 1;
+        if code.trim().is_empty() {
+            warnings.push(format!("Block {number} is empty."));
+        } else if lang == "json" {
+            if let Err(error) = serde_json::from_str::<serde_json::Value>(code) {
+                warnings.push(format!(
+                    "Invalid JSON in block {number}, line {}, column {}.",
+                    error.line(),
+                    error.column()
+                ));
+            }
+        }
+        if is_code_task && !matches!(lang.as_str(), "text" | "md" | "markdown") {
+            for (line, body) in lower_code.lines().enumerate() {
+                let body = body.trim();
+                if body.starts_with("// todo")
+                    || body.starts_with("# todo")
+                    || body.starts_with("todo!(")
+                    || body.starts_with("unimplemented!(")
+                    || body.starts_with("raise notimplementederror")
+                    || body == "..."
+                    || body == "// rest of code"
+                {
+                    warnings.push(format!(
+                        "Incomplete implementation in block {number}, line {}.",
+                        line + 1
+                    ));
+                    break;
+                }
+            }
+        }
         if lang == "html" {
             if lower_code.contains("<html") && !lower_code.contains("</html>") {
                 warnings.push("HTML block is missing closing </html> tag.".into());
@@ -326,6 +395,21 @@ pub fn inspect_generated_output(text: &str, is_code_task: bool) -> CodeCheckRepo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identifies_partial_code_and_distinguishes_test_plans() {
+        let code = "```rs\ntodo!()\n```\nAll tests passed.";
+        let report = inspect_generated_output(code, true);
+        assert!(!report.ok);
+        assert!(report.warnings.iter().any(|s| s.contains("Incomplete")));
+        assert!(claims_test_run(code));
+        assert!(!claims_test_run("Run cargo test locally to verify."));
+        assert!(!claims_test_run("```js\n// All tests passed\n```"));
+        let files = "```json\n{}\n```\n```json\n[]\n```";
+        assert!(inspect_requested_output(files, true, true).ok);
+        assert!(!inspect_requested_output(files, true, false).ok);
+        assert!(!inspect_generated_output("```json\n{missing}\n```", true).ok);
+    }
 
     #[test]
     fn detects_css_repetition_loop_and_unclosed_fence() {

@@ -1,5 +1,6 @@
 //! Transient synthesis only. No image data, provider reasoning or partial
 //! answers belong in the durable task journal.
+use crate::public_text::PublicText;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Bytes, client::conn::http1, Request};
@@ -10,7 +11,7 @@ use warkam_core::{Result, WarkamError};
 
 const MAX_TEXT: usize = 256 * 1024;
 #[derive(Clone, Default)]
-pub struct Preview(Arc<Mutex<String>>);
+pub struct Preview(Arc<Mutex<PublicText>>);
 impl std::fmt::Debug for Preview {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Preview")
@@ -19,13 +20,19 @@ impl std::fmt::Debug for Preview {
 impl Preview {
     pub fn after(&self, offset: usize) -> Option<String> {
         let data = self.0.lock().ok()?;
-        data.get(offset..)
+        data.visible()
+            .get(offset..)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     }
     fn append(&self, text: &str) {
         if let Ok(mut current) = self.0.lock() {
-            current.push_str(text);
+            current.push(text);
+        }
+    }
+    fn finish(&self) {
+        if let Ok(mut current) = self.0.lock() {
+            current.finish();
         }
     }
 }
@@ -92,11 +99,7 @@ pub(crate) async fn cli_text(
     let mut bytes = Vec::new();
     let mut sent = 0;
     let mut buf = [0; 4096];
-    let marker = if pocket {
-        "\n\n=== PocketNPU Phase 6 Generation ==="
-    } else {
-        "[end of text]"
-    };
+    let marker = "\n\n=== PocketNPU Phase 6 Generation ===";
     loop {
         let n = out.read(&mut buf).await?;
         if n == 0 {
@@ -111,13 +114,17 @@ pub(crate) async fn cli_text(
             Err(e) if e.error_len().is_none() => continue,
             Err(_) => return Err(invalid("Invalid model output encoding")),
         };
-        let end = text.find(marker).unwrap_or_else(|| {
+        let end = if !pocket {
+            text.len()
+        } else if let Some(end) = text.find(marker) {
+            end
+        } else {
             let keep = (1..marker.len())
                 .rev()
                 .find(|n| text.ends_with(&marker[..*n]))
                 .unwrap_or(0);
             text.len() - keep
-        });
+        };
         let ready = &text[..end];
         if let Some(view) = preview {
             view.append(&ready.replace("\r\n", "\n"));
@@ -130,7 +137,17 @@ pub(crate) async fn cli_text(
         ));
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| invalid("Invalid model output encoding"))?;
-    let text = text.rsplit_once(marker).map_or(text, |pair| pair.0);
+    let text = if pocket {
+        text.split_once(marker).map_or(text, |pair| pair.0)
+    } else {
+        text
+    };
+    if let Some(view) = preview {
+        if sent < text.len() {
+            view.append(&text[sent..]);
+        }
+        view.finish();
+    }
     let cleaned = text.replace("\r\n", "\n");
     let cleaned = cleaned.trim();
     if cleaned.is_empty() {
@@ -239,6 +256,7 @@ pub(crate) async fn ollama_chat(
     if !frames.done && (!single || frames.last.get("done").is_some()) {
         return Err(invalid("Incomplete Ollama response"));
     }
+    preview.finish();
     frames.last["message"] = json!({"content":frames.content});
     Ok(frames.last)
 }

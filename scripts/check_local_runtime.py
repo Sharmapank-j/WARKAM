@@ -72,21 +72,28 @@ class Fixture(BaseHTTPRequestHandler):
                 emit('<script>console.log("preview-ready")</script>\n' + chr(96)*3, True)
                 self.wfile.write(b"0\r\n\r\n")
                 return
-            emit("Visible Δ", False)
+            emit("Visible Δ" if images else "Visible Δ[en", False)
             if images:
                 time.sleep(1.2)
             else:
                 preview_sent.set()
                 finish_preview.wait(12)
-            emit(" final", True)
+            emit(" final" if images else "d of text] final [end of text]", True)
             self.wfile.write(b"0\r\n\r\n")
             return
         if "slow-test" in prompt:
             waiting.set()
             release.wait(12)
         name = body["model"]
+        reply = "fixture reply"
+        if "quality-fixture" in prompt:
+            fence = chr(96) * 3
+            if "Previous draft failed automated" in prompt:
+                reply = fence + "rust\nfn double(n: i32) -> i32 { n * 2 }\n" + fence
+            else:
+                reply = fence + "rust\nfn double(n: i32) -> i32 { todo!() }\n" + fence + "\nAll tests passed."
         self.respond({"model": "other" if name == "wrong" else name,
-                      "message": {"content": "fixture reply"}})
+                      "message": {"content": reply}})
 
 
 def call(path, payload=None, expected=200, project="default"):
@@ -152,6 +159,19 @@ def run_checks():
         assert ("Trace changed paths" in prompts[-1]) == ("code-review" in selected)
         assert ("plausible distractors" in prompts[-1]) == ("quiz" in selected)
     print("PASS skill metadata, automatic composition, override, disable and task isolation")
+    quality = dict(single, objective="Write a Rust function to double an integer, quality-fixture", mode="quick")
+    before = len(prompts)
+    flagged = call("tasks", quality)
+    assert len(prompts) == before + 1
+    assert "Verification pending" in flagged["output_text"]
+    assert flagged["proof"]["status"] != "verified_complete"
+    before = len(prompts)
+    repaired = call("tasks", dict(quality, max_inference_calls=2))
+    assert len(prompts) == before + 2
+    assert "previous_draft" in prompts[-1] and "todo!()" in prompts[-1]
+    assert "n * 2" in repaired["output_text"] and "tests passed" not in repaired["output_text"]
+    assert "todo!()" not in json.dumps(call("tasks/" + repaired["task"]["id"] + "/trace"))
+    print("PASS coding evidence warning, guarded correction, clean trace and call budget")
     req = {"objective": "Explain design and psychology", "history": "prior-message",
            "mode": "deep", "preferred_provider": "ollama-local"}
     call("models/specialists", {"models": ["first", "first"]}, 400)
@@ -265,7 +285,9 @@ def run_checks():
     generated = call("tasks/" + stream_id)
     assert generated["output_summary"] == "Visible Δ final" and "private reasoning" not in json.dumps(generated)
     call("models/local", {"name":"second"})
-    print("PASS live NDJSON text before completion, reconnect and final answer without reasoning")
+    stored = next(row for row in call("conversations")["messages"] if row["id"] == stream_id)
+    assert stored["answer"] == "Visible Δ final", stored["answer"]
+    print("PASS split marker filtering in live NDJSON, replay, final answer and history")
     call("models/gguf", {"name": "../file.gguf"}, 404)
     call("models/gguf", {"name": "bad.gguf"}, 400)
     assert call("models/gguf", {"name": "fixture.gguf"})["model"] == "fixture.gguf"

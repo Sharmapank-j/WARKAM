@@ -9,7 +9,9 @@ pub use images::{
 };
 pub use llama::LlamaCppAdapter;
 pub mod generation;
+mod public_text;
 pub use generation::{Generation, Preview};
+pub use public_text::clean_public_text;
 pub mod gateway;
 pub mod http;
 pub mod math;
