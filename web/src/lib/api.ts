@@ -235,6 +235,15 @@ export const warkamApi = {
       fuel_consumed: number;
       duration_ms: number;
     }>("/api/sandbox/wasm", post(payload)),
+  checkCode: (payload: { code: string; language: string; python_ast?: boolean }) =>
+    apiJson<{
+      ok: boolean;
+      language: string;
+      repetition_detected: boolean;
+      unclosed_fence: boolean;
+      ast_checked: boolean;
+      warnings: string[];
+    }>("/api/code/check", post(payload)),
   ingestMultimodal: (payload: { filename: string; mime_type?: string; data_base64: string }) =>
     apiJson<{
       artifact: {

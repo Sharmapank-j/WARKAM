@@ -12,6 +12,37 @@ pub struct CodeCheckReport {
     pub warnings: Vec<String>,
 }
 
+fn extract_get_element_ids(lower_code: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    let needle = "getelementbyid(";
+    let mut rest = lower_code;
+    while let Some(pos) = rest.find(needle) {
+        let after = rest[pos + needle.len()..].trim_start();
+        if let Some(qb) = after
+            .as_bytes()
+            .first()
+            .copied()
+            .filter(|b| *b == b'\'' || *b == b'"')
+        {
+            let q = qb as char;
+            let inner = &after[1..];
+            if let Some(end) = inner.find(q) {
+                let id = inner[..end].trim();
+                let valid = !id.is_empty()
+                    && id.len() <= 64
+                    && id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                if valid && !ids.iter().any(|x| x == id) {
+                    ids.push(id.to_string());
+                }
+            }
+        }
+        rest = &rest[pos + needle.len()..];
+    }
+    ids
+}
+
 fn extract_timer_handles(lower_code: &str) -> Vec<String> {
     let mut handles = Vec::new();
     for needle in ["clearinterval(", "cleartimeout("] {
@@ -197,6 +228,20 @@ pub fn inspect_generated_output(text: &str, is_code_task: bool) -> CodeCheckRepo
                         ));
                     }
                 }
+                if lower_code.contains("<body")
+                    && !lower_code.contains("innerhtml")
+                    && !lower_code.contains("createelement(")
+                {
+                    for dom_id in extract_get_element_ids(&lower_code) {
+                        let has_double = lower_code.contains(&format!("id=\"{dom_id}\""));
+                        let has_single = lower_code.contains(&format!("id='{dom_id}'"));
+                        if !has_double && !has_single {
+                            warnings.push(format!(
+                                "HTML <script> calls getElementById('{dom_id}'), but no element with id=\"{dom_id}\" was found in the document."
+                            ));
+                        }
+                    }
+                }
             }
         } else if lang == "svg" && lower_code.contains("<svg") && !lower_code.contains("</svg>") {
             warnings.push("SVG block is missing closing </svg> tag.".into());
@@ -302,5 +347,19 @@ mod tests {
         assert!(!prep.ok);
         assert!(prep.warnings.iter().any(|w| w.contains("hasattr(args,")));
         assert!(prep.warnings.iter().any(|w| w.contains("globals()[f")));
+    }
+
+    #[test]
+    fn catches_missing_get_element_by_id_target() {
+        let broken = "```html\n<html><body><button id=\"startBtn\">Go</button><script>document.getElementById('start-btn').onclick = () => {};</script></body></html>\n```";
+        let rep = inspect_generated_output(broken, true);
+        assert!(!rep.ok);
+        assert!(rep
+            .warnings
+            .iter()
+            .any(|w| w.contains("getElementById('start-btn')")));
+
+        let ok = "```html\n<html><body><button id=\"startBtn\">Go</button><script>document.getElementById('startBtn').onclick = () => {};</script></body></html>\n```";
+        assert!(inspect_generated_output(ok, true).ok);
     }
 }

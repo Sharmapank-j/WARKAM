@@ -118,7 +118,8 @@ export function speakText(
   raw: string,
   settings: VoiceSettings,
   onEnd?: () => void,
-  onStart?: () => void
+  onStart?: () => void,
+  onError?: (reason: string) => void
 ): boolean {
   if (!isTtsSupported() || !settings.enabled) return false;
   const text = sanitizeForSpeech(raw);
@@ -135,13 +136,17 @@ export function speakText(
       if (match) utter.voice = match;
     }
     if (onStart) utter.onstart = onStart;
-    if (onEnd) {
-      utter.onend = onEnd;
-      utter.onerror = onEnd;
-    }
+    if (onEnd) utter.onend = onEnd;
+    utter.onerror = (ev) => {
+      const reason =
+        ev && "error" in ev && typeof ev.error === "string" ? ev.error : "synthesis error";
+      onError?.(reason);
+      onEnd?.();
+    };
     window.speechSynthesis.speak(utter);
     return true;
-  } catch {
+  } catch (err) {
+    onError?.(err instanceof Error ? err.message : "speechSynthesis failed");
     return false;
   }
 }

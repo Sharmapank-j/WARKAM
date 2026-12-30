@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Code2, Download, Eye, Image as ImageIcon, Monitor, Play, Smartphone, Tablet, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Code2, Download, Eye, Image as ImageIcon, Monitor, Play, ShieldCheck, Smartphone, Tablet, Trash2 } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -152,6 +152,7 @@ export function StudioView() {
     setStudioLanguage,
     studioMarkdown,
     setStudioMarkdown,
+    pythonSyntaxCheck,
   } = useWarkamStore();
 
   const [cells, setCells] = useState<string[][]>([
@@ -201,6 +202,14 @@ export function StudioView() {
   });
   const [previewMode, setPreviewMode] = useState<"edit" | "static" | "interactive">("edit");
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
+  const codeCheckMut = useMutation({
+    mutationFn: () =>
+      warkamApi.checkCode({
+        code: studioCode,
+        language: studioLanguage === "xml" && /<svg[\s>]/i.test(studioCode) ? "svg" : studioLanguage,
+        python_ast: pythonSyntaxCheck && studioLanguage === "python",
+      }),
+  });
   const isHtml = studioLanguage === "html";
   const canPreviewCode =
     isHtml || (studioLanguage === "xml" && /<svg[\s>]/i.test(studioCode));
@@ -252,6 +261,7 @@ export function StudioView() {
                     if (!tpl) return;
                     setStudioLanguage(tpl.lang);
                     setStudioCode(tpl.code);
+                    codeCheckMut.reset();
                     setPreviewMode(tpl.lang === "html" || tpl.lang === "xml" ? "static" : "edit");
                   }}
                   className="h-7 w-auto text-xs"
@@ -298,6 +308,16 @@ export function StudioView() {
                 )}
                 <Button
                   size="sm"
+                  variant="secondary"
+                  disabled={codeCheckMut.isPending || !studioCode.trim()}
+                  onClick={() => codeCheckMut.mutate()}
+                  title="Run zero-execution static checks via WARKAM Observer (plus isolated Python AST parse when enabled in Settings)"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {codeCheckMut.isPending ? "Checking…" : "Check Code"}
+                </Button>
+                <Button
+                  size="sm"
                   onClick={() =>
                     downloadTextFile(
                       downloadFilenameForLang(studioLanguage, studioCode),
@@ -309,7 +329,46 @@ export function StudioView() {
                 </Button>
               </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-3">
+              {codeCheckMut.isError && (
+                <div role="alert" className="rounded-control border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
+                  Code check failed: {(codeCheckMut.error as Error).message}
+                </div>
+              )}
+              {codeCheckMut.data && (
+                <div
+                  role="status"
+                  className={`space-y-1.5 rounded-control border px-3 py-2 text-xs ${
+                    codeCheckMut.data.ok
+                      ? "border-verified/40 bg-verified/10 text-verified"
+                      : "border-warn/40 bg-warn/10 text-warn"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2 font-medium">
+                    {codeCheckMut.data.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {codeCheckMut.data.ok
+                        ? "Static check passed — zero issues detected"
+                        : `Observer flagged ${codeCheckMut.data.warnings.length} issue(s)`}
+                    </span>
+                    <span className="ml-auto font-mono text-[10.5px] opacity-80">
+                      {codeCheckMut.data.language}
+                      {codeCheckMut.data.ast_checked ? " · AST checked (isolated)" : " · zero-execution"}
+                    </span>
+                  </div>
+                  {codeCheckMut.data.warnings.length > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-5 text-[11px] text-text/90">
+                      {codeCheckMut.data.warnings.map((w, idx) => (
+                        <li key={idx}>{w}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
               {canPreviewCode && previewMode !== "edit" ? (
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">

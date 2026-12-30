@@ -58,11 +58,12 @@ export function BrowserSidePanel({
   onClose,
   onSnapshot,
 }: BrowserSidePanelProps) {
-  const { voiceSettings } = useWarkamStore();
+  const { voiceSettings, updateVoiceSettings } = useWarkamStore();
   const [snap, setSnap] = useState<BrowserSnapshot | null>(null);
   const [urlInput, setUrlInput] = useState("https://www.youtube.com");
   const [cmdDraft, setCmdDraft] = useState("");
   const [listening, setListening] = useState(false);
+  const [showVoiceConsent, setShowVoiceConsent] = useState(false);
   const recRef = useRef<{ abort: () => void } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,12 +118,13 @@ export function BrowserSidePanel({
     onCommand(cmd);
   };
 
-  const toggleFullscreenVoice = () => {
+  const toggleFullscreenVoice = (skipConsentCheck = false) => {
     if (!isSttSupported() || !voiceSettings.enabled || !onCommand) return;
-    if (!voiceSettings.consentGranted) {
-      setError("Allow dictation once in Chat or Settings → Voice & Speech before using fullscreen mic.");
+    if (!skipConsentCheck && !voiceSettings.consentGranted) {
+      setShowVoiceConsent(true);
       return;
     }
+    setShowVoiceConsent(false);
     if (recRef.current) {
       recRef.current.abort();
       recRef.current = null;
@@ -578,20 +580,53 @@ export function BrowserSidePanel({
 
         {/* Compact Chat & Voice command bar while in Fullscreen */}
         {isFullscreen && onCommand && (
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-control border border-accent/40 bg-surface/95 p-2 shadow-sm">
-            {isSttSupported() && voiceSettings.enabled && (
-              <Button
-                size="icon"
-                variant={listening ? "default" : "secondary"}
-                className="h-8 w-8 shrink-0"
-                aria-label="Voice command in fullscreen"
-                aria-pressed={listening}
-                title={`Voice command (${voiceSettings.language})`}
-                onClick={toggleFullscreenVoice}
+          <div className="shrink-0 space-y-1.5">
+            {showVoiceConsent && (
+              <div
+                role="dialog"
+                aria-label="Enable fullscreen voice dictation"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-accent/40 bg-accent/10 px-3 py-2 text-[11px] text-text"
               >
-                <Mic className={`h-3.5 w-3.5 ${listening ? "animate-pulse" : ""}`} />
-              </Button>
+                <span>
+                  Allow free browser Web Speech dictation ({voiceSettings.language})? Audio may be
+                  processed by your browser/OS speech service.
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    className="h-6 px-2.5 text-[11px]"
+                    onClick={() => {
+                      updateVoiceSettings({ consentGranted: true });
+                      toggleFullscreenVoice(true);
+                    }}
+                  >
+                    Allow &amp; Listen
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-[11px]"
+                    onClick={() => setShowVoiceConsent(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
             )}
+            <div className="flex flex-wrap items-center gap-1.5 rounded-control border border-accent/40 bg-surface/95 p-2 shadow-sm">
+              {isSttSupported() && voiceSettings.enabled && (
+                <Button
+                  size="icon"
+                  variant={listening ? "default" : "secondary"}
+                  className="h-8 w-8 shrink-0"
+                  aria-label="Voice command in fullscreen"
+                  aria-pressed={listening}
+                  title={`Voice command (${voiceSettings.language})`}
+                  onClick={() => toggleFullscreenVoice()}
+                >
+                  <Mic className={`h-3.5 w-3.5 ${listening ? "animate-pulse" : ""}`} />
+                </Button>
+              )}
             {listening && (
               <Badge variant="accent" className="shrink-0 text-[10px]">
                 Listening…
@@ -623,6 +658,7 @@ export function BrowserSidePanel({
                 {lastReply.replace(/\*\*/g, "").slice(0, 90)}
               </span>
             )}
+            </div>
           </div>
         )}
 

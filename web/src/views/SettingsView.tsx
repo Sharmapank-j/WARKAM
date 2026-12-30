@@ -119,6 +119,7 @@ export function SettingsView() {
   const [notice, setNotice] = useState<string | null>(null);
   const [speechVoices, setSpeechVoices] = useState<SpeechSynthesisVoice[]>(() => listSpeechVoices());
   const [ttsState, setTtsState] = useState<"idle" | "speaking" | "paused">("idle");
+  const [ttsError, setTtsError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -1147,11 +1148,16 @@ export function SettingsView() {
               variant="secondary"
               disabled={!isTtsSupported() || !voiceSettings.enabled}
               onClick={() => {
+                setTtsError(null);
                 const ok = speakText(
                   "WARKAM free local voice is ready. You can dictate browser commands in Chat.",
                   voiceSettings,
                   () => setTtsState("idle"),
-                  () => setTtsState("speaking")
+                  () => setTtsState("speaking"),
+                  (reason) => {
+                    setTtsState("idle");
+                    setTtsError(`Browser speech synthesis reported: ${reason}`);
+                  }
                 );
                 if (ok) setTtsState("speaking");
               }}
@@ -1186,6 +1192,7 @@ export function SettingsView() {
               onClick={() => {
                 stopSpeaking();
                 setTtsState("idle");
+                setTtsError(null);
               }}
             >
               Stop Audio
@@ -1196,6 +1203,7 @@ export function SettingsView() {
               onClick={() => {
                 stopSpeaking();
                 setTtsState("idle");
+                setTtsError(null);
                 updateVoiceSettings(DEFAULT_VOICE_SETTINGS);
                 flash("Reset voice settings to defaults");
               }}
@@ -1206,6 +1214,11 @@ export function SettingsView() {
               Audio: {ttsState}
             </Badge>
           </div>
+          {ttsError && (
+            <div role="alert" className="rounded-control border border-warn/40 bg-warn/10 px-3 py-2 text-[11px] text-warn">
+              {ttsError}
+            </div>
+          )}
         </CardContent>
       </Card>
 
