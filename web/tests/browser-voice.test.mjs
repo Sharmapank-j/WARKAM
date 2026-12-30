@@ -3,6 +3,7 @@ import test from "node:test";
 
 const { parseChatBrowserIntent } = await import("../src/lib/browserIntent.ts");
 const { sanitizeForSpeech } = await import("../src/lib/voice.ts");
+const { parseWatMetadata, parseSlideDeckJson } = await import("../src/lib/previewHelpers.ts");
 
 test("browser launch commands request navigation without hijacking general questions", () => {
   const yt = parseChatBrowserIntent("open youtube", false);
@@ -66,4 +67,23 @@ test("sanitizeForSpeech strips code blocks, diagrams, HTML/SVG tags, markdown, a
   const long = sanitizeForSpeech("word ".repeat(500));
   assert.ok(long.length <= 1601);
   assert.ok(long.endsWith("…"));
+});
+
+test("parseWatMetadata extracts export name and parameter arity", () => {
+  const add = parseWatMetadata('(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))');
+  assert.equal(add.exportName, "add");
+  assert.deepEqual(add.defaultArgs, [1, 2]);
+
+  const noArgs = parseWatMetadata('(module (func (export "spin") (loop br 0)))');
+  assert.equal(noArgs.exportName, "spin");
+  assert.deepEqual(noArgs.defaultArgs, []);
+});
+
+test("parseSlideDeckJson parses valid and control-char multiline slide decks", () => {
+  const raw = '[{"title":"Slide 1","bullets":"line a\nline b"},{"title":"Slide 2","bullets":["c","d"]}]';
+  const deck = parseSlideDeckJson(raw);
+  assert.equal(deck?.normalizedControlChars, true);
+  assert.equal(deck?.slides.length, 2);
+  assert.deepEqual(deck?.slides[0].bullets, ["line a", "line b"]);
+  assert.equal(parseSlideDeckJson('{"not":"array"}'), null);
 });

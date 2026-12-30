@@ -107,15 +107,25 @@ fn candidates(
         let inferred = match skill.id {
             "debug" => bug,
             "code-review" => review && code,
-            "coding" => writing && any("function|script|program|app|component"),
-            "ui-design" => any("design|improve|fix|build") && any("ui|ux|interface|layout"),
+            "coding" => {
+                writing
+                    && any("function|script|program|app|component|cli|website|webpage|html|html5|landing page")
+            }
+            "ui-design" => {
+                any("design|improve|fix|build|create")
+                    && any("ui|ux|interface|layout|kiosk|dashboard|wireframe")
+            }
             "email" => writing && any("email|mail|reply"),
-            "report" => writing && any("report|brief"),
+            "report" => writing && any("report|brief|sop"),
             "study-notes" => writing && any("notes|revision sheet"),
             "quiz" => writing && any("questions|quizzes"),
-            "legal" => review && any("contract|agreement|lease"),
+            "legal" => {
+                (review || writing) && any("contract|agreement|lease|nda|non disclosure")
+            }
+            "slides" => writing && any("slide|deck|ppt|presentation"),
             "data" => any("analyse|analyze|explore") && any("dataset|data|csv|trends"),
-            "charts" => writing && any("chart|graph|charts|graphs"),
+            "charts" => writing && any("chart|graph|charts|graphs|svg|diagram"),
+            "ideation" => writing && any("pitch|storyboard|tagline"),
             "roadmap" => writing && any("plan|timeline"),
             "performance" => any("optimize|optimise|speed up") && code,
             "ocr" => has_images && transcribe,
@@ -125,6 +135,9 @@ fn candidates(
         let companion = match skill.id {
             "test-design" => bug && !skip_tests,
             "data" => any("bar chart|line chart|pie chart") && any("csv|dataset"),
+            "math-check" => any("thermal resistance|deflection|junction temp|dimensional"),
+            "risk" => any("emergency stop|loto|lockout|reflow soldering|thermal runaway"),
+            "accessibility" => any("wcag|touch target|contrast ratio|kiosk"),
             _ => false,
         };
         if let Some(length) = direct {
