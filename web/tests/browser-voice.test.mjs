@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { parseChatBrowserIntent } = await import("../src/lib/browserIntent.ts");
+const { parseChatBrowserIntent, routeBrowserCommand } = await import("../src/lib/browserIntent.ts");
 const { sanitizeForSpeech } = await import("../src/lib/voice.ts");
-const { parseWatMetadata, parseSlideDeckJson } = await import("../src/lib/previewHelpers.ts");
+const { numericArgs, parseSlideDeckJson } = await import("../src/lib/previewHelpers.ts");
 
 test("browser launch commands request navigation without hijacking general questions", () => {
   const yt = parseChatBrowserIntent("open youtube", false);
@@ -69,14 +69,27 @@ test("sanitizeForSpeech strips code blocks, diagrams, HTML/SVG tags, markdown, a
   assert.ok(long.endsWith("…"));
 });
 
-test("parseWatMetadata extracts export name and parameter arity", () => {
-  const add = parseWatMetadata('(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))');
-  assert.equal(add.exportName, "add");
-  assert.deepEqual(add.defaultArgs, [1, 2]);
+test("only direct affirmative browser commands can use a session grant", () => {
+  for (const open of [true, false]) for (const allowed of [true, false]) {
+    const calls = [];
+    for (const text of ["Do not open GitHub", "Please do not close browser", "Don’t open YouTube",
+      "Do not go back", "Never scroll down", "open github but do not search", "open youtube mat karo",
+      "Explain how to open GitHub", "I like the back button", "This is a scroll bar", "Do not refresh"]) {
+      const route = routeBrowserCommand(text, open, allowed);
+      if (route?.execute) calls.push(route.intent);
+      assert.equal(route, null, text);
+    }
+    assert.deepEqual(calls, []);
+    assert.equal(routeBrowserCommand("Please open GitHub", open, allowed)?.execute, open && allowed);
+  }
+});
 
-  const noArgs = parseWatMetadata('(module (func (export "spin") (loop br 0)))');
-  assert.equal(noArgs.exportName, "spin");
-  assert.deepEqual(noArgs.defaultArgs, []);
+test("sandbox arguments must match the chosen numeric signature", () => {
+  assert.deepEqual(numericArgs("[1,2]", ["i32","i32"]), [1,2]);
+  assert.deepEqual(numericArgs("[]", []), []);
+  for (const args of ["[1,2,3]", "[1]", "[1,2.5]", "[1,null]", "[1,2147483648]", "[1,1e500]"]) {
+    assert.throws(() => numericArgs(args, ["i32","i32"]));
+  }
 });
 
 test("parseSlideDeckJson parses valid and control-char multiline slide decks", () => {
@@ -86,4 +99,22 @@ test("parseSlideDeckJson parses valid and control-char multiline slide decks", (
   assert.equal(deck?.slides.length, 2);
   assert.deepEqual(deck?.slides[0].bullets, ["line a", "line b"]);
   assert.equal(parseSlideDeckJson('{"not":"array"}'), null);
+});
+
+const { buildPreviewDoc, previewKind, previewLog, previewPolicy } = await import("../src/lib/livePreview.ts");
+
+test("live preview defaults to static output and limits console messages", () => {
+  assert.equal(previewKind("xml", "<svg />"), "svg");
+  assert.equal(previewKind("rust", "fn main(){}"), null);
+  assert.match(previewPolicy(false), /script-src 'none'/);
+  for (const interactive of [true, false]) {
+    const policy = previewPolicy(interactive);
+    for (const key of ["default-src", "base-uri", "form-action", "connect-src", "frame-src", "worker-src"]) {
+      assert.ok(policy.includes(key + " 'none'"));
+    }
+  }
+  assert.ok(!buildPreviewDoc("js","console.log(123)",false).includes("console.log(123)"));
+  assert.ok(buildPreviewDoc("js","console.log(123)",true).includes("console.log(123)"));
+  assert.equal(previewLog({type:"action",message:"do something"}), null);
+  assert.equal(previewLog({type:"wk-preview-log",level:"error",message:"x".repeat(2000)}).message.length, 1000);
 });

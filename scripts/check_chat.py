@@ -83,6 +83,14 @@ def check_chat(url):
                 if width in (320, 360, 390):
                     Path(f"ci-artifacts/compose-{width}-{height}.png").write_bytes(base64.b64decode(wd("/screenshot")))
             print("PASS phone toolbar, small-screen and keyboard-height viewports")
+            wait("""const b = document.querySelector('button[aria-label="Attach file"]');
+                if (!b) return false; b.click(); return true""")
+            wait("""const d = document.querySelector('[role="dialog"]');
+                return d && d.innerText.includes("Choose video frames") && d.scrollWidth <= d.clientWidth""")
+            Path("ci-artifacts/attachment-menu.png").write_bytes(base64.b64decode(wd("/screenshot")))
+            wait("""const b = document.querySelector('button[aria-label="Close dialog"]');
+                if (!b) return false; b.click(); return true""")
+            wait("""return !document.querySelector('[role="dialog"]')""")
             button("Study")
             wait("""return document.querySelector('textarea')?.value.startsWith('Explain this step by step')""")
             wait("""const more = document.querySelector('[aria-label="More tools and response settings"]');
@@ -214,6 +222,28 @@ def check_chat(url):
                     print("PASS automatic image skill without opening the picker")
                     print("PASS mobile image input and live partial answer rendered before final response")
                     new_chat()
+                wait("""return !!document.querySelector('textarea[aria-label="Objective composer"]')""")
+                el = wd("/element", {"using":"css selector", "value":'textarea[aria-label="Objective composer"]'})
+                wd("/element/" + next(iter(el.values())) + "/value", {"text":"preview-fixture\ue007"})
+                wait("""const f = document.querySelector('[data-live-answer] iframe');
+                    return f && f.getAttribute('sandbox') === '' && f.srcdoc.includes('Sandbox demo')""")
+                wait("""const f = document.querySelector('.wk-live-preview iframe');
+                    return !document.querySelector('[data-live-answer]') && f &&
+                      !f.srcdoc.includes('preview-ready') && !f.sandbox.length && !f.contentDocument""")
+                button("Run JS")
+                wait("""const f = document.querySelector('.wk-live-preview iframe');
+                    return f && f.sandbox.length === 1 && f.sandbox.contains('allow-scripts')
+                      && !f.contentDocument && document.querySelector('.wk-preview-log')?.innerText.includes('preview-ready')""")
+                wait("""const b = document.querySelector('button[aria-label="Phone preview"]');
+                    if (!b) return false; b.click(); return true""")
+                wait("""const f = document.querySelector('.wk-live-preview iframe');
+                    return f && f.offsetWidth === 390 && document.documentElement.scrollWidth <= innerWidth""")
+                Path(f"ci-artifacts/preview-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                button("Stop JS")
+                wait("""const f = document.querySelector('.wk-live-preview iframe');
+                    return f && !f.sandbox.length && !document.querySelector('.wk-preview-log')""")
+                print(f"PASS {width}px streaming preview, explicit execution, console, phone layout and stop")
+                new_chat()
                 if width > 1000:
                     open_view("History")
                     button("Explain typography")

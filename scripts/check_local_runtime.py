@@ -55,7 +55,7 @@ class Fixture(BaseHTTPRequestHandler):
         images = last_user.get("images", [])
         if images:
             seen_images.append(images)
-        if body.get("stream") and ("live-answers" in prompt or images):
+        if body.get("stream") and ("live-answers" in prompt or "preview-fixture" in prompt or images):
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
             self.send_header("Transfer-Encoding", "chunked")
@@ -66,6 +66,12 @@ class Fixture(BaseHTTPRequestHandler):
                 for part in (row[:6], row[6:]):
                     self.wfile.write(("%x\r\n" % len(part)).encode() + part + b"\r\n")
                 self.wfile.flush()
+            if "preview-fixture" in prompt:
+                emit(chr(96)*3 + 'html\n<h1>Sandbox demo</h1>', False)
+                time.sleep(1.6)
+                emit('<script>console.log("preview-ready")</script>\n' + chr(96)*3, True)
+                self.wfile.write(b"0\r\n\r\n")
+                return
             emit("Visible Δ", False)
             if images:
                 time.sleep(1.2)
@@ -107,6 +113,16 @@ def run_checks():
     call("models/cloud/policy", {"allow_cloud": True, "cost_limit_usd": -1}, 400)
     assert not call("models/cloud")["allow_cloud"]
     print("PASS same-origin API and zero spend")
+    wat = ('(module (func $helper (param i32)) '
+           '(func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))')
+    exports = call("sandbox/wasm/inspect", {"wat": wat})["exports"]
+    assert exports == [{"name":"add", "params":["i32", "i32"], "results":["i32"]}], exports
+    args = list(range(1, len(exports[0]["params"]) + 1))
+    payload = {"wat":wat, "args":args, "export":exports[0]["name"]}
+    assert call("sandbox/wasm", payload)["results"] == [3]
+    call("sandbox/wasm", dict(payload, args=[1,2,3]), 400)
+    call("sandbox/wasm", dict(payload, module_base64=""), 400)
+    print("PASS WAT export inspection, sandbox execution and argument validation")
     assert call("models/local")["models"] == ["first", "second", "wrong"]
     call("models/local", {"name": "absent"}, 404)
     assert call("models/local", {"name": "second"})["model"] == "second"

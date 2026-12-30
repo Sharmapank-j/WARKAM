@@ -329,3 +329,52 @@
   .wk-skill-sheet > * + * { margin-top: 10px; }
   .wk-skill-list { max-height: 48vh; }
 }
+
+/* The same preview surface is used by live answers, Studio and the split workspace. */
+.wk-live-preview {
+  container-type: inline-size; isolation: isolate; min-width: 0; overflow: hidden;
+  display: flex; flex-direction: column; color: var(--wk-text); background: var(--wk-surface);
+  border: 1px solid var(--wk-border); border-radius: 14px;
+}
+.wk-preview-bar, .wk-preview-status, .wk-viewports, .wk-preview-actions, .wk-preview-bar button {
+  display: flex; align-items: center; gap: 5px;
+}
+.wk-preview-bar { padding: 8px; justify-content: space-between; flex-wrap: wrap; }
+.wk-viewports { border-radius: 10px; background: var(--wk-bg); padding: 3px; gap: 0; }
+.wk-preview-bar button {
+  min-height: 34px; min-width: 34px; padding: 0 9px; border-radius: 8px;
+  justify-content: center; color: var(--wk-muted); font-size: 12px; font-weight: 500;
+}
+.wk-preview-bar button[aria-pressed=true], .wk-preview-bar button:hover {
+  background: var(--wk-elevated); color: var(--wk-text);
+}
+.wk-preview-bar button.wk-run { background: rgb(var(--wk-accent-rgb) / .13); color: var(--wk-accent); }
+.wk-preview-bar svg, .wk-preview-status svg { width: 15px; height: 15px; flex: none; }
+.wk-preview-stage {
+  background-color: var(--wk-bg); background-image: radial-gradient(rgb(var(--wk-muted-rgb) / .2) .9px, transparent .9px);
+  background-size: 14px 14px; border-block: 1px solid var(--wk-border);
+  flex: 1 1 auto; height: clamp(260px, 43dvh, 490px); position: relative; overflow: hidden;
+}
+.wk-preview-stage iframe {
+  display: block; position: absolute; top: 0; left: 50%; max-width: none;
+  translate: -50% 0; transform-origin: top center; border: 0; background-color: white;
+}
+.wk-preview-stage p { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 20px; font-size: 13px; color: var(--wk-muted); }
+.wk-preview-status { padding: 8px 12px; color: var(--wk-muted); font-size: 11px; }
+.wk-preview-status span:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
+.wk-preview-log { border-top: 1px solid var(--wk-border); font-size: 12px; }
+.wk-preview-log summary { cursor: pointer; padding: 8px 12px; }
+.wk-preview-log [role=log] { max-height: 135px; overflow: auto; padding: 0 12px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; }
+.wk-live-preview.is-studio .wk-preview-stage { height: 390px; }
+.wk-live-preview.is-expanded .wk-preview-stage { height: 76dvh; }
+.wk-live-preview:fullscreen { border: 0; border-radius: 0; height: 100dvh; overflow-y: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.wk-live-preview:fullscreen .wk-preview-stage { min-height: 170px; }
+@container (max-width: 456px) {
+  .wk-viewports button span { display: none; }
+  .wk-preview-bar button { padding: 0 6px; min-width: 34px; min-height: 40px; }
+  .wk-preview-bar, .wk-preview-actions { gap: 2px; }
+}
+@container (max-width: 290px) {
+  .wk-preview-bar { justify-content: center; gap: 6px; }
+  .wk-preview-status { padding-inline: 6px; font-size: 10px; }
+}

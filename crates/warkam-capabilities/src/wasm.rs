@@ -33,6 +33,62 @@ impl WasmSandboxRunner {
         Self
     }
 
+    fn compile(module_bytes: &[u8]) -> Result<(Engine, Module)> {
+        if module_bytes.is_empty() {
+            return Err(WarkamError::Validation("WASM module is empty.".into()));
+        }
+        if module_bytes.len() > MAX_WASM_BYTES {
+            return Err(WarkamError::Validation(format!(
+                "WASM module exceeds {MAX_WASM_BYTES} byte sandbox limit."
+            )));
+        }
+        let mut config = Config::default();
+        config.consume_fuel(true);
+        config.allow_start_fn(false);
+        let engine = Engine::new(&config);
+
+        let module = Module::new(&engine, module_bytes)
+            .map_err(|e| WarkamError::Validation(format!("Invalid WASM/WAT module: {e}")))?;
+
+        if module.imports().next().is_some() {
+            return Err(WarkamError::PolicyViolation(
+                "Sandbox modules cannot import host functions, memory, or WASI.".into(),
+            ));
+        }
+        Ok((engine, module))
+    }
+
+    /// Read the compiled function signatures without instantiating or executing the module.
+    pub fn inspect_module(module_bytes: &[u8]) -> Result<Vec<Value>> {
+        let (_, module) = Self::compile(module_bytes)?;
+        let mut signatures = Vec::new();
+        for export in module.exports() {
+            let wasmi::ExternType::Func(ty) = export.ty() else {
+                continue;
+            };
+            if signatures.len() >= 64 || ty.params().len() > 64 || ty.results().len() > 64 {
+                return Err(WarkamError::Validation(
+                    "Preview supports up to 64 functions, parameters and results.".into(),
+                ));
+            }
+            if export.name().is_empty() || export.name().len() > 128 {
+                continue;
+            }
+            let label = |v: &ValType| format!("{v:?}").to_ascii_lowercase();
+            signatures.push(json!({
+                "name": export.name(),
+                "params": ty.params().iter().map(label).collect::<Vec<_>>(),
+                "results": ty.results().iter().map(label).collect::<Vec<_>>(),
+            }));
+        }
+        if signatures.is_empty() {
+            return Err(WarkamError::Validation(
+                "No runnable function export found.".into(),
+            ));
+        }
+        Ok(signatures)
+    }
+
     /// Executes a `.wasm` binary or `.wat` text module inside an air-gapped, fuel-metered `wasmi` store.
     /// Zero host imports, zero filesystem, zero network, zero WASI syscalls.
     pub fn execute_module(
@@ -42,14 +98,6 @@ impl WasmSandboxRunner {
         args: &[Value],
         fuel_limit: u64,
     ) -> Result<WasmExecutionResult> {
-        if module_bytes.is_empty() {
-            return Err(WarkamError::Validation("WASM module is empty.".into()));
-        }
-        if module_bytes.len() > MAX_WASM_BYTES {
-            return Err(WarkamError::Validation(format!(
-                "WASM module exceeds {MAX_WASM_BYTES} byte sandbox limit."
-            )));
-        }
         let export = export_name.trim();
         if export.is_empty() || export.len() > 128 {
             return Err(WarkamError::Validation(
@@ -67,13 +115,7 @@ impl WasmSandboxRunner {
         let module_sha256 = hex::encode(hasher.finalize());
 
         let start = Instant::now();
-        let mut config = Config::default();
-        config.consume_fuel(true);
-        config.allow_start_fn(false);
-        let engine = Engine::new(&config);
-
-        let module = Module::new(&engine, module_bytes)
-            .map_err(|e| WarkamError::Validation(format!("Invalid WASM/WAT module: {e}")))?;
+        let (engine, module) = Self::compile(module_bytes)?;
 
         // Refuse modules requiring host imports; this sandbox exposes zero host/WASI authority.
         let limits = StoreLimitsBuilder::new()
@@ -243,6 +285,22 @@ impl SandboxRunner for WasmSandboxRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspection_resolves_exports_without_running_them() {
+        let wat = br#"(module
+            (func $helper (param i32))
+            (func $add (param i32 i32) (result i32) local.get 0 local.get 1 i32.add)
+            (export "add" (func $add))
+            (func (export "trap") unreachable))"#;
+        let exports = WasmSandboxRunner::inspect_module(wat).unwrap();
+        assert_eq!(exports.len(), 2);
+        let add = exports.iter().find(|f| f["name"] == "add").unwrap();
+        assert_eq!(add["params"], json!(["i32", "i32"]));
+        assert_eq!(add["results"], json!(["i32"]));
+        let imported = br#"(module (import "env" "func" (func)))"#;
+        assert!(WasmSandboxRunner::inspect_module(imported).is_err());
+    }
 
     #[test]
     fn wasm_runs_add_blocks_imports_and_meters_fuel() {

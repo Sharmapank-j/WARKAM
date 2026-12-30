@@ -164,8 +164,8 @@ export const warkamApi = {
   reviews: (id: string) => apiJson<{entries: Entry[]}>(`/api/tasks/${encodeURIComponent(id)}/reviews`),
   review: (id: string, body: unknown) => apiJson<Entry>(`/api/tasks/${encodeURIComponent(id)}/reviews`,post(body)),
   gguf: () => apiJson<ModelLibrary>("/api/models/gguf"),
-  loadGGUF: (name: string, engine: EngineId, mmproj?: string) =>
-    apiJson<{model: string; mmproj?: string | null; vision?: boolean}>("/api/models/gguf", post({name, engine, mmproj})),
+  loadGGUF: (name: string, engine: EngineId, mmproj?: string, textOnly = false) =>
+    apiJson<{model: string; mmproj?: string | null; vision?: boolean}>("/api/models/gguf", post({name, engine, mmproj, text_only:textOnly})),
   remove: (kind: "models" | "runtimes" | "active", name: string) =>
     apiJson<{removed: string}>("/api/resources/" + kind, {...post({name}), method: "DELETE"}),
   specialists: (models: string[]) => apiJson<{models: string[]}>("/api/models/specialists",post({models})),
@@ -220,6 +220,10 @@ export const warkamApi = {
     apiJson<CloudStateResponse>(`/api/models/cloud/${encodeURIComponent(id)}/clear-key`, {
       method: "POST",
     }),
+  inspectWat: (wat: string) =>
+    apiJson<{exports: {name: string; params: string[]; results: string[]}[]}>(
+      "/api/sandbox/wasm/inspect", post({wat})
+    ),
   runWasmSandbox: (payload: {
     module_base64?: string;
     wat?: string;

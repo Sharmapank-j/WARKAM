@@ -68,8 +68,6 @@ export function ModelsView() {
   return (
     <div className="wk-models mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
       <ModelLibrary />
-      <CloudModelsPanel emergencyStopActive={statusQuery.data?.emergency_stop_active} />
-      <ImageGenPanel emergencyStopActive={statusQuery.data?.emergency_stop_active} />
       <section className="rounded-card border border-border bg-surface p-5" aria-label="Local model setup">
         <h2 className="font-semibold">Ollama</h2>
         <p className="my-2 text-sm text-muted">Choose a model installed in local Ollama. WARKAM sends a short test prompt before switching this runtime. Loading can use significant memory.</p>
@@ -96,9 +94,11 @@ export function ModelsView() {
         </div>
       </section>
       <LocalRouting names={local.data?.models ?? []} />
+      <CloudModelsPanel emergencyStopActive={statusQuery.data?.emergency_stop_active} />
+      <ImageGenPanel emergencyStopActive={statusQuery.data?.emergency_stop_active} />
       <PageHeading
         title="Models & Inference Engines"
-        description="Provider-agnostic harness routing. Choose automatic adaptive selection or pin any connected local, self-hosted, or compatible inference engine."
+        description="Choose Auto or select a connected engine for this project."
         badge={
           <CapabilityTag
             kind="live"

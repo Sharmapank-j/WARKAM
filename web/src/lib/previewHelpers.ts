@@ -3,31 +3,22 @@ export interface SlideDeckItem {
   bullets: string[];
 }
 
-export function parseWatMetadata(wat: string): {
-  exportName: string;
-  defaultArgs: number[];
-} {
-  const expMatch = wat.match(/\(export\s+"([^"\s]{1,128})"/);
-  const exportName = expMatch?.[1] || "main";
-
-  // Count params on the line/block declaring that export or the first func.
-  let paramCount = 0;
-  const paramMatches = wat.match(/\(param\b([^)]*)\)/g);
-  if (paramMatches && paramMatches.length > 0) {
-    // Only inspect the first function's param declarations to avoid overcounting multi-func modules.
-    const firstFuncIdx = wat.search(/\(func\b/);
-    const slice = firstFuncIdx >= 0 ? wat.slice(firstFuncIdx, firstFuncIdx + 400) : wat;
-    const localMatch = slice.match(/\(\s*param\b([^)]*)\)/g) ?? [];
-    for (const seg of localMatch) {
-      const types = seg.match(/\b(?:i32|i64|f32|f64)\b/g);
-      paramCount += types ? types.length : 0;
-    }
+export function numericArgs(input: string, params?: string[]): number[] {
+  const values: unknown = JSON.parse(input || "[]");
+  if (!Array.isArray(values) || values.some(v => typeof v !== "number" || !Number.isFinite(v))) {
+    throw Error("Use a JSON array of finite numbers.");
   }
-  const safeCount = Math.max(0, Math.min(8, paramCount));
-  return {
-    exportName,
-    defaultArgs: Array.from({ length: safeCount }, (_, i) => i + 1),
-  };
+  if (params) {
+    if (params.length !== values.length) throw Error("Expected " + params.length + " arguments.");
+    params.forEach((type, index) => {
+      const v = values[index];
+      if (!["i32", "i64", "f32", "f64"].includes(type)) throw Error("Unsupported parameter " + type);
+      if (type.startsWith("i") && !Number.isSafeInteger(v)) throw Error("Use a safe integer for " + type);
+      if (type === "i32" && (v < -2147483648 || v > 2147483647)) throw Error("Integer outside i32 range.");
+      if (type === "f32" && !Number.isFinite(Math.fround(v))) throw Error("Number outside f32 range.");
+    });
+  }
+  return values;
 }
 
 function escapeLiteralControlCharsInJsonStrings(raw: string): string {

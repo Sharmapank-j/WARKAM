@@ -30,7 +30,9 @@ import {
   X,
 } from "lucide-react";
 import { warkamApi, ApiError } from "@/lib/api";
-import { parseChatBrowserIntent, type ChatBrowserIntent } from "@/lib/browserIntent";
+import { LivePreview } from "@/components/shared/LivePreview";
+import { previewKind } from "@/lib/livePreview";
+import { routeBrowserCommand, type ChatBrowserIntent } from "@/lib/browserIntent";
 import { isTtsSupported, speakText, stopSpeaking } from "@/lib/voice";
 import { BrowserSidePanel } from "@/components/workspace/BrowserSidePanel";
 import { useWarkamStore, type ChatTurn } from "@/store/useWarkamStore";
@@ -550,9 +552,10 @@ export function ChatView({
     const images = attachments.flatMap(a => a.image ? [a.image.split(",")[1]] : []);
 
     // Intercept built-in browser commands in normal Chat and ask permission before launching.
-    if (images.length === 0) {
-      const browserIntent = parseChatBrowserIntent(rawText, browserPanelOpen);
-      if (browserIntent) {
+    if (attachments.length === 0) {
+      const route = routeBrowserCommand(rawText, browserPanelOpen, browserSessionAllowed);
+      if (route) {
+        const {intent: browserIntent} = route;
         const userId = `u_${Date.now()}`;
         const assistantId = `a_${Date.now()}`;
         addTurn({
@@ -562,7 +565,7 @@ export function ChatView({
           createdAt: new Date().toISOString(),
           meta: { depth: intelligenceDepth, provider: preferredProvider, outputFormat },
         });
-        if (browserSessionAllowed || browserIntent.kind === "stop") {
+        if (route.execute) {
           addTurn({
             id: assistantId,
             role: "assistant",
@@ -1205,6 +1208,7 @@ export function ChatView({
                       >
                         <SafeProse
                           content={draft}
+                          streaming
                           onOpenInStudio={(code, lang) => {
                             setStudioCode(code);
                             useWarkamStore.getState().setStudioLanguage(lang);
@@ -1923,7 +1927,8 @@ export function ChatView({
           <Tabs defaultValue="code" className="flex min-h-0 flex-1 flex-col">
             <div className="mb-2 flex items-center justify-between gap-2">
               <TabsList>
-                <TabsTrigger value="code">Code (Monaco)</TabsTrigger>
+                <TabsTrigger value="code">Code</TabsTrigger>
+                {previewKind(studioLanguage, studioCode) && <TabsTrigger value="preview">Preview</TabsTrigger>}
                 <TabsTrigger value="doc">Document</TabsTrigger>
                 <TabsTrigger value="console">Events (xterm)</TabsTrigger>
               </TabsList>
@@ -1936,6 +1941,9 @@ export function ChatView({
                 onChange={setStudioCode}
                 height="100%"
               />
+            </TabsContent>
+            <TabsContent value="preview" className="min-h-0 flex-1 overflow-y-auto">
+              <LivePreview key={studioLanguage} studio language={studioLanguage} code={studioCode}/>
             </TabsContent>
             <TabsContent value="doc" className="min-h-0 flex-1 overflow-y-auto">
               <textarea

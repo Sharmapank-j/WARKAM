@@ -1608,6 +1608,7 @@ impl WarkamKernel {
         // Execute deterministic chat intent tools (cross-chat search, hardware/device telemetry,
         // profile read/update, memory save/search, workspace files, automation, CDP browse).
         let chat_web_allowed = request.web_research
+            && !crate::chat_tools::declines_web_action(instruction)
             && !instruction.is_empty()
             && request.mode != OperatingMode::Offline
             && !self.config.privacy_strict;

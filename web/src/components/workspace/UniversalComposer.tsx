@@ -1,4 +1,5 @@
 import { useStore } from "zustand";
+import { AttachmentMenu, VideoFrames } from "./AttachmentMenu";
 import { SkillPicker } from "./SkillPicker";
 import { type Skill, warkamApi } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
@@ -90,6 +91,16 @@ export function UniversalComposer({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [attachmentMenu, setAttachmentMenu] = useState(false);
+  const [clip, setClip] = useState<File>();
+  const clipPicker = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setClip(undefined);
+    setAttachmentMenu(false);
+    setFileError("");
+    stopMedia();
+    setMediaDialog(null);
+  }, [draft, activeSessionId]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const depthIdx = Math.max(0, DEPTH_LEVELS.indexOf(intelligenceDepth));
@@ -232,10 +243,11 @@ export function UniversalComposer({
   const images = attachments.filter(a => !!a.image);
   const localModel = providers.find(p => p.id === "ollama-local" && p.available)?.model_name;
   const llamaModel = providers.find(p => p.id === "llama-cpp" && p.available)?.model_name;
+  const providerAllowsVision = ["auto", "ollama-local", "llama-cpp"].includes(preferredProvider);
   const vision = useQuery({
     queryKey: ["vision", preferredProvider, localModel, llamaModel],
     queryFn: () => warkamApi.vision(preferredProvider),
-    enabled: images.length > 0 && !busy,
+    enabled: images.length > 0 && !busy && providerAllowsVision,
     retry: false,
     staleTime: 0,
   });
@@ -245,18 +257,20 @@ export function UniversalComposer({
     enabled: webResearchRequested || showControls,
     staleTime: 60_000,
   });
-  const providerAllowsVision = ["auto", "ollama-local", "llama-cpp"].includes(preferredProvider);
   const incompatible = images.length > 0 && (!vision.data?.vision || vision.isFetching || vision.isError || !providerAllowsVision);
   const handleFiles = async (files: File[]) => {
+    setFileError("");
     for (const file of files) {
-      await handleFile(file);
+      if (useWarkamStore.getState().draft !== draft) return;
+      await handleFile(file, false);
     }
   };
-  const handleFile = async (file: File) => {
+  const handleFile = async (file: File, reset = true) => {
     if (busy) return;
-    setFileError("");
+    if (reset) setFileError("");
     setLoadingFiles(n => n + 1);
     try {
+      if (useWarkamStore.getState().attachments.length >= 8) throw Error("Use up to eight attachments per message.");
       const id = crypto.randomUUID();
       const meta = {id, name:file.name, size:file.size};
       let attachment;
@@ -295,8 +309,10 @@ export function UniversalComposer({
         const textContent = ingested.extracted_text
           ? ingested.extracted_text.slice(0, 6000)
           : `[${ingested.artifact.modality} metadata: ${JSON.stringify(ingested.artifact.metadata)}]${ingested.notes.length ? ` Note: ${ingested.notes.join(" ")}` : ""}`;
-        attachment = { ...meta, kind: ingested.artifact.modality, textContent };
-      } else if (file.type.startsWith("text/") || /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log)$/i.test(file.name)) {
+        const detail = !ingested.extracted_text ? "Metadata only" :
+          ingested.truncated || ingested.extracted_text.length > 6000 ? "Text excerpt" : "Extracted text";
+        attachment = { ...meta, kind: ingested.artifact.modality, textContent, detail };
+      } else if (file.type.startsWith("text/") || /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log|srt|vtt)$/i.test(file.name)) {
         if (file.size > 64 * 1024) throw Error("Choose a text file under 64 KB.");
         const textContent = await file.text();
         if (!textContent.trim() || textContent.length > 6000) throw Error("Attach a text excerpt of 1–6,000 characters.");
@@ -337,13 +353,24 @@ export function UniversalComposer({
 
   return (
     <div className="w-full space-y-2">
+      <AttachmentMenu open={attachmentMenu} close={() => setAttachmentMenu(false)}
+        capture={kind => void openMediaCapture(kind)} imageCount={images.length}
+        pick={(types, video) => {
+          const el = video ? clipPicker.current : fileRef.current;
+          if (el) { el.accept = types; el.click(); }
+        }}/>
+      <input hidden type="file" ref={clipPicker} accept="video/*" aria-label="Choose local video"
+        onChange={e => {setClip(e.target.files?.[0]); e.target.value = "";}}/>
+      {clip && <VideoFrames file={clip} count={images.length} close={() => setClip(undefined)} attach={handleFile}/>}
       {fileError && <div role="alert" className="text-xs text-danger">{fileError}</div>}
       {!!loadingFiles && <div role="status" className="text-xs text-muted">Preparing attachments…</div>}
-      {images.length > 0 && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+      {attachments.some(a => a.detail === "Metadata only") &&
+        <p role="status" className="text-xs text-muted">Metadata only. For content, attach a transcript, PDF text, or a video frame.</p>}
+      {images.length > 0 && <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl bg-accent/5 px-3 py-2 text-xs text-muted [overflow-wrap:anywhere]">
         {vision.isFetching ? "Checking vision support…" : !providerAllowsVision ?
           <>Images require Auto, Ollama Local, or llama.cpp (with mmproj) routing (currently {preferredProvider}).<Button size="sm" onClick={() => setPreferredProvider("auto")}>Use Auto</Button></> :
           vision.isError ?
-          <>Could not check vision support: {(vision.error as Error).message}</> :
+          <>Vision check failed. {(vision.error as Error).message}<Button size="sm" onClick={() => void vision.refetch()}>Retry</Button></> :
           !vision.data?.vision ?
           <>{vision.data?.model ? `Active model (${vision.data.model}) does not report vision support. ` : ""}Select a local Ollama vision model or a llama.cpp GGUF paired with mmproj.<Button size="sm" onClick={() => setActiveView("models")}>Models</Button></> :
           <>Vision · {vision.data?.model} ({vision.data?.provider === "llama-cpp" ? "llama.cpp CPU" : "Ollama"}) · Up to 1600 px · Sent locally on submit</>}
@@ -354,7 +381,7 @@ export function UniversalComposer({
           {attachments.map((att) => (
             <Badge key={att.id} variant="accent" className="max-w-full gap-1.5 pr-1">
               {att.image ? <img src={att.image} alt={att.name} className="h-14 w-14 rounded-lg object-contain"/> : <Paperclip className="h-3 w-3" />}
-              <span className="min-w-0 max-w-32 truncate">{att.name}</span> ({Math.max(1, Math.round(att.size / 1024))} KB)
+              <span className="min-w-0 max-w-32 truncate">{att.name}</span> {att.detail ?? (Math.max(1, Math.round(att.size / 1024)) + " KB")}
               <button
                 type="button"
                 aria-label={`Remove ${att.name}`}
@@ -615,7 +642,7 @@ export function UniversalComposer({
                 <Button onClick={() => { setShowControls(false); void openMediaCapture("camera"); }}>
                   <Camera className="h-4 w-4"/>Camera preview
                 </Button> :
-                <Button onClick={() => { setShowControls(false); fileRef.current?.click(); }}>
+                <Button onClick={() => { setShowControls(false); if (fileRef.current) { fileRef.current.accept = "image/*"; fileRef.current.click(); } }}>
                   <Camera className="h-4 w-4"/>Attach photo
                 </Button>}
               {speechSupported && <Button className="min-[377px]:hidden" onClick={() => {
@@ -654,8 +681,10 @@ export function UniversalComposer({
               variant="ghost"
               size="icon"
               aria-label="Attach file"
-              title="Attach images or text"
-              onClick={() => fileRef.current?.click()}
+              title="Add images, documents, video frames or media details"
+              aria-haspopup="dialog"
+              disabled={busy}
+              onClick={() => setAttachmentMenu(true)}
             >
               <Paperclip className="h-4 w-4" />
             </Button>

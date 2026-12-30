@@ -97,6 +97,7 @@ export interface LocalAttachment {
   size: number;
   kind: string;
   textContent?: string;
+  detail?: string;
   image?: string;
 }
 
@@ -438,7 +439,9 @@ export const useWarkamStore = create<WarkamState>()(
       setPythonSyntaxCheck: (pythonSyntaxCheck) => set({ pythonSyntaxCheck }),
       updateVoiceSettings: (patch) =>
         set((s) => ({ voiceSettings: { ...s.voiceSettings, ...patch } })),
-      setBrowserPanelOpen: (browserPanelOpen) => set({ browserPanelOpen }),
+      setBrowserPanelOpen: (browserPanelOpen) => set(s => ({
+        browserPanelOpen, browserSessionAllowed: browserPanelOpen && s.browserSessionAllowed,
+      })),
       setBrowserSessionAllowed: (browserSessionAllowed) => set({ browserSessionAllowed }),
 
       setIntelligenceDepth: (intelligenceDepth) => set({ intelligenceDepth }),
@@ -491,6 +494,7 @@ export const useWarkamStore = create<WarkamState>()(
           ),
           turns: [],
           activeSessionId: null,
+          browserSessionAllowed: false, browserPanelOpen: false,
           activeProjectId: null,
           homeRefreshSeed: s.homeRefreshSeed + 1,
           inspectorTurnId: null,
@@ -509,6 +513,7 @@ export const useWarkamStore = create<WarkamState>()(
           ),
           turns: [],
           activeSessionId: null,
+          browserSessionAllowed: false, browserPanelOpen: false,
           activeProjectId: projectId,
           homeRefreshSeed: s.homeRefreshSeed + 1,
           inspectorTurnId: null,
@@ -534,6 +539,7 @@ export const useWarkamStore = create<WarkamState>()(
             attachments: [],
             draft: createDraft(),
             activeSessionId: target.id,
+            browserSessionAllowed: false, browserPanelOpen: false,
             activeProjectId: target.projectId ?? null,
             inspectorTurnId: null,
             activeView: "chat",
@@ -575,6 +581,7 @@ export const useWarkamStore = create<WarkamState>()(
         set({
           savedSessions: [],
           activeSessionId: null,
+          browserSessionAllowed: false, browserPanelOpen: false,
           activeProjectId: null,
           inspectorTurnId: null,
           turns: [],

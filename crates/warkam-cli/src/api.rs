@@ -331,6 +331,11 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
             post(crate::cloud::clear_key),
         )
         .route(
+            "/api/sandbox/wasm/inspect",
+            post(crate::extensions::inspect_wat)
+                .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
+        .route(
             "/api/sandbox/wasm",
             post(crate::extensions::run_wasm)
                 .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)),

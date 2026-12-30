@@ -40,11 +40,18 @@ pub(crate) fn is_projector_file(name: &str) -> bool {
 fn normalized_model_stem(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
     let stem = lower.strip_suffix(".gguf").unwrap_or(&lower);
+    let stem = stem
+        .strip_prefix("mmproj-")
+        .or_else(|| stem.strip_prefix("mmproj_"))
+        .unwrap_or(stem)
+        .replace("-mmproj-", "-");
     let mut parts: Vec<&str> = stem.split('-').collect();
     if let Some(last) = parts.last().copied() {
         let is_quant = matches!(last, "f16" | "f32" | "bf16" | "fp16" | "fp32")
-            || ((last.starts_with('q') || last.starts_with("iq"))
-                && last.chars().nth(1).is_some_and(|c| c.is_ascii_digit()));
+            || last
+                .strip_prefix("iq")
+                .or_else(|| last.strip_prefix('q'))
+                .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()));
         if is_quant && parts.len() > 1 {
             parts.pop();
         }
@@ -63,15 +70,14 @@ pub(crate) fn find_matching_projector(
     if stem.len() < 4 {
         return None;
     }
-    entries
-        .iter()
-        .find(|(name, path)| {
-            is_projector_file(name)
-                && !path.is_symlink()
-                && path.is_file()
-                && name.to_ascii_lowercase().contains(&stem)
-        })
-        .cloned()
+    let mut pairs = entries.iter().filter(|(name, path)| {
+        is_projector_file(name)
+            && !path.is_symlink()
+            && path.is_file()
+            && normalized_model_stem(name) == stem
+    });
+    let first = pairs.next()?;
+    pairs.next().is_none().then(|| first.clone())
 }
 
 pub async fn gguf(Extension(k): Extension<SharedKernel>) -> ApiResult {
@@ -159,6 +165,8 @@ pub struct Selection {
     engine: Option<String>,
     name: String,
     mmproj: Option<String>,
+    #[serde(default)]
+    text_only: bool,
 }
 
 pub async fn load(
@@ -187,7 +195,7 @@ pub async fn load(
             "Install the selected runtime first".into(),
         ))
     })?;
-    let paired_mmproj = if id == "llama-cpp" {
+    let paired_mmproj = if id == "llama-cpp" && !input.text_only {
         match input.mmproj.as_deref().filter(|s| !s.trim().is_empty()) {
             Some(explicit) => {
                 if !is_projector_file(explicit) {
@@ -370,6 +378,13 @@ mod tests {
             find_matching_projector(&entries, "mmproj-Ministral-3-3B-Instruct-2512-F16.gguf")
                 .is_none()
         );
+        let variants = vec![
+            mk("mmproj-example-7b-F16.gguf"),
+            mk("mmproj-example-7b-F32.gguf"),
+        ];
+        assert!(find_matching_projector(&variants, "example-7b-IQ2_XS.gguf").is_none());
+        assert!(find_matching_projector(&variants, "example-Q4_K.gguf").is_none());
+        assert!(find_matching_projector(&variants[..1], "example-7b-IQ2_XS.gguf").is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 }
