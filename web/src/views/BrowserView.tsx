@@ -13,9 +13,12 @@ import {
   Hand,
   Keyboard,
   Loader2,
+  Maximize2,
+  Minimize2,
   Mouse,
   MousePointer2,
   MousePointerClick,
+  PanelRight,
   Play,
   RefreshCw,
   ShieldAlert,
@@ -61,6 +64,7 @@ const QUICK_KEYS = [
 ];
 
 const QUICK_SITES = [
+  { label: "YouTube", url: "https://www.youtube.com" },
   { label: "Wikipedia", url: "https://en.wikipedia.org/wiki/Main_Page" },
   { label: "Example", url: "https://example.com" },
   { label: "MDN Docs", url: "https://developer.mozilla.org/en-US/" },
@@ -92,6 +96,9 @@ export function BrowserView() {
   const [showCursor, setShowCursor] = useState(true);
   const [wheelCapture, setWheelCapture] = useState(false);
   const [keyCapture, setKeyCapture] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showFsElements, setShowFsElements] = useState(false);
+  const fsContainerRef = useRef<HTMLDivElement | null>(null);
   const [hoveredRef, setHoveredRef] = useState<number | null>(null);
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
   const [dragState, setDragState] = useState<{
@@ -138,6 +145,40 @@ export function BrowserView() {
   useEffect(() => {
     void refreshState();
   }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isFullscreen && !keyCapture) {
+        setIsFullscreen(false);
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isFullscreen, keyCapture]);
+
+  const toggleFullscreen = () => {
+    if (isFullscreen) {
+      setIsFullscreen(false);
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
+    } else {
+      setIsFullscreen(true);
+    }
+  };
+
+  const toggleNativeFullscreen = () => {
+    if (!isFullscreen) setIsFullscreen(true);
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      const target = fsContainerRef.current ?? document.documentElement;
+      void target.requestFullscreen?.().catch(() => {});
+    }
+  };
 
   const handleStart = async () => {
     setBusy(true);
@@ -657,10 +698,110 @@ export function BrowserView() {
             </CardContent>
           </Card>
 
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.5fr)_380px]">
+          <div
+            ref={fsContainerRef}
+            className={
+              isFullscreen
+                ? showFsElements
+                  ? "fixed inset-0 z-50 grid grid-cols-1 gap-2.5 bg-bg p-2.5 lg:grid-cols-[minmax(0,1fr)_330px] sm:p-3"
+                  : "fixed inset-0 z-50 flex flex-col gap-2 bg-bg p-2.5 sm:p-3"
+                : "grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.5fr)_380px]"
+            }
+          >
             {/* Clickable Live Screenshot + Visual Cursor & On-Screen Controls */}
-            <Card className="min-w-0">
+            <Card className={isFullscreen ? "flex min-h-0 flex-1 flex-col" : "min-w-0"}>
               <CardHeader className="flex-col items-stretch gap-2 space-y-0 pb-2">
+                {isFullscreen && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="icon"
+                      variant="secondary"
+                      aria-label="Back"
+                      className="h-7 w-7"
+                      disabled={!isRunning || busy}
+                      onClick={() => void handleAction({ action: "back" })}
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="secondary"
+                      aria-label="Forward"
+                      className="h-7 w-7"
+                      disabled={!isRunning || busy}
+                      onClick={() => void handleAction({ action: "forward" })}
+                    >
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="secondary"
+                      aria-label="Reload page"
+                      className="h-7 w-7"
+                      disabled={!isRunning || busy}
+                      onClick={() => void handleAction({ action: "reload" })}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    </Button>
+                    <Input
+                      value={browseUrl}
+                      onChange={(e) => setBrowseUrl(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && void handleNavigate()}
+                      placeholder="https://www.youtube.com"
+                      className="h-7 min-w-[180px] flex-1 font-mono text-xs"
+                      aria-label="Fullscreen browser URL"
+                    />
+                    <Button
+                      size="sm"
+                      className="h-7 px-2.5 text-[11px]"
+                      disabled={busy || !available || privacyStrict}
+                      onClick={() => void handleNavigate()}
+                    >
+                      Go
+                    </Button>
+                    {QUICK_SITES.slice(0, 2).map((s) => (
+                      <Button
+                        key={s.url}
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-[11px]"
+                        disabled={busy || !available || privacyStrict}
+                        onClick={() => void handleNavigate(s.url)}
+                      >
+                        {s.label}
+                      </Button>
+                    ))}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 px-2 text-[11px]"
+                      disabled={!isRunning || busy}
+                      onClick={() => void handleAction({ action: "scroll", direction: "up" })}
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 px-2 text-[11px]"
+                      disabled={!isRunning || busy}
+                      onClick={() => void handleAction({ action: "scroll", direction: "down" })}
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </Button>
+                    {isRunning && (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        className="h-7 px-2 text-[11px]"
+                        disabled={busy}
+                        onClick={() => void handleStop()}
+                      >
+                        <Square className="h-3 w-3" /> Stop
+                      </Button>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <CardTitle className="truncate">
@@ -675,7 +816,47 @@ export function BrowserView() {
                       </p>
                     )}
                   </div>
-                  {busy && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {busy && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />}
+                    {isFullscreen && (
+                      <Button
+                        size="sm"
+                        variant={showFsElements ? "secondary" : "ghost"}
+                        className="h-7 px-2 text-[11px]"
+                        onClick={() => setShowFsElements((v) => !v)}
+                      >
+                        <PanelRight className="h-3.5 w-3.5" /> Elements ({snap?.elements.length ?? 0})
+                      </Button>
+                    )}
+                    {isFullscreen && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-[11px]"
+                        title="Toggle native OS fullscreen"
+                        onClick={toggleNativeFullscreen}
+                      >
+                        <Maximize2 className="h-3 w-3" /> Native FS
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant={isFullscreen ? "secondary" : "ghost"}
+                      className="h-7 px-2 text-[11px]"
+                      aria-pressed={isFullscreen}
+                      onClick={toggleFullscreen}
+                    >
+                      {isFullscreen ? (
+                        <>
+                          <Minimize2 className="h-3.5 w-3.5" /> Exit Fullscreen
+                        </>
+                      ) : (
+                        <>
+                          <Maximize2 className="h-3.5 w-3.5" /> Fullscreen
+                        </>
+                      )}
+                    </Button>
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Pointer mode">
@@ -740,39 +921,54 @@ export function BrowserView() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="space-y-2">
+              <CardContent
+                className={
+                  isFullscreen
+                    ? "flex min-h-0 flex-1 flex-col gap-2 overflow-hidden pb-3"
+                    : "space-y-2"
+                }
+              >
                 {snap?.screenshot_png_base64 ? (
                   <div
-                    ref={viewportStageRef}
-                    tabIndex={0}
-                    onPointerDown={handleViewportPointerDown}
-                    onPointerMove={handleViewportPointerMove}
-                    onPointerUp={handleViewportPointerUp}
-                    onPointerLeave={() => {
-                      setHoverPoint(null);
-                      if (dragState) setDragState(null);
-                    }}
-                    onContextMenu={handleViewportContextMenu}
-                    onKeyDown={handleViewportKeyDown}
-                    aria-label="Live headless browser viewport"
-                    className={`relative rounded-control border bg-bg focus:outline-none focus:ring-2 focus:ring-accent/60 ${
-                      keyCapture ? "border-accent" : "border-border"
-                    }`}
+                    className={
+                      isFullscreen
+                        ? "flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-control border border-border/50 bg-black/50 p-1"
+                        : ""
+                    }
                   >
-                    <img
-                      ref={viewportImgRef}
-                      src={`data:image/png;base64,${snap.screenshot_png_base64}`}
-                      alt="Live headless browser viewport"
-                      draggable={false}
-                      onClick={handleViewportClick}
-                      className={`block w-full select-none rounded-control ${
-                        pointerMode === "drag"
-                          ? "cursor-grab active:cursor-grabbing"
-                          : pointerMode === "hover"
-                            ? "cursor-default"
-                            : "cursor-crosshair"
-                      }`}
-                    />
+                    <div
+                      ref={viewportStageRef}
+                      tabIndex={0}
+                      onPointerDown={handleViewportPointerDown}
+                      onPointerMove={handleViewportPointerMove}
+                      onPointerUp={handleViewportPointerUp}
+                      onPointerLeave={() => {
+                        setHoverPoint(null);
+                        if (dragState) setDragState(null);
+                      }}
+                      onContextMenu={handleViewportContextMenu}
+                      onKeyDown={handleViewportKeyDown}
+                      aria-label="Live headless browser viewport"
+                      className={`relative rounded-control border bg-bg focus:outline-none focus:ring-2 focus:ring-accent/60 ${
+                        isFullscreen ? "inline-block max-h-full max-w-full" : "block w-full"
+                      } ${keyCapture ? "border-accent" : "border-border"}`}
+                    >
+                      <img
+                        ref={viewportImgRef}
+                        src={`data:image/png;base64,${snap.screenshot_png_base64}`}
+                        alt="Live headless browser viewport"
+                        draggable={false}
+                        onClick={handleViewportClick}
+                        className={`block select-none rounded-control ${
+                          isFullscreen ? "max-h-[calc(100vh-205px)] max-w-full w-auto h-auto" : "w-full"
+                        } ${
+                          pointerMode === "drag"
+                            ? "cursor-grab active:cursor-grabbing"
+                            : pointerMode === "hover"
+                              ? "cursor-default"
+                              : "cursor-crosshair"
+                        }`}
+                      />
 
                     {/* Optional Set-of-Mark [ref] overlay boxes */}
                     {showRefs && snap.elements.length > 0 && (
@@ -883,6 +1079,7 @@ export function BrowserView() {
                         )}
                       </div>
                     )}
+                    </div>
                   </div>
                 ) : (
                   <div className="flex h-[360px] flex-col items-center justify-center gap-2 rounded-control border border-dashed border-border bg-bg/50 px-4 text-center text-xs text-muted">
@@ -937,7 +1134,15 @@ export function BrowserView() {
             </Card>
 
             {/* Interactive DOM Elements + Action Log */}
-            <div className="flex min-w-0 flex-col gap-4">
+            <div
+              className={
+                isFullscreen
+                  ? showFsElements
+                    ? "flex min-h-0 flex-col gap-3 overflow-y-auto"
+                    : "hidden"
+                  : "flex min-w-0 flex-col gap-4"
+              }
+            >
               <Card>
                 <CardHeader>
                   <CardTitle>Interactive Elements ({snap?.elements.length ?? 0})</CardTitle>
