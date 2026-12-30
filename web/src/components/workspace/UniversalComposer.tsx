@@ -511,6 +511,12 @@ export function UniversalComposer({
                 <Button onClick={() => { setShowControls(false); fileRef.current?.click(); }}>
                   <Camera className="h-4 w-4"/>Attach photo
                 </Button>}
+              {speechSupported && <Button className="min-[377px]:hidden" onClick={() => {
+                setShowControls(false);
+                handleVoice();
+              }}>
+                <Mic className="h-4 w-4"/>Dictate
+              </Button>}
               {typeof navigator.mediaDevices?.getDisplayMedia === "function" &&
                 <Button onClick={() => { setShowControls(false); void openMediaCapture("screen"); }}>
                   <MonitorUp className="h-4 w-4"/>Share screen
