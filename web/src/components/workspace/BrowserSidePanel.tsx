@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Camera,
   Crosshair,
   Globe,
   Loader2,
@@ -24,6 +25,7 @@ import { Input } from "@/components/ui/input";
 
 interface BrowserSidePanelProps {
   syncTick: number;
+  fullscreenSignal?: { seq: number; enabled: boolean } | null;
   onClose: () => void;
   onSnapshot?: (snap: BrowserSnapshot) => void;
 }
@@ -39,7 +41,12 @@ const QUICK_KEYS = [
   { label: "↓", key: "ArrowDown" },
 ];
 
-export function BrowserSidePanel({ syncTick, onClose, onSnapshot }: BrowserSidePanelProps) {
+export function BrowserSidePanel({
+  syncTick,
+  fullscreenSignal,
+  onClose,
+  onSnapshot,
+}: BrowserSidePanelProps) {
   const [snap, setSnap] = useState<BrowserSnapshot | null>(null);
   const [urlInput, setUrlInput] = useState("https://www.youtube.com");
   const [busy, setBusy] = useState(false);
@@ -73,6 +80,10 @@ export function BrowserSidePanel({ syncTick, onClose, onSnapshot }: BrowserSideP
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncTick]);
+
+  useEffect(() => {
+    if (fullscreenSignal) setIsFullscreen(fullscreenSignal.enabled);
+  }, [fullscreenSignal]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -174,6 +185,19 @@ export function BrowserSidePanel({ syncTick, onClose, onSnapshot }: BrowserSideP
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />}
+          {isRunning && (
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="Refresh frame"
+              title="Capture fresh screenshot without reloading"
+              className="h-6 w-6"
+              disabled={busy}
+              onClick={() => void handleAction({ action: "screenshot" })}
+            >
+              <Camera className="h-3.5 w-3.5" />
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"

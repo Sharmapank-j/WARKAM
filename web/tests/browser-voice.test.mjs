@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const { parseChatBrowserIntent } = await import("../src/lib/browserIntent.ts");
+const { sanitizeForSpeech } = await import("../src/lib/voice.ts");
+
+test("browser launch commands request navigation without hijacking general questions", () => {
+  const yt = parseChatBrowserIntent("open youtube", false);
+  assert.equal(yt?.kind, "navigate");
+  assert.equal(yt?.url, "https://www.youtube.com");
+
+  const ytSearch = parseChatBrowserIntent("search youtube for rust programming", false);
+  assert.equal(ytSearch?.kind, "navigate");
+  assert.equal(
+    ytSearch?.url,
+    "https://www.youtube.com/results?search_query=rust%20programming"
+  );
+
+  const ytScroll = parseChatBrowserIntent("open youtube and scroll down", false);
+  assert.equal(ytScroll?.kind, "navigate");
+  assert.equal(ytScroll?.followUpScroll, "down");
+
+  assert.equal(parseChatBrowserIntent("explain how youtube works", false), null);
+  assert.equal(parseChatBrowserIntent("why is youtube popular?", true), null);
+});
+
+test("follow-up browser commands work when side-by-side panel is active", () => {
+  assert.equal(parseChatBrowserIntent("scroll down", false), null);
+  assert.deepEqual(parseChatBrowserIntent("scroll down", true)?.direction, "down");
+  assert.deepEqual(parseChatBrowserIntent("hover [3]", true)?.ref, 3);
+  assert.deepEqual(parseChatBrowserIntent("click 5", true)?.ref, 5);
+  assert.equal(parseChatBrowserIntent("search lofi beats", true)?.kind, "search");
+  assert.equal(parseChatBrowserIntent("go back", true)?.kind, "nav_history");
+  assert.equal(parseChatBrowserIntent("read this page", true)?.kind, "read_page");
+  assert.equal(parseChatBrowserIntent("go fullscreen", true)?.enabled, true);
+  assert.equal(parseChatBrowserIntent("exit fullscreen", true)?.enabled, false);
+  assert.equal(parseChatBrowserIntent("close browser", true)?.kind, "stop");
+});
+
+test("sanitizeForSpeech strips code blocks, markdown, and URLs cleanly", () => {
+  const out = sanitizeForSpeech(
+    "Opened **YouTube** (`https://www.youtube.com`).\n```js\nconsole.log(1)\n```\nDone!"
+  );
+  assert.equal(out.includes("console.log"), false);
+  assert.equal(out.includes("**"), false);
+  assert.equal(out.includes("https://"), false);
+  assert.ok(out.includes("YouTube") && out.includes("Done!"));
+});

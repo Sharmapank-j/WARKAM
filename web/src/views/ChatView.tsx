@@ -194,6 +194,9 @@ export function ChatView({
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null);
   const [browserSyncTick, setBrowserSyncTick] = useState(0);
+  const [browserFsSignal, setBrowserFsSignal] = useState<{ seq: number; enabled: boolean } | null>(
+    null
+  );
   const [localRefreshBump, setLocalRefreshBump] = useState(0);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
   const draggingRef = useRef(false);
@@ -423,6 +426,14 @@ export function ChatView({
             summary += ` Searched **"${intent.followUpSearch}"** → **${snap.title || snap.url}**.`;
           }
         }
+        if (intent.followUpScroll) {
+          const res = await warkamApi.browserAction({
+            action: "scroll",
+            direction: intent.followUpScroll,
+          });
+          snap = res.state;
+          summary += ` Scrolled **${intent.followUpScroll}**.`;
+        }
         summary += ` Scroll ${Math.round(snap.scroll_y)}/${Math.round(snap.scroll_height)}px · ${snap.elements.length} interactive element(s).`;
         if (snap.captcha_detected) {
           summary += `\n\n> Paused: ${snap.captcha_reason || "CAPTCHA/verification detected."}`;
@@ -479,6 +490,16 @@ export function ChatView({
       } else if (intent.kind === "nav_history") {
         const res = await warkamApi.browserAction({ action: intent.action });
         summary = `${res.summary} → **${res.state.title || res.state.url}**.`;
+      } else if (intent.kind === "read_page") {
+        const st = await warkamApi.browserState();
+        const s = st.state;
+        const excerpt = (s.text_excerpt || "").trim().slice(0, 700);
+        summary = `**${s.title || s.url}** (\`${s.url}\` · scroll ${Math.round(s.scroll_y)}/${Math.round(s.scroll_height)}px · ${s.elements.length} refs)\n\n${excerpt || "No readable text extracted yet."}`;
+      } else if (intent.kind === "fullscreen") {
+        setBrowserFsSignal((prev) => ({ seq: (prev?.seq ?? 0) + 1, enabled: intent.enabled }));
+        summary = intent.enabled
+          ? "Expanded the built-in browser to **fullscreen**."
+          : "Exited browser fullscreen back to side-by-side mode.";
       } else if (intent.kind === "stop") {
         await warkamApi.browserStop();
         setBrowserPanelOpen(false);
@@ -1786,18 +1807,27 @@ export function ChatView({
         )}
         <div className={`mx-auto ${widthClass}`}>
           {browserPanelOpen && (
-            <div className="mb-1.5 flex items-center justify-between px-1 text-[11px] text-muted">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted">
               <span className="inline-flex items-center gap-1.5 text-accent">
                 <Globe className="h-3 w-3" />
                 Side-by-side browser active — type or speak commands below
               </span>
-              <button
-                type="button"
-                onClick={() => setBrowserPanelOpen(false)}
-                className="hover:text-text"
-              >
-                Hide panel
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveView("settings")}
+                  className="hover:text-text"
+                >
+                  Voice: {voiceSettings.language}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBrowserPanelOpen(false)}
+                  className="hover:text-text"
+                >
+                  Hide panel
+                </button>
+              </div>
             </div>
           )}
           {composerEl}
@@ -1822,6 +1852,7 @@ export function ChatView({
         <div className="min-h-[360px] min-w-0 lg:min-h-0">
           <BrowserSidePanel
             syncTick={browserSyncTick}
+            fullscreenSignal={browserFsSignal}
             onClose={() => setBrowserPanelOpen(false)}
           />
         </div>

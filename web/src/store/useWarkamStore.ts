@@ -7,8 +7,8 @@ import type {
   TaskOutcome,
   WorkspaceLayout,
 } from "@/types/contracts";
-import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from "@/lib/voice";
-import type { ChatBrowserIntent } from "@/lib/browserIntent";
+import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from "../lib/voice.ts";
+import type { ChatBrowserIntent } from "../lib/browserIntent.ts";
 
 // A draft lives only in memory. Keep keystrokes out of the persisted session store.
 const createDraft = () => createStore(() => ({ text: "" }));

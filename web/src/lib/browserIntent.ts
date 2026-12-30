@@ -3,6 +3,7 @@ export type ChatBrowserIntent =
       kind: "navigate";
       url: string;
       followUpSearch?: string;
+      followUpScroll?: "up" | "down" | "top" | "bottom";
       actionLabel: string;
     }
   | {
@@ -41,6 +42,15 @@ export type ChatBrowserIntent =
       actionLabel: string;
     }
   | {
+      kind: "read_page";
+      actionLabel: string;
+    }
+  | {
+      kind: "fullscreen";
+      enabled: boolean;
+      actionLabel: string;
+    }
+  | {
       kind: "stop";
       actionLabel: string;
     }
@@ -73,6 +83,14 @@ function extractSearchAfterSite(lower: string, raw: string): string | undefined 
     .trim();
   if (!cleaned || lower.startsWith("search youtube") && cleaned === "youtube") return undefined;
   return cleaned;
+}
+
+function extractFollowUpScroll(lower: string): "up" | "down" | "top" | "bottom" | undefined {
+  if (/\band\s+scroll\s+(?:to\s+)?(?:the\s+)?bottom\b/.test(lower)) return "bottom";
+  if (/\band\s+scroll\s+(?:to\s+)?(?:the\s+)?top\b/.test(lower)) return "top";
+  if (/\band\s+scroll\s+up\b/.test(lower)) return "up";
+  if (/\band\s+scroll\s+down\b/.test(lower)) return "down";
+  return undefined;
 }
 
 export function parseChatBrowserIntent(
@@ -110,20 +128,24 @@ export function parseChatBrowserIntent(
     /\buse\s+(the\s+)?(inbuilt|built[- ]?in)\s+browser\b/.test(lower);
   if (hasLaunchVerb) {
     const explicitUrl = extractExplicitUrl(trimmed);
+    const followUpScroll = extractFollowUpScroll(lower);
     if (explicitUrl) {
-      const followUp = extractSearchAfterSite(lower, trimmed);
+      const followUp = followUpScroll ? undefined : extractSearchAfterSite(lower, trimmed);
       return {
         kind: "navigate",
         url: explicitUrl,
         followUpSearch: followUp,
+        followUpScroll,
         actionLabel: followUp
           ? `Open ${explicitUrl} and search "${followUp}"`
-          : `Open ${explicitUrl}`,
+          : followUpScroll
+            ? `Open ${explicitUrl} and scroll ${followUpScroll}`
+            : `Open ${explicitUrl}`,
       };
     }
     for (const site of KNOWN_SITES) {
       if (site.pattern.test(lower)) {
-        const followUp = extractSearchAfterSite(lower, trimmed);
+        const followUp = followUpScroll ? undefined : extractSearchAfterSite(lower, trimmed);
         const isYtSearch = site.label === "YouTube" && followUp;
         return {
           kind: "navigate",
@@ -131,11 +153,14 @@ export function parseChatBrowserIntent(
             ? `https://www.youtube.com/results?search_query=${encodeURIComponent(followUp)}`
             : site.url,
           followUpSearch: isYtSearch ? undefined : followUp,
+          followUpScroll,
           actionLabel: isYtSearch
             ? `Open YouTube & search "${followUp}"`
             : followUp
               ? `Open ${site.label} & search "${followUp}"`
-              : `Open ${site.label} (${site.url})`,
+              : followUpScroll
+                ? `Open ${site.label} & scroll ${followUpScroll}`
+                : `Open ${site.label} (${site.url})`,
         };
       }
     }
@@ -143,6 +168,16 @@ export function parseChatBrowserIntent(
 
   // Follow-up commands when side-by-side browser is open or running
   if (!browserOpenOrRunning) return null;
+
+  if (/\b(exit|leave|close)\s+fullscreen\b/.test(lower)) {
+    return { kind: "fullscreen", enabled: false, actionLabel: "Exit browser fullscreen" };
+  }
+  if (/\b(go|enter|open|make\s+it|toggle)\s+fullscreen\b|^fullscreen$/.test(lower)) {
+    return { kind: "fullscreen", enabled: true, actionLabel: "Open browser fullscreen" };
+  }
+  if (/\b(read|summarize|describe)\s+(this|the|current)\s+(page|screen|tab)\b/.test(lower)) {
+    return { kind: "read_page", actionLabel: "Read current browser page" };
+  }
 
   if (/\bscroll\s+(?:to\s+)?(?:the\s+)?top\b/.test(lower)) {
     return { kind: "scroll", direction: "top", actionLabel: "Scroll to top" };
