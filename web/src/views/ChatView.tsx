@@ -193,6 +193,15 @@ export function ChatView({
   const [splitPct, setSplitPct] = useState(52);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null);
+  const voiceSettingsRef = useRef(voiceSettings);
+  useEffect(() => {
+    voiceSettingsRef.current = voiceSettings;
+  }, [voiceSettings]);
+  useEffect(() => {
+    stopSpeaking();
+    setSpeakingTurnId(null);
+  }, [activeSessionId]);
+  useEffect(() => () => stopSpeaking(), []);
   const [browserSyncTick, setBrowserSyncTick] = useState(0);
   const [browserFsSignal, setBrowserFsSignal] = useState<{ seq: number; enabled: boolean } | null>(
     null
@@ -353,9 +362,10 @@ export function ChatView({
           task,proof,output_text:text,inference_provider:task.inference_config.selected_provider ?? "",
           inference_model:task.inference_config.selected_model ?? "",
         }});
-        if (voiceSettings.autoSpeak && voiceSettings.enabled) {
+        const vs = voiceSettingsRef.current;
+        if (vs.autoSpeak && vs.enabled) {
           setSpeakingTurnId(turnId);
-          speakText(text, voiceSettings, () => setSpeakingTurnId((c) => (c === turnId ? null : c)));
+          speakText(text, vs, () => setSpeakingTurnId((c) => (c === turnId ? null : c)));
         }
       }
       for (const key of ["tasks","status","audit","events","trace","task","user-profile","memory","knowledge","context-preview","automation"]) void qc.invalidateQueries({queryKey:[key]});

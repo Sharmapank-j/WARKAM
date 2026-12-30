@@ -12,6 +12,63 @@ pub struct CodeCheckReport {
     pub warnings: Vec<String>,
 }
 
+fn extract_get_element_ids(lower_code: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    let needle = "getelementbyid(";
+    let mut rest = lower_code;
+    while let Some(pos) = rest.find(needle) {
+        let after = rest[pos + needle.len()..].trim_start();
+        if let Some(qb) = after
+            .as_bytes()
+            .first()
+            .copied()
+            .filter(|b| *b == b'\'' || *b == b'"')
+        {
+            let q = qb as char;
+            let inner = &after[1..];
+            if let Some(end) = inner.find(q) {
+                let id = inner[..end].trim();
+                let valid = !id.is_empty()
+                    && id.len() <= 64
+                    && id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                if valid && !ids.iter().any(|x| x == id) {
+                    ids.push(id.to_string());
+                }
+            }
+        }
+        rest = &rest[pos + needle.len()..];
+    }
+    ids
+}
+
+fn extract_timer_handles(lower_code: &str) -> Vec<String> {
+    let mut handles = Vec::new();
+    for needle in ["clearinterval(", "cleartimeout("] {
+        let mut rest = lower_code;
+        while let Some(pos) = rest.find(needle) {
+            let after = &rest[pos + needle.len()..];
+            if let Some(end) = after.find(')') {
+                let ident = after[..end].trim();
+                let valid_ident = !ident.is_empty()
+                    && ident
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+                    && ident
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$');
+                if valid_ident && !handles.iter().any(|h| h == ident) {
+                    handles.push(ident.to_string());
+                }
+            }
+            rest = &rest[pos + needle.len()..];
+        }
+    }
+    handles
+}
+
 fn has_repetition_loop(text: &str) -> bool {
     let mut prev_line = "";
     let mut same_line_run = 1usize;
@@ -151,6 +208,41 @@ pub fn inspect_generated_output(text: &str, is_code_task: bool) -> CodeCheckRepo
             if lower_code.contains("src=\"http") || lower_code.contains("href=\"https://cdn") {
                 warnings.push("HTML references external http(s) assets or CDNs.".into());
             }
+            if lower_code.contains("<script") {
+                if lower_code.contains("alert(")
+                    || lower_code.contains("confirm(")
+                    || lower_code.contains("prompt(")
+                {
+                    warnings.push(
+                        "HTML <script> calls alert/confirm/prompt (blocked inside sandboxed iframe previews without allow-modals); render inline DOM status instead."
+                            .into(),
+                    );
+                }
+                for handle in extract_timer_handles(&lower_code) {
+                    let declared = lower_code.contains(&format!("let {handle}"))
+                        || lower_code.contains(&format!("const {handle}"))
+                        || lower_code.contains(&format!("var {handle}"));
+                    if !declared {
+                        warnings.push(format!(
+                            "HTML <script> uses timer handle '{handle}' without declaring it (let/const/var), which throws ReferenceError at runtime."
+                        ));
+                    }
+                }
+                if lower_code.contains("<body")
+                    && !lower_code.contains("innerhtml")
+                    && !lower_code.contains("createelement(")
+                {
+                    for dom_id in extract_get_element_ids(&lower_code) {
+                        let has_double = lower_code.contains(&format!("id=\"{dom_id}\""));
+                        let has_single = lower_code.contains(&format!("id='{dom_id}'"));
+                        if !has_double && !has_single {
+                            warnings.push(format!(
+                                "HTML <script> calls getElementById('{dom_id}'), but no element with id=\"{dom_id}\" was found in the document."
+                            ));
+                        }
+                    }
+                }
+            }
         } else if lang == "svg" && lower_code.contains("<svg") && !lower_code.contains("</svg>") {
             warnings.push("SVG block is missing closing </svg> tag.".into());
         } else if lang == "python" || lang == "py" {
@@ -176,6 +268,12 @@ pub fn inspect_generated_output(text: &str, is_code_task: bool) -> CodeCheckRepo
             }
             if lower_code.contains("# todo") || lower_code.contains("logic here") {
                 warnings.push("Python block contains unimplemented placeholder comments.".into());
+            }
+            if lower_code.contains("add_subparsers(") && lower_code.contains("hasattr(args,") {
+                warnings.push("Python argparse subparser dest is initialized to None; hasattr(args, ...) is always True (check `if not args.mode:` instead).".into());
+            }
+            if lower_code.contains("globals()[f") || lower_code.contains("globals()[ f") {
+                warnings.push("Python block uses dynamic globals()[f'…'] dispatch; prefer an explicit dict mapping mode strings to functions to prevent KeyError.".into());
             }
         }
     }
@@ -231,5 +329,37 @@ mod tests {
         let rep = inspect_generated_output(buggy, true);
         assert!(!rep.ok);
         assert!(rep.warnings.len() >= 4);
+    }
+
+    #[test]
+    fn catches_live_undeclared_js_timer_and_python_subparser_bugs() {
+        let html = "```html\n<html><body><script>function start(){ clearInterval(intervalId); intervalId = setInterval(()=>{},1000); alert('done'); }</script></body></html>\n```";
+        let hrep = inspect_generated_output(html, true);
+        assert!(!hrep.ok);
+        assert!(hrep.warnings.iter().any(|w| w.contains("intervalid")));
+        assert!(hrep
+            .warnings
+            .iter()
+            .any(|w| w.contains("alert/confirm/prompt")));
+
+        let py = "```python\nimport argparse\np = argparse.ArgumentParser()\np.add_subparsers(dest='mode')\nargs = p.parse_args()\nif not hasattr(args, 'mode'): pass\nfn = globals()[f'{args.mode}_fn']\n```";
+        let prep = inspect_generated_output(py, true);
+        assert!(!prep.ok);
+        assert!(prep.warnings.iter().any(|w| w.contains("hasattr(args,")));
+        assert!(prep.warnings.iter().any(|w| w.contains("globals()[f")));
+    }
+
+    #[test]
+    fn catches_missing_get_element_by_id_target() {
+        let broken = "```html\n<html><body><button id=\"startBtn\">Go</button><script>document.getElementById('start-btn').onclick = () => {};</script></body></html>\n```";
+        let rep = inspect_generated_output(broken, true);
+        assert!(!rep.ok);
+        assert!(rep
+            .warnings
+            .iter()
+            .any(|w| w.contains("getElementById('start-btn')")));
+
+        let ok = "```html\n<html><body><button id=\"startBtn\">Go</button><script>document.getElementById('startBtn').onclick = () => {};</script></body></html>\n```";
+        assert!(inspect_generated_output(ok, true).ok);
     }
 }

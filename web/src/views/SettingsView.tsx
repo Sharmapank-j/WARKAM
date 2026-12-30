@@ -3,9 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Download, Mic, Pencil, Plus, RotateCcw, Trash2, Upload, UserRound, Volume2, X } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import {
+  DEFAULT_VOICE_SETTINGS,
   isSttSupported,
   isTtsSupported,
   listSpeechVoices,
+  pauseSpeaking,
+  resumeSpeaking,
   speakText,
   stopSpeaking,
   VOICE_LANGUAGES,
@@ -115,6 +118,8 @@ export function SettingsView() {
   const [instructionsDraft, setInstructionsDraft] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [speechVoices, setSpeechVoices] = useState<SpeechSynthesisVoice[]>(() => listSpeechVoices());
+  const [ttsState, setTtsState] = useState<"idle" | "speaking" | "paused">("idle");
+  const [ttsError, setTtsError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -122,7 +127,10 @@ export function SettingsView() {
     const sync = () => setSpeechVoices(listSpeechVoices());
     sync();
     window.speechSynthesis.addEventListener?.("voiceschanged", sync);
-    return () => window.speechSynthesis.removeEventListener?.("voiceschanged", sync);
+    return () => {
+      window.speechSynthesis.removeEventListener?.("voiceschanged", sync);
+      stopSpeaking();
+    };
   }, []);
 
   const userProfileQuery = useQuery({
@@ -1091,6 +1099,7 @@ export function SettingsView() {
               </span>
               <input
                 type="range"
+                aria-label="Speech rate"
                 min="0.7"
                 max="1.8"
                 step="0.1"
@@ -1106,6 +1115,7 @@ export function SettingsView() {
               </span>
               <input
                 type="range"
+                aria-label="Speech pitch"
                 min="0.7"
                 max="1.4"
                 step="0.1"
@@ -1121,6 +1131,7 @@ export function SettingsView() {
               </span>
               <input
                 type="range"
+                aria-label="Speech volume"
                 min="0"
                 max="1"
                 step="0.05"
@@ -1137,18 +1148,77 @@ export function SettingsView() {
               variant="secondary"
               disabled={!isTtsSupported() || !voiceSettings.enabled}
               onClick={() => {
-                speakText(
+                setTtsError(null);
+                const ok = speakText(
                   "WARKAM free local voice is ready. You can dictate browser commands in Chat.",
-                  voiceSettings
+                  voiceSettings,
+                  () => setTtsState("idle"),
+                  () => setTtsState("speaking"),
+                  (reason) => {
+                    setTtsState("idle");
+                    setTtsError(`Browser speech synthesis reported: ${reason}`);
+                  }
                 );
+                if (ok) setTtsState("speaking");
               }}
             >
               <Volume2 className="h-3.5 w-3.5" /> Test Voice
             </Button>
-            <Button size="sm" variant="ghost" onClick={stopSpeaking}>
+            {ttsState === "speaking" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  if (pauseSpeaking()) setTtsState("paused");
+                }}
+              >
+                Pause
+              </Button>
+            )}
+            {ttsState === "paused" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  if (resumeSpeaking()) setTtsState("speaking");
+                }}
+              >
+                Resume
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                stopSpeaking();
+                setTtsState("idle");
+                setTtsError(null);
+              }}
+            >
               Stop Audio
             </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                stopSpeaking();
+                setTtsState("idle");
+                setTtsError(null);
+                updateVoiceSettings(DEFAULT_VOICE_SETTINGS);
+                flash("Reset voice settings to defaults");
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Reset Voice Defaults
+            </Button>
+            <Badge variant={ttsState === "idle" ? "outline" : "accent"} className="ml-auto capitalize">
+              Audio: {ttsState}
+            </Badge>
           </div>
+          {ttsError && (
+            <div role="alert" className="rounded-control border border-warn/40 bg-warn/10 px-3 py-2 text-[11px] text-warn">
+              {ttsError}
+            </div>
+          )}
         </CardContent>
       </Card>
 
