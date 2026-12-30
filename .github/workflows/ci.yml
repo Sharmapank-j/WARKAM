@@ -17,6 +17,35 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  minimum-rust:
+    name: Build all crates on the advertised minimum Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read workspace rust-version
+        id: minimum
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import re, tomllib
+          from pathlib import Path
+          minimum = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["rust-version"]
+          if not re.fullmatch(r"1\.\d+", minimum):
+              raise ValueError("Expected major.minor Rust version")
+          if tomllib.loads(Path("clippy.toml").read_text())["msrv"] != minimum:
+              raise ValueError("clippy.toml must match workspace rust-version")
+          print(f"version={minimum}.0")
+          PYTHON
+
+      - name: Install minimum Rust
+        uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7
+        with:
+          toolchain: ${{ steps.minimum.outputs.version }}
+
+      - name: Build with the committed dependency versions
+        run: cargo build --workspace --locked
+
   fmt-clippy-test:
     name: Format, Clippy & Tests (Ubuntu)
     runs-on: ubuntu-latest

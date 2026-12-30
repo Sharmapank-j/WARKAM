@@ -15,7 +15,7 @@
   <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/docs.yml"><img alt="Docs" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/docs.yml/badge.svg" /></a>
   <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/release.yml"><img alt="Release" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/release.yml/badge.svg" /></a>
   <img alt="Version" src="https://img.shields.io/badge/version-v0.2.0--beta.3-A5BAFF?style=flat" />
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.82%2B-orange?style=flat" />
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.88%2B-orange?style=flat" />
   <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-73CBA0?style=flat" />
 </p>
 
@@ -88,7 +88,7 @@ sha256sum -c SHA256SUMS.txt
 
 ## Quick Start (Build from Source)
 
-**Requirements:** Rust `1.82+` (`Cargo.lock` committed) and Node.js `22+` (optional, for the primary `web/` UI; legacy embedded `frontend/` serves automatically if `web/dist/` is absent).
+**Requirements:** Rust `1.88+` (`Cargo.lock` committed) and Node.js `22+` (optional, for the primary `web/` UI; legacy embedded `frontend/` serves automatically if `web/dist/` is absent).
 
 ```powershell
 # 1. Build the React/TS workspace UI
