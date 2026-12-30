@@ -239,10 +239,38 @@ def check_chat(url):
                 wait("""const f = document.querySelector('.wk-live-preview iframe');
                     return f && f.offsetWidth === 390 && document.documentElement.scrollWidth <= innerWidth""")
                 Path(f"ci-artifacts/preview-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                frame = wd("/element", {"using": "css selector", "value": ".wk-live-preview iframe"})
+                wd("/frame", {"id": frame})
+                try:
+                    wait("""const b = document.querySelector('#add');
+                        if (!b) return false; b.click(); return document.querySelector('#count').textContent === '1'""")
+                finally:
+                    wd("/frame", {"id": None})
+                wait("""return document.querySelector('.wk-preview-log')?.innerText.includes('count 1')""")
                 button("Stop JS")
                 wait("""const f = document.querySelector('.wk-live-preview iframe');
                     return f && !f.sandbox.length && !document.querySelector('.wk-preview-log')""")
                 print(f"PASS {width}px streaming preview, explicit execution, console, phone layout and stop")
+                wait("""const b = document.querySelector('button[aria-label="Open in Studio editor"]');
+                    if (!b) return false; b.click(); return true""")
+                wait("""const f = document.querySelector('.wk-live-preview.is-studio iframe');
+                    return f && f.srcdoc.includes('Sandbox demo') && !f.sandbox.length &&
+                        document.querySelector('.monaco-editor')""")
+                button("Check Code")
+                wait("""return document.querySelector("main").innerText.includes("No static warnings")""")
+                button("Run JS")
+                wait("""return document.querySelector('.wk-preview-log')?.innerText.includes('preview-ready')""")
+                wait("""const s = document.querySelector('select[aria-label="Load starter template"]');
+                    if (!s) return false; s.value = 'landing';
+                    s.dispatchEvent(new Event('change', {bubbles:true})); return true""")
+                wait("""const f = document.querySelector('.wk-live-preview.is-studio iframe');
+                    return f && f.srcdoc.includes('PulseFlow') && !f.sandbox.length &&
+                      !document.querySelector('.wk-preview-log') && !document.querySelector("main").innerText.includes("No static warnings")""")
+                Path(f"ci-artifacts/studio-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                button("Review code")
+                wait("""return document.querySelector('textarea[aria-label="Objective composer"]')?.value.startsWith('Review this code')
+                    && document.querySelector('button[aria-label="Remove index.html"]')""")
+                print(f"PASS {width}px interactive counter, Studio transfer, revoked script approval and unsent review draft")
                 new_chat()
                 if width > 1000:
                     open_view("History")

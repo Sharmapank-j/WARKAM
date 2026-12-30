@@ -1,6 +1,7 @@
 import { LivePreview } from "@/components/shared/LivePreview";
 import { previewKind } from "@/lib/livePreview";
 import { useEffect, useState } from "react";
+import { useStore } from "zustand";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Download, Image as ImageIcon, ShieldCheck, Trash2 } from "lucide-react";
 import { warkamApi } from "@/lib/api";
@@ -154,7 +155,26 @@ export function StudioView() {
     studioMarkdown,
     setStudioMarkdown,
     pythonSyntaxCheck,
+    draft,
+    addAttachment,
+    attachments,
+    setActiveView,
   } = useWarkamStore();
+
+  const hasDraft = useStore(draft, state => !!state.text.trim());
+  const blocked = hasDraft || attachments.length ? "Finish or clear your chat draft first." :
+    !studioCode.trim() ? "Add code to the editor first." :
+    studioCode.length > 6000 ? "Use a snippet of up to 6,000 characters for chat." : "";
+  const prepareDraft = (request: string) => {
+    if (blocked) return;
+    const name = downloadFilenameForLang(studioLanguage, studioCode);
+    addAttachment({
+      id: "studio-" + Date.now(), kind: "text", name, size: new Blob([studioCode]).size,
+      textContent: studioCode, detail: "Studio snapshot",
+    });
+    draft.setState({text: request});
+    setActiveView("chat");
+  };
 
   const [cells, setCells] = useState<string[][]>([
     ["Component", "Power (mW)", "Status"],
@@ -203,13 +223,13 @@ export function StudioView() {
   });
   const [previewMode, setPreviewMode] = useState<"edit" | "split" | "preview">("split");
   const codeCheckMut = useMutation({
-    mutationFn: () =>
-      warkamApi.checkCode({
-        code: studioCode,
-        language: studioLanguage === "xml" && /<svg[\s>]/i.test(studioCode) ? "svg" : studioLanguage,
-        python_ast: pythonSyntaxCheck && studioLanguage === "python",
-      }),
+    mutationFn: (input: {code: string; language: string; python_ast: boolean}) =>
+      warkamApi.checkCode(input),
   });
+  const checkLanguage = studioLanguage === "xml" && /<svg[\s>]/i.test(studioCode) ? "svg" : studioLanguage;
+  const checkAst = pythonSyntaxCheck && studioLanguage === "python";
+  const checked = codeCheckMut.variables;
+  const currentCheck = checked?.code === studioCode && checked.language === checkLanguage && checked.python_ast === checkAst;
   const canPreviewCode = !!previewKind(studioLanguage, studioCode);
   const layout = canPreviewCode ? previewMode : "edit";
 
@@ -272,7 +292,7 @@ export function StudioView() {
                   }}
                   className="h-7 text-xs"
                 >
-                  {["typescript", "javascript", "rust", "python", "json", "markdown", "html", "xml", "css"].map((l) => (
+                  {["typescript", "javascript", "rust", "python", "json", "markdown", "html", "xml", "css", "kotlin", "java", "go", "sql", "plaintext"].map((l) => (
                     <option key={l} value={l}>{l === "xml" ? "xml / svg" : l}</option>
                   ))}
                 </NativeSelect>
@@ -290,7 +310,7 @@ export function StudioView() {
                   size="sm"
                   variant="secondary"
                   disabled={codeCheckMut.isPending || !studioCode.trim()}
-                  onClick={() => codeCheckMut.mutate()}
+                  onClick={() => codeCheckMut.mutate({code: studioCode, language: checkLanguage, python_ast: checkAst})}
                   title="Run zero-execution static checks via WARKAM Observer (plus isolated Python AST parse when enabled in Settings)"
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
@@ -310,12 +330,23 @@ export function StudioView() {
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
-              {codeCheckMut.isError && (
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Prepare a coding request">
+                {[
+                  ["Review code", "Review this code. Rank concrete defects and explain how to reproduce each one."],
+                  ["Fix issues", "Fix this code. Preserve public behavior, explain the cause and provide a focused regression test."],
+                  ["Write tests", "Write tests for this code using the existing stack. Include expected results, edge cases and how to run them."],
+                ].map(([label, request]) =>
+                  <Button key={label} size="sm" variant="secondary" disabled={!!blocked}
+                    onClick={() => prepareDraft(request)}>{label}</Button>
+                )}
+                <span className="text-xs text-muted">{blocked || "Opens a chat draft with a copy of this code. Review before sending."}</span>
+              </div>
+              {currentCheck && codeCheckMut.isError && (
                 <div role="alert" className="rounded-control border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
                   Code check failed: {(codeCheckMut.error as Error).message}
                 </div>
               )}
-              {codeCheckMut.data && (
+              {currentCheck && codeCheckMut.data && (
                 <div
                   role="status"
                   className={`space-y-1.5 rounded-control border px-3 py-2 text-xs ${
@@ -332,7 +363,7 @@ export function StudioView() {
                     )}
                     <span>
                       {codeCheckMut.data.ok
-                        ? "Static check passed — zero issues detected"
+                        ? "No static warnings. Tests were not run."
                         : `Observer flagged ${codeCheckMut.data.warnings.length} issue(s)`}
                     </span>
                     <span className="ml-auto font-mono text-[10.5px] opacity-80">

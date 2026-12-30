@@ -240,7 +240,8 @@ pub fn inspect_requested_output(
     }
 
     if is_code_task && claims_test_run(text) {
-        warnings.push("Test execution claimed without a harness run. Label tests as suggested.".into());
+        warnings
+            .push("Test execution claimed without a harness run. Label tests as suggested.".into());
     }
     for (index, (lang, code, _)) in blocks.iter().enumerate() {
         let lower_code = code.to_ascii_lowercase();
@@ -261,8 +262,8 @@ pub fn inspect_requested_output(
                 let body = body.trim();
                 if body.starts_with("// todo")
                     || body.starts_with("# todo")
-                    || body.starts_with("todo!(")
-                    || body.starts_with("unimplemented!(")
+                    || body.contains("todo!(")
+                    || body.contains("unimplemented!(")
                     || body.starts_with("raise notimplementederror")
                     || body == "..."
                     || body == "// rest of code"

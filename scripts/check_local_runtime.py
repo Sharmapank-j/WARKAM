@@ -67,9 +67,26 @@ class Fixture(BaseHTTPRequestHandler):
                     self.wfile.write(("%x\r\n" % len(part)).encode() + part + b"\r\n")
                 self.wfile.flush()
             if "preview-fixture" in prompt:
-                emit(chr(96)*3 + 'html\n<h1>Sandbox demo</h1>', False)
+                emit(chr(96)*3 + 'html\n' + """
+                    <style>
+                      body{padding:24px;background:#f0f4ff;color:#112743}
+                      main{margin:auto;max-width:420px;padding:22px;border-radius:20px;background:white}
+                      small{color:#516798}h1{font-size:26px;letter-spacing:-1px;margin:8px 0}
+                      button{background:#2957dc;color:white;border:0;padding:12px 22px;
+                             border-radius:12px;font-weight:bold}
+                    </style>
+                    <main><small>WARKAM / Studio</small><h1>Sandbox demo</h1>
+                    <p>Count <strong id="count">0</strong></p>
+                    <button id="add">Add one</button></main>""", False)
                 time.sleep(1.6)
-                emit('<script>console.log("preview-ready")</script>\n' + chr(96)*3, True)
+                emit("""<script>
+                  const count = document.querySelector('#count');
+                  document.querySelector('#add').onclick = () => {
+                    count.textContent = Number(count.textContent) + 1;
+                    console.log("count", count.textContent);
+                  };
+                  console.log("preview-ready");
+                </script>\n""" + chr(96)*3, True)
                 self.wfile.write(b"0\r\n\r\n")
                 return
             emit("Visible Δ" if images else "Visible Δ[en", False)

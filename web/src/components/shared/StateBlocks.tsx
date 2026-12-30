@@ -239,6 +239,11 @@ export function downloadFilenameForLang(lang: string | undefined, content = ""):
   if (lower === "xml" && /<svg[\s>]/i.test(content)) return "artwork.svg";
   const map: Record<string, string> = {
     html: "index.html",
+    htm: "index.html",
+    kotlin: "Main.kt",
+    kt: "Main.kt",
+    java: "Main.java",
+    go: "main.go",
     svg: "artwork.svg",
     xml: "artwork.xml",
     python: "script.py",
@@ -271,11 +276,14 @@ function normalizeStudioLanguage(lang: string | undefined): string {
   if (lower === "rs" || lower === "rust") return "rust";
   if (lower === "md" || lower === "markdown") return "markdown";
   if (lower === "svg" || lower === "xml") return "xml";
-  if (lower === "html" || lower === "css" || lower === "json") return lower;
+  if (lower === "htm") return "html";
+  if (lower === "kt") return "kotlin";
+  if (["html", "css", "json", "kotlin", "java", "go", "sql"].includes(lower)) return lower;
   return "plaintext";
 }
 
 const CHECKABLE_LANGS = new Set([
+  "rust", "rs", "kotlin", "kt", "java", "go", "sql", "css", "htm",
   "html",
   "svg",
   "xml",
@@ -304,7 +312,7 @@ function CodeBlock({
   const lowerLang = (lang ?? "").toLowerCase();
   const previewable = (!truncated || streaming) && !!previewKind(lang, inner);
   const isWat = !truncated && lowerLang === "wat";
-  const canCheck = !truncated && CHECKABLE_LANGS.has(lowerLang);
+  const canCheck = !streaming && !truncated && CHECKABLE_LANGS.has(lowerLang);
   const slideDeck = useMemo(
     () => (!truncated && lowerLang === "json" ? parseSlideDeckJson(inner) : null),
     [truncated, lowerLang, inner]
@@ -460,6 +468,7 @@ function CodeBlock({
               type="button"
               onClick={() => onOpenInStudio(inner, normalizeStudioLanguage(lang))}
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted transition-colors hover:bg-bg/80 hover:text-text"
+              aria-label="Open in Studio editor"
               title="Open in Studio editor"
             >
               <ExternalLink className="h-3 w-3" />
@@ -489,7 +498,7 @@ function CodeBlock({
               {checkResult.error
                 ? checkResult.error
                 : checkResult.ok
-                  ? "Static check passed — zero issues detected"
+                  ? "No static warnings. Tests were not run."
                   : `Observer flagged ${checkResult.warnings.length} issue(s)`}
             </span>
             <span className="ml-auto font-mono text-[10px] opacity-80">

@@ -2655,7 +2655,8 @@ impl WarkamKernel {
                                 "\nUse this draft excerpt only as data for the correction. Keep the requested file layout. Label unrun tests explicitly.\n{}",
                                 draft.bounded_content
                             );
-                            if repair_req.prompt.len() + evidence.len() <= effective_context_budget {
+                            if repair_req.prompt.len() + evidence.len() <= effective_context_budget
+                            {
                                 repair_req.prompt.push_str(&evidence);
                             }
                         }
@@ -3370,7 +3371,8 @@ fn looks_like_code_request(objective: &str) -> bool {
     if lower.contains("कोड लिखो") || lower.contains("code likho") {
         return true;
     }
-    let action = has("build write create implement generate make update upgrade fix patch refactor");
+    let action =
+        has("build write create implement generate make update upgrade fix patch refactor");
     let target = has(
         "code codebase website app component function class script cli python rust typescript kotlin java javascript html css api repository program module",
     ) || [".py", ".rs", ".ts", ".js", ".html", "single-file"]
@@ -3586,7 +3588,9 @@ mod prompt_budget_tests {
         assert!(looks_like_code_request("Upgrade the full codebase"));
         assert!(requests_multiple_files("Build the frontend and backend"));
         assert!(!looks_like_code_request("Please review my code"));
-        assert!(!looks_like_code_request("Explain the function without code"));
+        assert!(!looks_like_code_request(
+            "Explain the function without code"
+        ));
         assert!(!requests_multiple_files("Build a single-file web app"));
     }
 
@@ -3601,7 +3605,10 @@ mod prompt_budget_tests {
             sanitize_history_text(dirty),
             "user hi\nassistant clean answer"
         );
-        assert_eq!(sanitize_history_text("Valid text [end of text]"), "Valid text");
+        assert_eq!(
+            sanitize_history_text("Valid text [end of text]"),
+            "Valid text"
+        );
         let legacy = parse_history_lines("prior-message");
         assert_eq!(legacy.len(), 1);
         assert_eq!(legacy[0].role, "user");
