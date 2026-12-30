@@ -141,7 +141,7 @@ export function BrowserSidePanel({
         resultIndex: number;
         results: ArrayLike<{ 0: { transcript: string } }>;
       }) => void) | null;
-      onerror: (() => void) | null;
+      onerror: ((ev: { error?: string }) => void) | null;
       onend: (() => void) | null;
       start: () => void;
       abort: () => void;
@@ -149,6 +149,7 @@ export function BrowserSidePanel({
     rec.lang = voiceSettings.language || "en-US";
     rec.continuous = false;
     rec.interimResults = false;
+    setError(null);
     setListening(true);
     rec.onresult = (ev) => {
       const idx = ev.resultIndex ?? ev.results.length - 1;
@@ -166,12 +167,18 @@ export function BrowserSidePanel({
         setListening(false);
       }
     };
-    rec.onerror = done;
+    rec.onerror = (ev) => {
+      if (ev?.error && ev.error !== "no-speech" && ev.error !== "aborted") {
+        setError(`Fullscreen voice error: ${ev.error}`);
+      }
+      done();
+    };
     rec.onend = done;
     recRef.current = rec;
     try {
       rec.start();
-    } catch {
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start fullscreen microphone.");
       done();
     }
   };
@@ -578,11 +585,17 @@ export function BrowserSidePanel({
                 variant={listening ? "default" : "secondary"}
                 className="h-8 w-8 shrink-0"
                 aria-label="Voice command in fullscreen"
+                aria-pressed={listening}
                 title={`Voice command (${voiceSettings.language})`}
                 onClick={toggleFullscreenVoice}
               >
                 <Mic className={`h-3.5 w-3.5 ${listening ? "animate-pulse" : ""}`} />
               </Button>
+            )}
+            {listening && (
+              <Badge variant="accent" className="shrink-0 text-[10px]">
+                Listening…
+              </Badge>
             )}
             <Input
               value={cmdDraft}

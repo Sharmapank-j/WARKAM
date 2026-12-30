@@ -227,14 +227,16 @@ function renderInlineMarkdown(text: string) {
 export function buildSafePreviewDoc(
   lang: string,
   code: string,
-  interactive = false
+  interactive = false,
+  compactSvg = true
 ): string {
   const csp = interactive
     ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;">`
     : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';">`;
   const lower = lang.toLowerCase();
   if (lower === "svg" || (lower === "xml" && /<svg[\s>]/i.test(code))) {
-    return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>html,body{margin:0;padding:8px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#101114;color:#ECEDF0;overflow:hidden;}svg{max-width:100%;max-height:240px;height:auto;display:block;}</style></head><body>${code}</body></html>`;
+    const maxH = compactSvg ? "240px" : "92vh";
+    return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>html,body{margin:0;padding:12px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#101114;color:#ECEDF0;overflow:hidden;}svg{max-width:100%;max-height:${maxH};height:auto;display:block;}</style></head><body>${code}</body></html>`;
   }
   // If the snippet is already a full HTML document, inject our CSP cleanly instead of nesting <html>.
   if (lower === "html" && /<(?:!doctype\s+html|html[\s>])/i.test(code)) {
@@ -253,8 +255,9 @@ export function buildSafePreviewDoc(
   return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#101114;}</style></head><body>${code}</body></html>`;
 }
 
-function downloadFilenameForLang(lang: string | undefined): string {
+export function downloadFilenameForLang(lang: string | undefined, content = ""): string {
   const lower = (lang ?? "").toLowerCase();
+  if (lower === "xml" && /<svg[\s>]/i.test(content)) return "artwork.svg";
   const map: Record<string, string> = {
     html: "index.html",
     svg: "artwork.svg",
