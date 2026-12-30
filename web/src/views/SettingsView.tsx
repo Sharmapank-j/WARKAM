@@ -1,7 +1,18 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Download, Pencil, Plus, RotateCcw, Trash2, Upload, UserRound, X } from "lucide-react";
+import { Check, Download, Mic, Pencil, Plus, RotateCcw, Trash2, Upload, UserRound, Volume2, X } from "lucide-react";
 import { warkamApi } from "@/lib/api";
+import {
+  DEFAULT_VOICE_SETTINGS,
+  isSttSupported,
+  isTtsSupported,
+  listSpeechVoices,
+  pauseSpeaking,
+  resumeSpeaking,
+  speakText,
+  stopSpeaking,
+  VOICE_LANGUAGES,
+} from "@/lib/voice";
 import { NAV_ITEMS } from "@/lib/navigation";
 import {
   useWarkamStore,
@@ -68,6 +79,8 @@ export function SettingsView() {
     setReduceMotion,
     pythonSyntaxCheck,
     setPythonSyntaxCheck,
+    voiceSettings,
+    updateVoiceSettings,
     customStarters,
     addStarter,
     removeStarter,
@@ -104,7 +117,21 @@ export function SettingsView() {
   const [styleDraft, setStyleDraft] = useState<string | null>(null);
   const [instructionsDraft, setInstructionsDraft] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [speechVoices, setSpeechVoices] = useState<SpeechSynthesisVoice[]>(() => listSpeechVoices());
+  const [ttsState, setTtsState] = useState<"idle" | "speaking" | "paused">("idle");
+  const [ttsError, setTtsError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isTtsSupported()) return;
+    const sync = () => setSpeechVoices(listSpeechVoices());
+    sync();
+    window.speechSynthesis.addEventListener?.("voiceschanged", sync);
+    return () => {
+      window.speechSynthesis.removeEventListener?.("voiceschanged", sync);
+      stopSpeaking();
+    };
+  }, []);
 
   const userProfileQuery = useQuery({
     queryKey: ["user-profile"],
@@ -948,6 +975,248 @@ export function SettingsView() {
                   <Plus className="h-3.5 w-3.5" /> Add
                 </Button>
               </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <Mic className="h-4 w-4 text-accent" />
+            <CardTitle>Voice &amp; Speech (Free Browser API)</CardTitle>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Badge variant={isSttSupported() ? "verified" : "outline"}>
+              STT: {isSttSupported() ? "Ready" : "Unavailable"}
+            </Badge>
+            <Badge variant={isTtsSupported() ? "verified" : "outline"}>
+              TTS: {isTtsSupported() ? "Ready" : "Unavailable"}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4 text-xs">
+          <p className="text-muted">
+            Zero paid APIs or cloud keys. Read-aloud uses local browser{" "}
+            <code className="font-mono">speechSynthesis</code>; dictation uses the browser&apos;s
+            built-in <code className="font-mono">SpeechRecognition</code> engine (may route audio
+            through your browser/OS speech service).
+          </p>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex items-center justify-between rounded-control border border-border bg-bg px-3 py-2">
+              <span className="font-medium text-text">Enable Voice Controls</span>
+              <Switch
+                checked={voiceSettings.enabled}
+                onCheckedChange={(v) => updateVoiceSettings({ enabled: v })}
+                aria-label="Enable voice controls"
+              />
+            </label>
+            <label className="flex items-center justify-between rounded-control border border-border bg-bg px-3 py-2">
+              <span className="font-medium text-text">Auto-speak Replies (Local TTS)</span>
+              <Switch
+                checked={voiceSettings.autoSpeak}
+                onCheckedChange={(v) => updateVoiceSettings({ autoSpeak: v })}
+                aria-label="Auto-speak replies"
+              />
+            </label>
+            <label className="flex items-center justify-between rounded-control border border-border bg-bg px-3 py-2">
+              <span className="font-medium text-text">Continuous Listening</span>
+              <Switch
+                checked={voiceSettings.continuous}
+                onCheckedChange={(v) => updateVoiceSettings({ continuous: v })}
+                aria-label="Continuous voice listening"
+              />
+            </label>
+            <label className="flex items-center justify-between rounded-control border border-border bg-bg px-3 py-2">
+              <span className="font-medium text-text">Auto-send Voice Commands</span>
+              <Switch
+                checked={voiceSettings.autoSend}
+                onCheckedChange={(v) => updateVoiceSettings({ autoSend: v })}
+                aria-label="Auto-send voice commands"
+              />
+            </label>
+            <label className="flex items-center justify-between rounded-control border border-border bg-bg px-3 py-2 sm:col-span-2">
+              <span className="font-medium text-text">Skip One-Time Dictation Consent Prompt</span>
+              <Switch
+                checked={voiceSettings.consentGranted}
+                onCheckedChange={(v) => updateVoiceSettings({ consentGranted: v })}
+                aria-label="Voice dictation consent"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-muted">Language</label>
+              <NativeSelect
+                value={voiceSettings.language}
+                onChange={(e) => updateVoiceSettings({ language: e.target.value })}
+                aria-label="Voice language"
+                className="w-full"
+              >
+                {VOICE_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label} ({l.code})
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-muted">TTS Voice (Local OS)</label>
+              <NativeSelect
+                value={voiceSettings.voiceURI}
+                onChange={(e) => updateVoiceSettings({ voiceURI: e.target.value })}
+                aria-label="TTS voice"
+                className="w-full"
+              >
+                <option value="">System Default</option>
+                {speechVoices.map((v) => (
+                  <option key={v.voiceURI} value={v.voiceURI}>
+                    {v.name} ({v.lang})
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-muted">
+                Optional Wake Phrase (continuous)
+              </label>
+              <Input
+                value={voiceSettings.wakePhrase}
+                onChange={(e) => updateVoiceSettings({ wakePhrase: e.target.value })}
+                placeholder="e.g. hey warkam"
+                className="text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="space-y-1">
+              <span className="flex justify-between text-[11px] text-muted">
+                <span>Speech Rate</span>
+                <span className="font-mono">{voiceSettings.rate.toFixed(1)}×</span>
+              </span>
+              <input
+                type="range"
+                aria-label="Speech rate"
+                min="0.7"
+                max="1.8"
+                step="0.1"
+                value={voiceSettings.rate}
+                onChange={(e) => updateVoiceSettings({ rate: Number(e.target.value) })}
+                className="w-full accent-[var(--wk-accent)]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="flex justify-between text-[11px] text-muted">
+                <span>Pitch</span>
+                <span className="font-mono">{voiceSettings.pitch.toFixed(1)}</span>
+              </span>
+              <input
+                type="range"
+                aria-label="Speech pitch"
+                min="0.7"
+                max="1.4"
+                step="0.1"
+                value={voiceSettings.pitch}
+                onChange={(e) => updateVoiceSettings({ pitch: Number(e.target.value) })}
+                className="w-full accent-[var(--wk-accent)]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="flex justify-between text-[11px] text-muted">
+                <span>Volume</span>
+                <span className="font-mono">{Math.round(voiceSettings.volume * 100)}%</span>
+              </span>
+              <input
+                type="range"
+                aria-label="Speech volume"
+                min="0"
+                max="1"
+                step="0.05"
+                value={voiceSettings.volume}
+                onChange={(e) => updateVoiceSettings({ volume: Number(e.target.value) })}
+                className="w-full accent-[var(--wk-accent)]"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!isTtsSupported() || !voiceSettings.enabled}
+              onClick={() => {
+                setTtsError(null);
+                const ok = speakText(
+                  "WARKAM free local voice is ready. You can dictate browser commands in Chat.",
+                  voiceSettings,
+                  () => setTtsState("idle"),
+                  () => setTtsState("speaking"),
+                  (reason) => {
+                    setTtsState("idle");
+                    setTtsError(`Browser speech synthesis reported: ${reason}`);
+                  }
+                );
+                if (ok) setTtsState("speaking");
+              }}
+            >
+              <Volume2 className="h-3.5 w-3.5" /> Test Voice
+            </Button>
+            {ttsState === "speaking" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  if (pauseSpeaking()) setTtsState("paused");
+                }}
+              >
+                Pause
+              </Button>
+            )}
+            {ttsState === "paused" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  if (resumeSpeaking()) setTtsState("speaking");
+                }}
+              >
+                Resume
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                stopSpeaking();
+                setTtsState("idle");
+                setTtsError(null);
+              }}
+            >
+              Stop Audio
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                stopSpeaking();
+                setTtsState("idle");
+                setTtsError(null);
+                updateVoiceSettings(DEFAULT_VOICE_SETTINGS);
+                flash("Reset voice settings to defaults");
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Reset Voice Defaults
+            </Button>
+            <Badge variant={ttsState === "idle" ? "outline" : "accent"} className="ml-auto capitalize">
+              Audio: {ttsState}
+            </Badge>
+          </div>
+          {ttsError && (
+            <div role="alert" className="rounded-control border border-warn/40 bg-warn/10 px-3 py-2 text-[11px] text-warn">
+              {ttsError}
             </div>
           )}
         </CardContent>

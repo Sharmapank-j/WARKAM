@@ -336,6 +336,11 @@ pub fn build_router(projects: crate::projects::Projects) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)),
         )
         .route(
+            "/api/code/check",
+            post(crate::extensions::check_code)
+                .layer(axum::extract::DefaultBodyLimit::max(512 * 1024)),
+        )
+        .route(
             "/api/multimodal/ingest",
             post(crate::extensions::ingest_multimodal)
                 .layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024)),

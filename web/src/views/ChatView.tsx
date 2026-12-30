@@ -12,6 +12,7 @@ import {
   FlaskConical,
   FolderKanban,
   GitBranch,
+  Globe,
   Lightbulb,
   PencilLine,
   Code2,
@@ -24,9 +25,14 @@ import {
   Sparkles,
   Target,
   UserRound,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { warkamApi, ApiError } from "@/lib/api";
+import { parseChatBrowserIntent, type ChatBrowserIntent } from "@/lib/browserIntent";
+import { isTtsSupported, speakText, stopSpeaking } from "@/lib/voice";
+import { BrowserSidePanel } from "@/components/workspace/BrowserSidePanel";
 import { useWarkamStore, type ChatTurn } from "@/store/useWarkamStore";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -176,11 +182,30 @@ export function ChatView({
     savedSessions,
     setSelectedProjectId,
     assignSessionProject,
+    voiceSettings,
+    browserPanelOpen,
+    setBrowserPanelOpen,
+    browserSessionAllowed,
+    setBrowserSessionAllowed,
   } = useWarkamStore();
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
   const [splitPct, setSplitPct] = useState(52);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null);
+  const voiceSettingsRef = useRef(voiceSettings);
+  useEffect(() => {
+    voiceSettingsRef.current = voiceSettings;
+  }, [voiceSettings]);
+  useEffect(() => {
+    stopSpeaking();
+    setSpeakingTurnId(null);
+  }, [activeSessionId]);
+  useEffect(() => () => stopSpeaking(), []);
+  const [browserSyncTick, setBrowserSyncTick] = useState(0);
+  const [browserFsSignal, setBrowserFsSignal] = useState<{ seq: number; enabled: boolean } | null>(
+    null
+  );
   const [localRefreshBump, setLocalRefreshBump] = useState(0);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
   const draggingRef = useRef(false);
@@ -337,6 +362,11 @@ export function ChatView({
           task,proof,output_text:text,inference_provider:task.inference_config.selected_provider ?? "",
           inference_model:task.inference_config.selected_model ?? "",
         }});
+        const vs = voiceSettingsRef.current;
+        if (vs.autoSpeak && vs.enabled) {
+          setSpeakingTurnId(turnId);
+          speakText(text, vs, () => setSpeakingTurnId((c) => (c === turnId ? null : c)));
+        }
       }
       for (const key of ["tasks","status","audit","events","trace","task","user-profile","memory","knowledge","context-preview","automation"]) void qc.invalidateQueries({queryKey:[key]});
     }).catch((err:Error) => {
@@ -369,10 +399,200 @@ export function ChatView({
     },
   });
 
+  const executeBrowserIntent = async (
+    assistantId: string,
+    intent: ChatBrowserIntent,
+    commandText: string
+  ) => {
+    replaceTurn(assistantId, {
+      pending: true,
+      text: "",
+      browserApproval: { status: "approved", intent, commandText },
+    });
+    if (intent.kind !== "stop") {
+      setBrowserPanelOpen(true);
+    }
+    try {
+      let summary = "";
+      if (intent.kind === "navigate") {
+        let snap = await warkamApi.browserNavigate(intent.url);
+        summary = `Opened **${snap.title || snap.url}** (\`${snap.url}\`) in the built-in browser.`;
+        if (intent.followUpSearch) {
+          const searchEl = snap.elements.find(
+            (e) =>
+              (e.tag === "input" || e.tag === "textarea") &&
+              /search|query|find/i.test(`${e.text} ${e.placeholder ?? ""} ${e.role}`)
+          );
+          const targetInput =
+            searchEl ?? snap.elements.find((e) => e.tag === "input" || e.tag === "textarea");
+          if (targetInput) {
+            const res = await warkamApi.browserAction({
+              action: "type",
+              ref: targetInput.ref,
+              text: intent.followUpSearch,
+              submit: true,
+            });
+            snap = res.state;
+            summary += ` Searched **"${intent.followUpSearch}"** → **${snap.title || snap.url}**.`;
+          }
+        }
+        if (intent.followUpScroll) {
+          const res = await warkamApi.browserAction({
+            action: "scroll",
+            direction: intent.followUpScroll,
+          });
+          snap = res.state;
+          summary += ` Scrolled **${intent.followUpScroll}**.`;
+        }
+        summary += ` Scroll ${Math.round(snap.scroll_y)}/${Math.round(snap.scroll_height)}px · ${snap.elements.length} interactive element(s).`;
+        if (snap.captcha_detected) {
+          summary += `\n\n> Paused: ${snap.captcha_reason || "CAPTCHA/verification detected."}`;
+        }
+      } else if (intent.kind === "scroll") {
+        const res = await warkamApi.browserAction({
+          action: "scroll",
+          direction: intent.direction,
+        });
+        summary = `${res.summary} — now at ${Math.round(res.state.scroll_y)}/${Math.round(res.state.scroll_height)}px on **${res.state.title || res.state.url}**.`;
+      } else if (intent.kind === "search") {
+        const st = await warkamApi.browserState();
+        const searchEl =
+          st.state.elements.find(
+            (e) =>
+              (e.tag === "input" || e.tag === "textarea") &&
+              /search|query|find/i.test(`${e.text} ${e.placeholder ?? ""} ${e.role}`)
+          ) ?? st.state.elements.find((e) => e.tag === "input" || e.tag === "textarea");
+        if (!searchEl) {
+          throw new Error("No visible search input found on the current page.");
+        }
+        const res = await warkamApi.browserAction({
+          action: "type",
+          ref: searchEl.ref,
+          text: intent.query,
+          submit: true,
+        });
+        summary = `Searched **"${intent.query}"** using \`[${searchEl.ref}]\` → **${res.state.title || res.state.url}** (${Math.round(res.state.scroll_height)}px).`;
+      } else if (intent.kind === "click_ref") {
+        const res = await warkamApi.browserAction({ action: "click", ref: intent.ref });
+        summary = `${res.summary} → **${res.state.title || res.state.url}**.`;
+      } else if (intent.kind === "hover_ref") {
+        const res = await warkamApi.browserAction({ action: "hover", ref: intent.ref });
+        summary = `${res.summary} — cursor moved to (${Math.round(res.state.cursor_x ?? 0)}, ${Math.round(res.state.cursor_y ?? 0)}).`;
+      } else if (intent.kind === "click_text") {
+        const st = await warkamApi.browserState();
+        const needle = intent.text.toLowerCase();
+        const match = st.state.elements.find((e) =>
+          `${e.text} ${e.placeholder ?? ""}`.toLowerCase().includes(needle)
+        );
+        if (!match) {
+          const stepRes = await warkamApi.browserAgentStep({
+            goal: commandText,
+            provider: preferredProvider !== "auto" ? preferredProvider : undefined,
+          });
+          summary = `Agent step: ${stepRes.action_taken}${stepRes.reason ? ` (${stepRes.reason})` : ""}.`;
+        } else {
+          const res = await warkamApi.browserAction({ action: "click", ref: match.ref });
+          summary = `${res.summary} → **${res.state.title || res.state.url}**.`;
+        }
+      } else if (intent.kind === "key") {
+        const res = await warkamApi.browserAction({ action: "key", key: intent.key });
+        summary = `${res.summary} on **${res.state.title || res.state.url}**.`;
+      } else if (intent.kind === "nav_history") {
+        const res = await warkamApi.browserAction({ action: intent.action });
+        summary = `${res.summary} → **${res.state.title || res.state.url}**.`;
+      } else if (intent.kind === "read_page") {
+        const st = await warkamApi.browserState();
+        const s = st.state;
+        const excerpt = (s.text_excerpt || "").trim().slice(0, 700);
+        summary = `**${s.title || s.url}** (\`${s.url}\` · scroll ${Math.round(s.scroll_y)}/${Math.round(s.scroll_height)}px · ${s.elements.length} refs)\n\n${excerpt || "No readable text extracted yet."}`;
+      } else if (intent.kind === "fullscreen") {
+        setBrowserFsSignal((prev) => ({ seq: (prev?.seq ?? 0) + 1, enabled: intent.enabled }));
+        summary = intent.enabled
+          ? "Expanded the built-in browser to **fullscreen**."
+          : "Exited browser fullscreen back to side-by-side mode.";
+      } else if (intent.kind === "stop") {
+        await warkamApi.browserStop();
+        setBrowserPanelOpen(false);
+        setBrowserSessionAllowed(false);
+        summary = "Stopped the built-in browser session and cleared session browser permission.";
+      } else {
+        const stepRes = await warkamApi.browserAgentStep({
+          goal: intent.goal,
+          provider: preferredProvider !== "auto" ? preferredProvider : undefined,
+        });
+        summary = `${stepRes.action_taken}${stepRes.reason ? ` — ${stepRes.reason}` : ""}`;
+      }
+      setBrowserSyncTick((t) => t + 1);
+      replaceTurn(assistantId, {
+        pending: false,
+        text: summary,
+        browserApproval: { status: "approved", intent, commandText },
+      });
+      if (voiceSettings.autoSpeak && voiceSettings.enabled) {
+        setSpeakingTurnId(assistantId);
+        speakText(summary, voiceSettings, () =>
+          setSpeakingTurnId((c) => (c === assistantId ? null : c))
+        );
+      }
+    } catch (err) {
+      replaceTurn(assistantId, {
+        pending: false,
+        text: "",
+        error: err instanceof Error ? err.message : "Built-in browser action failed.",
+        browserApproval: { status: "approved", intent, commandText },
+      });
+    }
+  };
+
   const handleSubmit = (rawText: string) => {
     if (pending || !online || status?.emergency_stop_active) return;
     const attachMeta = attachments.map((a) => ({ name: a.name, size: a.size, kind: a.kind }));
     const images = attachments.flatMap(a => a.image ? [a.image.split(",")[1]] : []);
+
+    // Intercept built-in browser commands in normal Chat and ask permission before launching.
+    if (images.length === 0) {
+      const browserIntent = parseChatBrowserIntent(rawText, browserPanelOpen);
+      if (browserIntent) {
+        const userId = `u_${Date.now()}`;
+        const assistantId = `a_${Date.now()}`;
+        addTurn({
+          id: userId,
+          role: "user",
+          text: rawText,
+          createdAt: new Date().toISOString(),
+          meta: { depth: intelligenceDepth, provider: preferredProvider, outputFormat },
+        });
+        if (browserSessionAllowed || browserIntent.kind === "stop") {
+          addTurn({
+            id: assistantId,
+            role: "assistant",
+            text: "",
+            createdAt: new Date().toISOString(),
+            pending: true,
+            browserApproval: { status: "approved", intent: browserIntent, commandText: rawText },
+          });
+          void executeBrowserIntent(assistantId, browserIntent, rawText);
+        } else {
+          const promptCopy = `Would you like me to use WARKAM's built-in browser to **${browserIntent.actionLabel}**?\n\nOnce allowed, the browser stays open **side by side** with this chat so you can keep typing or speaking commands (like *"scroll down"*, *"search lo-fi music"*, or *"click [3]"*).`;
+          addTurn({
+            id: assistantId,
+            role: "assistant",
+            text: promptCopy,
+            createdAt: new Date().toISOString(),
+            browserApproval: { status: "pending", intent: browserIntent, commandText: rawText },
+          });
+          if (voiceSettings.autoSpeak && voiceSettings.enabled) {
+            setSpeakingTurnId(assistantId);
+            speakText(
+              `Would you like me to use the built-in browser to ${browserIntent.actionLabel}?`,
+              voiceSettings,
+              () => setSpeakingTurnId((c) => (c === assistantId ? null : c))
+            );
+          }
+        }
+        return;
+      }
+    }
     const attachContext = attachments.filter(a => !a.image)
       .map((a) =>
         a.textContent
@@ -1174,6 +1394,116 @@ export function ChatView({
                     </button>
                   )}
 
+                  {turn.browserApproval && (
+                    <div
+                      role="region"
+                      aria-label="Built-in browser permission request"
+                      className="rounded-xl border border-accent/40 bg-surface/85 p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2 font-medium text-text">
+                          <Globe className="h-4 w-4 shrink-0 text-accent" />
+                          <span className="truncate">{turn.browserApproval.intent.actionLabel}</span>
+                        </div>
+                        <Badge
+                          variant={
+                            turn.browserApproval.status === "approved"
+                              ? "verified"
+                              : turn.browserApproval.status === "denied"
+                                ? "outline"
+                                : "warn"
+                          }
+                        >
+                          {turn.browserApproval.status === "approved"
+                            ? "Allowed"
+                            : turn.browserApproval.status === "denied"
+                              ? "Denied"
+                              : "Awaiting Approval"}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-[11px] text-muted">
+                        Runs in an isolated ephemeral Chrome/Edge profile with zero access to your
+                        personal cookies or accounts. Stops automatically on CAPTCHAs.
+                      </p>
+                      {turn.browserApproval.status === "pending" && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            className="h-7 px-3 text-[11px]"
+                            onClick={() => {
+                              const ba = turn.browserApproval!;
+                              void executeBrowserIntent(turn.id, ba.intent, ba.commandText);
+                            }}
+                          >
+                            Allow &amp; Open Browser
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="h-7 px-3 text-[11px]"
+                            onClick={() => {
+                              const ba = turn.browserApproval!;
+                              setBrowserSessionAllowed(true);
+                              void executeBrowserIntent(turn.id, ba.intent, ba.commandText);
+                            }}
+                          >
+                            Allow This Session
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2.5 text-[11px]"
+                            onClick={() => {
+                              replaceTurn(turn.id, {
+                                text: "Cancelled — I did not open the built-in browser.",
+                                browserApproval: { ...turn.browserApproval!, status: "denied" },
+                              });
+                            }}
+                          >
+                            Deny
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {!o && turn.text && isTtsSupported() && voiceSettings.enabled && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (speakingTurnId === turn.id) {
+                            stopSpeaking();
+                            setSpeakingTurnId(null);
+                          } else {
+                            setSpeakingTurnId(turn.id);
+                            speakText(turn.text, voiceSettings, () =>
+                              setSpeakingTurnId((c) => (c === turn.id ? null : c))
+                            );
+                          }
+                        }}
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text"
+                      >
+                        {speakingTurnId === turn.id ? (
+                          <VolumeX className="h-3.5 w-3.5 text-accent" />
+                        ) : (
+                          <Volume2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>{speakingTurnId === turn.id ? "Stop" : "Speak"}</span>
+                      </button>
+                      {turn.browserApproval?.status === "approved" && (
+                        <button
+                          type="button"
+                          onClick={() => setBrowserPanelOpen(!browserPanelOpen)}
+                          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-accent"
+                        >
+                          <Globe className="h-3.5 w-3.5" />
+                          <span>{browserPanelOpen ? "Hide Browser" : "Show Browser"}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {(() => {
                     const toolItems = o?.chat_tool_results?.length
                       ? o.chat_tool_results.map((r, idx) => ({
@@ -1301,6 +1631,33 @@ export function ChatView({
                         )}
                         <span>{copiedTurnId === turn.id ? "Copied" : "Copy"}</span>
                       </button>
+                      {isTtsSupported() && voiceSettings.enabled && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (speakingTurnId === turn.id) {
+                              stopSpeaking();
+                              setSpeakingTurnId(null);
+                            } else {
+                              setSpeakingTurnId(turn.id);
+                              speakText(turn.text, voiceSettings, () =>
+                                setSpeakingTurnId((c) => (c === turn.id ? null : c))
+                              );
+                            }
+                          }}
+                          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text"
+                          title="Read aloud using free local speech synthesis"
+                        >
+                          {speakingTurnId === turn.id ? (
+                            <VolumeX className="h-3.5 w-3.5 text-accent" />
+                          ) : (
+                            <Volume2 className="h-3.5 w-3.5" />
+                          )}
+                          <span className="hidden sm:inline">
+                            {speakingTurnId === turn.id ? "Stop" : "Speak"}
+                          </span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setInspectorTurnId(turn.id)}
@@ -1458,7 +1815,33 @@ export function ChatView({
             Jump to latest ↓
           </button>
         )}
-        <div className={`mx-auto ${widthClass}`}>{composerEl}</div>
+        <div className={`mx-auto ${widthClass}`}>
+          {browserPanelOpen && (
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted">
+              <span className="inline-flex items-center gap-1.5 text-accent">
+                <Globe className="h-3 w-3" />
+                Side-by-side browser active — type or speak commands below
+              </span>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveView("settings")}
+                  className="hover:text-text"
+                >
+                  Voice: {voiceSettings.language}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBrowserPanelOpen(false)}
+                  className="hover:text-text"
+                >
+                  Hide panel
+                </button>
+              </div>
+            </div>
+          )}
+          {composerEl}
+        </div>
       </div>
     </div>
   );
@@ -1471,8 +1854,30 @@ export function ChatView({
     small.addEventListener("change", resize);
     return () => small.removeEventListener("change", resize);
   }, []);
-  if (workspaceLayout === "conversational" || compact) {
+  const lastBrowserReply = [...turns]
+    .reverse()
+    .find((t) => t.role === "assistant" && t.browserApproval)?.text;
+
+  const withBrowserSplit = (node: JSX.Element) => {
+    if (!browserPanelOpen) return node;
     return (
+      <div className="grid h-full min-h-0 grid-cols-1 min-[840px]:grid-cols-[minmax(300px,0.88fr)_minmax(420px,1.25fr)]">
+        <div className="min-h-0 min-w-0 overflow-hidden">{node}</div>
+        <div className="min-h-[360px] min-w-0 min-[840px]:min-h-0">
+          <BrowserSidePanel
+            syncTick={browserSyncTick}
+            fullscreenSignal={browserFsSignal}
+            lastReply={lastBrowserReply}
+            onCommand={(cmd) => handleSubmit(cmd)}
+            onClose={() => setBrowserPanelOpen(false)}
+          />
+        </div>
+      </div>
+    );
+  };
+
+  if (workspaceLayout === "conversational" || compact) {
+    return withBrowserSplit(
       <div className="relative flex h-full min-h-0">
         {chatPane}
         {inspectorTurnId && inspectedTurn?.outcome && (
@@ -1501,7 +1906,7 @@ export function ChatView({
 
   // 2. Professional artifact layout (resizable split chat + Studio/Console)
   if (workspaceLayout === "professional") {
-    return (
+    return withBrowserSplit(
       <div className="flex h-full min-h-0 flex-col lg:flex-row">
         <div className="min-h-0 min-w-0 lg:h-full" style={{ flexBasis: `${splitPct}%` }}>
           {chatPane}
@@ -1559,7 +1964,7 @@ export function ChatView({
       : null;
   const pendingLabel = hwQuery.isError ? "error" : hwQuery.isLoading ? "Probing…" : "unavailable";
 
-  return (
+  return withBrowserSplit(
     <div className="grid h-full min-h-0 grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_400px]">
       <div className="min-h-0 min-w-0 border-r border-border">{chatPane}</div>
       <div className="flex min-h-0 flex-col gap-3 overflow-y-auto bg-surface/50 p-3">

@@ -59,6 +59,14 @@ pub struct BrowserSnapshot {
     pub inner_height: f64,
     pub viewport_width: u32,
     pub viewport_height: u32,
+    #[serde(default)]
+    pub cursor_x: f64,
+    #[serde(default)]
+    pub cursor_y: f64,
+    #[serde(default)]
+    pub last_action: Option<String>,
+    #[serde(default)]
+    pub cursor_seq: u64,
     pub text_excerpt: String,
     pub elements: Vec<BrowserElement>,
     pub screenshot_png_base64: Option<String>,
@@ -290,6 +298,10 @@ struct BrowserSession {
     child: Child,
     ws: LoopbackWs,
     last_elements: Vec<BrowserElement>,
+    cursor_x: f64,
+    cursor_y: f64,
+    last_action: Option<String>,
+    cursor_seq: u64,
 }
 
 impl Drop for BrowserSession {
@@ -604,6 +616,10 @@ async fn launch_session() -> Result<BrowserSession> {
         child,
         ws,
         last_elements: Vec::new(),
+        cursor_x: (VIEWPORT_W / 2) as f64,
+        cursor_y: (VIEWPORT_H / 2) as f64,
+        last_action: None,
+        cursor_seq: 0,
     })
 }
 
@@ -617,7 +633,7 @@ const INSPECT_DOM_JS: &str = r#"(() => {
     if (els.length >= 35) break;
     const r = el.getBoundingClientRect();
     if (r.width < 8 || r.height < 8) continue;
-    if (r.bottom < 0 || r.top > vh + 80 || r.right < 0 || r.left > vw + 40) continue;
+    if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) continue;
     const st = getComputedStyle(el);
     if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) === 0) continue;
     const rawLabel = el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') || '';
@@ -722,6 +738,10 @@ async fn capture_snapshot(
             .unwrap_or(VIEWPORT_H as f64),
         viewport_width: VIEWPORT_W,
         viewport_height: VIEWPORT_H,
+        cursor_x: session.cursor_x,
+        cursor_y: session.cursor_y,
+        last_action: session.last_action.clone(),
+        cursor_seq: session.cursor_seq,
         text_excerpt,
         elements,
         screenshot_png_base64,
@@ -789,9 +809,49 @@ async fn navigate_checked(session: &mut BrowserSession, raw_url: &str) -> Result
     Ok(if final_url.is_empty() { url } else { final_url })
 }
 
-async fn dispatch_click(session: &mut BrowserSession, x: f64, y: f64) -> Result<()> {
-    let cx = x.clamp(0.0, (VIEWPORT_W - 1) as f64);
-    let cy = y.clamp(0.0, (VIEWPORT_H - 1) as f64);
+fn clamp_point(x: f64, y: f64) -> (f64, f64) {
+    let cx = if x.is_finite() {
+        x.clamp(0.0, (VIEWPORT_W - 1) as f64)
+    } else {
+        (VIEWPORT_W / 2) as f64
+    };
+    let cy = if y.is_finite() {
+        y.clamp(0.0, (VIEWPORT_H - 1) as f64)
+    } else {
+        (VIEWPORT_H / 2) as f64
+    };
+    (cx.round(), cy.round())
+}
+
+fn record_cursor(session: &mut BrowserSession, x: f64, y: f64, action: &str) {
+    session.cursor_x = x;
+    session.cursor_y = y;
+    session.last_action = Some(action.to_string());
+    session.cursor_seq = session.cursor_seq.saturating_add(1);
+}
+
+async fn dispatch_move(session: &mut BrowserSession, x: f64, y: f64) -> Result<(f64, f64)> {
+    let (cx, cy) = clamp_point(x, y);
+    let _ = session
+        .ws
+        .call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseMoved", "x": cx, "y": cy }),
+        )
+        .await?;
+    record_cursor(session, cx, cy, "hover");
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    Ok((cx, cy))
+}
+
+async fn dispatch_click(
+    session: &mut BrowserSession,
+    x: f64,
+    y: f64,
+    button: &str,
+    click_count: u32,
+) -> Result<(f64, f64)> {
+    let (cx, cy) = clamp_point(x, y);
     let _ = session
         .ws
         .call(
@@ -803,22 +863,109 @@ async fn dispatch_click(session: &mut BrowserSession, x: f64, y: f64) -> Result<
         .ws
         .call(
             "Input.dispatchMouseEvent",
-            json!({ "type": "mousePressed", "x": cx, "y": cy, "button": "left", "clickCount": 1 }),
+            json!({ "type": "mousePressed", "x": cx, "y": cy, "button": button, "clickCount": click_count }),
         )
         .await?;
     let _ = session
         .ws
         .call(
             "Input.dispatchMouseEvent",
-            json!({ "type": "mouseReleased", "x": cx, "y": cy, "button": "left", "clickCount": 1 }),
+            json!({ "type": "mouseReleased", "x": cx, "y": cy, "button": button, "clickCount": click_count }),
         )
         .await?;
+    let label = if button == "right" {
+        "right_click"
+    } else if click_count >= 2 {
+        "double_click"
+    } else {
+        "click"
+    };
+    record_cursor(session, cx, cy, label);
     tokio::time::sleep(Duration::from_millis(450)).await;
-    Ok(())
+    Ok((cx, cy))
 }
 
-async fn dispatch_named_key(session: &mut BrowserSession, name: &str) -> Result<()> {
-    let (key, code, vk) = match name.trim() {
+async fn dispatch_drag(
+    session: &mut BrowserSession,
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+) -> Result<((f64, f64), (f64, f64))> {
+    let (sx, sy) = clamp_point(from_x, from_y);
+    let (ex, ey) = clamp_point(to_x, to_y);
+    let _ = session
+        .ws
+        .call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseMoved", "x": sx, "y": sy }),
+        )
+        .await?;
+    let _ = session
+        .ws
+        .call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mousePressed", "x": sx, "y": sy, "button": "left", "clickCount": 1 }),
+        )
+        .await?;
+    let steps = 6u32;
+    for i in 1..=steps {
+        let t = f64::from(i) / f64::from(steps);
+        let mx = (sx + (ex - sx) * t).round();
+        let my = (sy + (ey - sy) * t).round();
+        let _ = session
+            .ws
+            .call(
+                "Input.dispatchMouseEvent",
+                json!({ "type": "mouseMoved", "x": mx, "y": my, "button": "left", "buttons": 1 }),
+            )
+            .await?;
+        tokio::time::sleep(Duration::from_millis(24)).await;
+    }
+    let _ = session
+        .ws
+        .call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseReleased", "x": ex, "y": ey, "button": "left", "clickCount": 1 }),
+        )
+        .await?;
+    record_cursor(session, ex, ey, "drag");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    Ok(((sx, sy), (ex, ey)))
+}
+
+async fn dispatch_wheel(
+    session: &mut BrowserSession,
+    x: f64,
+    y: f64,
+    dx: f64,
+    dy: f64,
+) -> Result<(f64, f64)> {
+    let (cx, cy) = clamp_point(x, y);
+    let cdx = if dx.is_finite() {
+        dx.clamp(-2400.0, 2400.0)
+    } else {
+        0.0
+    };
+    let cdy = if dy.is_finite() {
+        dy.clamp(-2400.0, 2400.0)
+    } else {
+        0.0
+    };
+    let _ = session
+        .ws
+        .call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseWheel", "x": cx, "y": cy, "deltaX": cdx, "deltaY": cdy }),
+        )
+        .await?;
+    record_cursor(session, cx, cy, "scroll");
+    tokio::time::sleep(Duration::from_millis(220)).await;
+    Ok((cx, cy))
+}
+
+fn resolve_named_key(name: &str) -> Result<(&'static str, &'static str, u32)> {
+    let entry = match name.trim() {
         "Enter" => ("Enter", "Enter", 13),
         "Escape" => ("Escape", "Escape", 27),
         "Tab" => ("Tab", "Tab", 9),
@@ -828,12 +975,22 @@ async fn dispatch_named_key(session: &mut BrowserSession, name: &str) -> Result<
         "PageDown" => ("PageDown", "PageDown", 34),
         "PageUp" => ("PageUp", "PageUp", 33),
         "Space" | " " => (" ", "Space", 32),
+        "f" | "F" => ("f", "KeyF", 70),
+        "k" | "K" => ("k", "KeyK", 75),
+        "m" | "M" => ("m", "KeyM", 77),
+        "j" | "J" => ("j", "KeyJ", 74),
+        "l" | "L" => ("l", "KeyL", 76),
         other => {
             return Err(WarkamError::Validation(format!(
-                "Unsupported key '{other}'. Use Enter, Escape, Tab, Backspace, ArrowDown, ArrowUp, PageDown, PageUp, or Space."
+                "Unsupported key '{other}'. Use Enter, Escape, Tab, Backspace, ArrowDown, ArrowUp, PageDown, PageUp, Space, f, k, m, j, or l."
             )));
         }
     };
+    Ok(entry)
+}
+
+async fn dispatch_named_key(session: &mut BrowserSession, name: &str) -> Result<()> {
+    let (key, code, vk) = resolve_named_key(name)?;
     let _ = session
         .ws
         .call(
@@ -905,6 +1062,10 @@ pub async fn status_or_start_info(Extension(k): Extension<SharedKernel>) -> ApiR
                 "inner_height": VIEWPORT_H,
                 "viewport_width": VIEWPORT_W,
                 "viewport_height": VIEWPORT_H,
+                "cursor_x": (VIEWPORT_W / 2),
+                "cursor_y": (VIEWPORT_H / 2),
+                "last_action": null,
+                "cursor_seq": 0,
                 "text_excerpt": "",
                 "elements": [],
                 "screenshot_png_base64": null,
@@ -993,6 +1154,10 @@ pub async fn browse_for_chat(url: String, scroll: Option<String>) -> Result<Valu
             ref_id: None,
             x: None,
             y: None,
+            to_x: None,
+            to_y: None,
+            delta_x: None,
+            delta_y: None,
             text: None,
             submit: false,
             key: None,
@@ -1070,6 +1235,14 @@ pub struct ActionPayload {
     #[serde(default)]
     y: Option<f64>,
     #[serde(default)]
+    to_x: Option<f64>,
+    #[serde(default)]
+    to_y: Option<f64>,
+    #[serde(default)]
+    delta_x: Option<f64>,
+    #[serde(default)]
+    delta_y: Option<f64>,
+    #[serde(default)]
     text: Option<String>,
     #[serde(default)]
     submit: bool,
@@ -1090,6 +1263,14 @@ async fn apply_action(session: &mut BrowserSession, payload: &ActionPayload) -> 
             Ok(format!("navigated to {final_url}"))
         }
         "scroll" => {
+            if payload.delta_x.is_some() || payload.delta_y.is_some() {
+                let wx = payload.x.unwrap_or(session.cursor_x);
+                let wy = payload.y.unwrap_or(session.cursor_y);
+                let dx = payload.delta_x.unwrap_or(0.0);
+                let dy = payload.delta_y.unwrap_or(0.0);
+                let (cx, cy) = dispatch_wheel(session, wx, wy, dx, dy).await?;
+                return Ok(format!("wheel ({dx:.0}, {dy:.0}) at ({cx:.0}, {cy:.0})"));
+            }
             let amount = payload.amount.unwrap_or(520).clamp(50, 2000);
             let dir = payload
                 .direction
@@ -1098,6 +1279,8 @@ async fn apply_action(session: &mut BrowserSession, payload: &ActionPayload) -> 
                 .to_ascii_lowercase();
             let expr = match dir.as_str() {
                 "up" => format!("window.scrollBy(0, -{amount})"),
+                "left" => format!("window.scrollBy(-{amount}, 0)"),
+                "right" => format!("window.scrollBy({amount}, 0)"),
                 "top" => "window.scrollTo(0, 0)".to_string(),
                 "bottom" => "window.scrollTo(0, document.documentElement.scrollHeight)".to_string(),
                 _ => format!("window.scrollBy(0, {amount})"),
@@ -1106,10 +1289,11 @@ async fn apply_action(session: &mut BrowserSession, payload: &ActionPayload) -> 
                 .ws
                 .call("Runtime.evaluate", json!({ "expression": expr }))
                 .await?;
+            record_cursor(session, session.cursor_x, session.cursor_y, "scroll");
             tokio::time::sleep(Duration::from_millis(250)).await;
             Ok(format!("scrolled {dir}"))
         }
-        "click" => {
+        "move" | "hover" => {
             let (x, y, desc) = if let Some(rid) = payload.ref_id {
                 let el = session
                     .last_elements
@@ -1120,15 +1304,56 @@ async fn apply_action(session: &mut BrowserSession, payload: &ActionPayload) -> 
                             "Element ref [{rid}] is not in current view."
                         ))
                     })?;
-                (el.x, el.y, format!("clicked [{rid}] {}", el.text))
+                (el.x, el.y, format!("hovered [{rid}] {}", el.text))
             } else if let (Some(x), Some(y)) = (payload.x, payload.y) {
-                (x, y, format!("clicked ({x:.0}, {y:.0})"))
+                (x, y, format!("moved cursor to ({x:.0}, {y:.0})"))
             } else {
                 return Err(WarkamError::Validation(
-                    "click requires either 'ref' or ('x', 'y') coordinates.".into(),
+                    "move/hover requires either 'ref' or ('x', 'y') coordinates.".into(),
                 ));
             };
-            dispatch_click(session, x, y).await?;
+            dispatch_move(session, x, y).await?;
+            Ok(desc)
+        }
+        "drag" => {
+            let (Some(sx), Some(sy), Some(ex), Some(ey)) =
+                (payload.x, payload.y, payload.to_x, payload.to_y)
+            else {
+                return Err(WarkamError::Validation(
+                    "drag requires ('x', 'y', 'to_x', 'to_y') coordinates.".into(),
+                ));
+            };
+            let ((csx, csy), (cex, cey)) = dispatch_drag(session, sx, sy, ex, ey).await?;
+            Ok(format!(
+                "dragged ({csx:.0}, {csy:.0}) → ({cex:.0}, {cey:.0})"
+            ))
+        }
+        "click" | "double_click" | "right_click" => {
+            let act_name = payload.action.trim().to_ascii_lowercase();
+            let (button, click_count, verb) = match act_name.as_str() {
+                "right_click" => ("right", 1, "right-clicked"),
+                "double_click" => ("left", 2, "double-clicked"),
+                _ => ("left", 1, "clicked"),
+            };
+            let (x, y, desc) = if let Some(rid) = payload.ref_id {
+                let el = session
+                    .last_elements
+                    .iter()
+                    .find(|e| e.ref_id == rid)
+                    .ok_or_else(|| {
+                        WarkamError::Validation(format!(
+                            "Element ref [{rid}] is not in current view."
+                        ))
+                    })?;
+                (el.x, el.y, format!("{verb} [{rid}] {}", el.text))
+            } else if let (Some(x), Some(y)) = (payload.x, payload.y) {
+                (x, y, format!("{verb} ({x:.0}, {y:.0})"))
+            } else {
+                return Err(WarkamError::Validation(format!(
+                    "{act_name} requires either 'ref' or ('x', 'y') coordinates."
+                )));
+            };
+            dispatch_click(session, x, y, button, click_count).await?;
             wait_for_load(session).await;
             let cur_url = session
                 .ws
@@ -1178,12 +1403,13 @@ async fn apply_action(session: &mut BrowserSession, payload: &ActionPayload) -> 
                             "Element ref [{rid}] is not in current view."
                         ))
                     })?;
-                dispatch_click(session, el.x, el.y).await?;
+                dispatch_click(session, el.x, el.y, "left", 1).await?;
             }
             let _ = session
                 .ws
                 .call("Input.insertText", json!({ "text": text }))
                 .await?;
+            record_cursor(session, session.cursor_x, session.cursor_y, "type");
             if payload.submit {
                 dispatch_named_key(session, "Enter").await?;
                 wait_for_load(session).await;
@@ -1200,6 +1426,7 @@ async fn apply_action(session: &mut BrowserSession, payload: &ActionPayload) -> 
                 .as_deref()
                 .ok_or_else(|| WarkamError::Validation("key requires 'key'".into()))?;
             dispatch_named_key(session, k).await?;
+            record_cursor(session, session.cursor_x, session.cursor_y, "key");
             Ok(format!("pressed {k}"))
         }
         "back" | "forward" => {
@@ -1456,8 +1683,12 @@ pub async fn agent_step(
             .get("ref")
             .and_then(Value::as_u64)
             .and_then(|n| usize::try_from(n).ok()),
-        x: None,
-        y: None,
+        x: cmd_json.get("x").and_then(Value::as_f64),
+        y: cmd_json.get("y").and_then(Value::as_f64),
+        to_x: cmd_json.get("to_x").and_then(Value::as_f64),
+        to_y: cmd_json.get("to_y").and_then(Value::as_f64),
+        delta_x: cmd_json.get("delta_x").and_then(Value::as_f64),
+        delta_y: cmd_json.get("delta_y").and_then(Value::as_f64),
         text: cmd_json
             .get("text")
             .and_then(Value::as_str)
@@ -1532,5 +1763,31 @@ mod tests {
             "This domain is for use in illustrative examples."
         )
         .is_none());
+    }
+
+    #[test]
+    fn clamps_cursor_coordinates_and_deserializes_pointer_actions() {
+        assert_eq!(clamp_point(-20.0, 9999.0), (0.0, (VIEWPORT_H - 1) as f64));
+        assert_eq!(
+            clamp_point(f64::NAN, f64::INFINITY),
+            ((VIEWPORT_W / 2) as f64, (VIEWPORT_H / 2) as f64)
+        );
+        let drag: ActionPayload = serde_json::from_value(
+            json!({ "action": "drag", "x": 10, "y": 20, "to_x": 300, "to_y": 400 }),
+        )
+        .expect("drag payload");
+        assert_eq!(drag.to_x, Some(300.0));
+        assert_eq!(drag.to_y, Some(400.0));
+        let wheel: ActionPayload = serde_json::from_value(
+            json!({ "action": "scroll", "x": 100, "y": 200, "delta_x": -120, "delta_y": 360 }),
+        )
+        .expect("wheel payload");
+        assert_eq!(wheel.delta_x, Some(-120.0));
+        assert_eq!(wheel.delta_y, Some(360.0));
+
+        assert_eq!(resolve_named_key("f").ok(), Some(("f", "KeyF", 70)));
+        assert_eq!(resolve_named_key("M").ok(), Some(("m", "KeyM", 77)));
+        assert_eq!(resolve_named_key("k").ok(), Some(("k", "KeyK", 75)));
+        assert!(resolve_named_key("Ctrl+Alt+Del").is_err());
     }
 }

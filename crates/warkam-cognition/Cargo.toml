@@ -18,4 +18,4 @@ chrono.workspace = true
 sha2.workspace = true
 hex.workspace = true
 uuid.workspace = true
-lopdf = { version = "0.42.0", default-features = false, features = ["chrono"] }
+lopdf = { version = "0.48.0", default-features = false, features = ["chrono"] }

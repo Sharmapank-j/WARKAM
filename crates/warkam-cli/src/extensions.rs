@@ -436,3 +436,77 @@ pub async fn image_generate(
         Json(serde_json::to_value(out).unwrap_or_default()),
     ))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct CodeCheckPayload {
+    code: String,
+    #[serde(default = "default_code_lang")]
+    language: String,
+    #[serde(default)]
+    python_ast: bool,
+}
+
+fn default_code_lang() -> String {
+    "text".to_string()
+}
+
+pub async fn check_code(
+    Extension(k): Extension<SharedKernel>,
+    Json(payload): Json<CodeCheckPayload>,
+) -> ApiResult {
+    const MAX_CODE_CHECK_BYTES: usize = 256 * 1024;
+    if payload.code.len() > MAX_CODE_CHECK_BYTES {
+        return Err(err_response(WarkamError::Validation(format!(
+            "Code exceeds {MAX_CODE_CHECK_BYTES} byte check limit."
+        ))));
+    }
+    {
+        let kernel = k.lock().await;
+        kernel
+            .emergency_stop
+            .check("code check")
+            .map_err(err_response)?;
+    }
+    let lang = payload
+        .language
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let norm_lang = if lang.is_empty() {
+        "text".to_string()
+    } else if lang == "xml" && payload.code.to_ascii_lowercase().contains("<svg") {
+        "svg".to_string()
+    } else {
+        lang
+    };
+    let should_ast = (norm_lang == "python" || norm_lang == "py") && payload.python_ast;
+    let fenced = format!("```{norm_lang}\n{}\n```", payload.code.trim_end());
+    let mut report = warkam_observer::inspect_generated_output(&fenced, true);
+    if should_ast {
+        let slot = heavy_slot()?;
+        let fenced_for_ast = fenced.clone();
+        let ast_warns = tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            warkam_observer::inspect_python_blocks_ast(&fenced_for_ast)
+        })
+        .await
+        .map_err(|e| err_response(WarkamError::CapabilityFailed(format!("ast task join: {e}"))))?;
+        if !ast_warns.is_empty() {
+            report.warnings.extend(ast_warns);
+            report.ok = false;
+        }
+    }
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "ok": report.ok,
+            "language": norm_lang,
+            "repetition_detected": report.repetition_detected,
+            "unclosed_fence": report.unclosed_fence,
+            "ast_checked": should_ast,
+            "warnings": report.warnings,
+        })),
+    ))
+}

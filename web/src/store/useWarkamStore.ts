@@ -7,6 +7,8 @@ import type {
   TaskOutcome,
   WorkspaceLayout,
 } from "@/types/contracts";
+import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from "../lib/voice.ts";
+import type { ChatBrowserIntent } from "../lib/browserIntent.ts";
 
 // A draft lives only in memory. Keep keystrokes out of the persisted session store.
 const createDraft = () => createStore(() => ({ text: "" }));
@@ -55,6 +57,11 @@ export interface ChatTurn {
     revised_prompt?: string | null;
   };
   svgFallback?: boolean;
+  browserApproval?: {
+    status: "pending" | "approved" | "denied";
+    intent: ChatBrowserIntent;
+    commandText: string;
+  };
   attachments?: Array<{ name: string; size: number; kind: string }>;
   meta?: {
     depth: IntelligenceDepth;
@@ -158,6 +165,9 @@ interface WarkamState {
   autoWorkspace: boolean;
   requireApprovalForWrite: boolean;
   pythonSyntaxCheck: boolean;
+  voiceSettings: VoiceSettings;
+  browserPanelOpen: boolean;
+  browserSessionAllowed: boolean;
 
   callLimit: number;
   setCallLimit: (value: number) => void;
@@ -215,6 +225,9 @@ interface WarkamState {
   setAutoWorkspace: (v: boolean) => void;
   setRequireApprovalForWrite: (v: boolean) => void;
   setPythonSyntaxCheck: (v: boolean) => void;
+  updateVoiceSettings: (patch: Partial<VoiceSettings>) => void;
+  setBrowserPanelOpen: (v: boolean) => void;
+  setBrowserSessionAllowed: (v: boolean) => void;
 
   setIntelligenceDepth: (d: IntelligenceDepth) => void;
   setPreferredProvider: (p: string) => void;
@@ -335,6 +348,9 @@ export const useWarkamStore = create<WarkamState>()(
       autoWorkspace: true,
       requireApprovalForWrite: true,
       pythonSyntaxCheck: false,
+      voiceSettings: DEFAULT_VOICE_SETTINGS,
+      browserPanelOpen: false,
+      browserSessionAllowed: false,
 
       callLimit: 0,
       setCallLimit: (callLimit) => set({ callLimit }),
@@ -420,6 +436,10 @@ export const useWarkamStore = create<WarkamState>()(
       setAutoWorkspace: (autoWorkspace) => set({ autoWorkspace }),
       setRequireApprovalForWrite: (requireApprovalForWrite) => set({ requireApprovalForWrite }),
       setPythonSyntaxCheck: (pythonSyntaxCheck) => set({ pythonSyntaxCheck }),
+      updateVoiceSettings: (patch) =>
+        set((s) => ({ voiceSettings: { ...s.voiceSettings, ...patch } })),
+      setBrowserPanelOpen: (browserPanelOpen) => set({ browserPanelOpen }),
+      setBrowserSessionAllowed: (browserSessionAllowed) => set({ browserSessionAllowed }),
 
       setIntelligenceDepth: (intelligenceDepth) => set({ intelligenceDepth }),
       setPreferredProvider: (preferredProvider) => set({ preferredProvider }),
@@ -828,6 +848,7 @@ export const useWarkamStore = create<WarkamState>()(
         sidebarCollapsed: s.sidebarCollapsed,
         requireApprovalForWrite: s.requireApprovalForWrite,
         pythonSyntaxCheck: s.pythonSyntaxCheck,
+        voiceSettings: s.voiceSettings,
         intelligenceDepth: s.intelligenceDepth,
         preferredProvider: s.preferredProvider,
         outputFormat: s.outputFormat,

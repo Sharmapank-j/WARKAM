@@ -1,6 +1,9 @@
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Copy,
   Database,
@@ -9,11 +12,21 @@ import {
   Eye,
   Lock,
   Loader2,
+  Maximize2,
+  Minimize2,
+  Monitor,
   Play,
+  Presentation,
   RefreshCw,
+  ShieldCheck,
+  Smartphone,
+  Tablet,
   WifiOff,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { warkamApi } from "@/lib/api";
+import { parseSlideDeckJson, parseWatMetadata } from "@/lib/previewHelpers";
+import { useWarkamStore } from "@/store/useWarkamStore";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -227,14 +240,16 @@ function renderInlineMarkdown(text: string) {
 export function buildSafePreviewDoc(
   lang: string,
   code: string,
-  interactive = false
+  interactive = false,
+  compactSvg = true
 ): string {
   const csp = interactive
     ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;">`
     : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';">`;
   const lower = lang.toLowerCase();
   if (lower === "svg" || (lower === "xml" && /<svg[\s>]/i.test(code))) {
-    return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>html,body{margin:0;padding:8px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#101114;color:#ECEDF0;overflow:hidden;}svg{max-width:100%;max-height:240px;height:auto;display:block;}</style></head><body>${code}</body></html>`;
+    const maxH = compactSvg ? "240px" : "92vh";
+    return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>html,body{margin:0;padding:12px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#101114;color:#ECEDF0;overflow:hidden;}svg{max-width:100%;max-height:${maxH};height:auto;display:block;}</style></head><body>${code}</body></html>`;
   }
   // If the snippet is already a full HTML document, inject our CSP cleanly instead of nesting <html>.
   if (lower === "html" && /<(?:!doctype\s+html|html[\s>])/i.test(code)) {
@@ -253,8 +268,9 @@ export function buildSafePreviewDoc(
   return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#101114;}</style></head><body>${code}</body></html>`;
 }
 
-function downloadFilenameForLang(lang: string | undefined): string {
+export function downloadFilenameForLang(lang: string | undefined, content = ""): string {
   const lower = (lang ?? "").toLowerCase();
+  if (lower === "xml" && /<svg[\s>]/i.test(content)) return "artwork.svg";
   const map: Record<string, string> = {
     html: "index.html",
     svg: "artwork.svg",
@@ -299,6 +315,19 @@ function normalizeStudioLanguage(lang: string | undefined): string {
   return "plaintext";
 }
 
+const CHECKABLE_LANGS = new Set([
+  "html",
+  "svg",
+  "xml",
+  "python",
+  "py",
+  "javascript",
+  "js",
+  "typescript",
+  "ts",
+  "json",
+]);
+
 function CodeBlock({
   lang,
   inner,
@@ -310,12 +339,42 @@ function CodeBlock({
   truncated?: boolean;
   onOpenInStudio?: (code: string, lang: string) => void;
 }) {
+  const lowerLang = (lang ?? "").toLowerCase();
   const previewable = !truncated && isPreviewableLanguage(lang, inner);
-  const canInteractive = previewable && (lang ?? "").toLowerCase() === "html";
-  const [mode, setMode] = useState<"code" | "preview" | "interactive">(
-    previewable ? "preview" : "code"
+  const canInteractive = previewable && lowerLang === "html";
+  const isWat = !truncated && lowerLang === "wat";
+  const canCheck = !truncated && CHECKABLE_LANGS.has(lowerLang);
+  const slideDeck = useMemo(
+    () => (!truncated && lowerLang === "json" ? parseSlideDeckJson(inner) : null),
+    [truncated, lowerLang, inner]
   );
+
+  const [mode, setMode] = useState<"code" | "preview" | "interactive" | "slides">(
+    previewable ? "preview" : slideDeck ? "slides" : "code"
+  );
+  const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
+  const [expandedHeight, setExpandedHeight] = useState(false);
+  const [slideIdx, setSlideIdx] = useState(0);
   const [copied, setCopied] = useState(false);
+
+  const [checkBusy, setCheckBusy] = useState(false);
+  const [checkResult, setCheckResult] = useState<{
+    ok: boolean;
+    language: string;
+    ast_checked: boolean;
+    warnings: string[];
+    error?: string;
+  } | null>(null);
+
+  const watMeta = useMemo(() => (isWat ? parseWatMetadata(inner) : null), [isWat, inner]);
+  const [wasmArgsText, setWasmArgsText] = useState(() =>
+    watMeta ? JSON.stringify(watMeta.defaultArgs) : "[]"
+  );
+  const [wasmBusy, setWasmBusy] = useState(false);
+  const [wasmResult, setWasmResult] = useState<{
+    ok: boolean;
+    summary: string;
+  } | null>(null);
 
   const handleCopy = () => {
     void navigator.clipboard?.writeText(inner).then(() => {
@@ -329,12 +388,83 @@ function CodeBlock({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = downloadFilenameForLang(lang);
+    a.download = downloadFilenameForLang(lang, inner);
     document.body.appendChild(a);
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+
+  const handleCheck = async () => {
+    setCheckBusy(true);
+    try {
+      const pythonAst =
+        useWarkamStore.getState().pythonSyntaxCheck &&
+        (lowerLang === "python" || lowerLang === "py");
+      const res = await warkamApi.checkCode({
+        code: inner,
+        language: lowerLang === "xml" && /<svg[\s>]/i.test(inner) ? "svg" : lowerLang,
+        python_ast: pythonAst,
+      });
+      setCheckResult({
+        ok: res.ok,
+        language: res.language,
+        ast_checked: res.ast_checked,
+        warnings: res.warnings,
+      });
+    } catch (err) {
+      setCheckResult({
+        ok: false,
+        language: lowerLang,
+        ast_checked: false,
+        warnings: [],
+        error: err instanceof Error ? err.message : "Static check failed",
+      });
+    } finally {
+      setCheckBusy(false);
+    }
+  };
+
+  const handleRunWasm = async () => {
+    if (!watMeta) return;
+    setWasmBusy(true);
+    try {
+      const parsed = JSON.parse(wasmArgsText || "[]") as number[];
+      if (!Array.isArray(parsed)) throw new Error("Args must be a JSON array of numbers.");
+      const res = await warkamApi.runWasmSandbox({
+        wat: inner,
+        export: watMeta.exportName,
+        args: parsed,
+        fuel_limit: 50000,
+      });
+      setWasmResult({
+        ok: true,
+        summary: `${res.export}(${parsed.join(", ")}) = ${JSON.stringify(res.results)} · fuel=${res.fuel_consumed}/${res.fuel_limit} · ${res.duration_ms}ms · sha256=${res.module_sha256.slice(0, 12)}…`,
+      });
+    } catch (err) {
+      setWasmResult({
+        ok: false,
+        summary: err instanceof Error ? err.message : "WASM execution rejected or trapped",
+      });
+    } finally {
+      setWasmBusy(false);
+    }
+  };
+
+  const activeSlide = slideDeck
+    ? slideDeck.slides[Math.min(slideIdx, slideDeck.slides.length - 1)]
+    : null;
+  const viewportWidthClass =
+    viewport === "mobile"
+      ? "mx-auto w-[390px] max-w-full"
+      : viewport === "tablet"
+        ? "mx-auto w-[768px] max-w-full"
+        : "w-full";
+  const iframeHeightClass = expandedHeight
+    ? "h-[520px]"
+    : mode === "interactive"
+      ? "h-[420px]"
+      : "h-[272px]";
 
   return (
     <div className="overflow-hidden rounded-control border border-border bg-bg">
@@ -350,6 +480,20 @@ function CodeBlock({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1">
+          {slideDeck && (
+            <button
+              type="button"
+              onClick={() => setMode((m) => (m === "slides" ? "code" : "slides"))}
+              className={cn(
+                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-bg/80",
+                mode === "slides" ? "text-accent" : "text-muted hover:text-text"
+              )}
+              title="Toggle rendered presentation slides vs raw JSON"
+            >
+              {mode === "slides" ? <Code2 className="h-3 w-3" /> : <Presentation className="h-3 w-3" />}
+              <span>{mode === "slides" ? "JSON" : `Slides (${slideDeck.slides.length})`}</span>
+            </button>
+          )}
           {previewable && (
             <button
               type="button"
@@ -378,11 +522,42 @@ function CodeBlock({
               <span>{mode === "interactive" ? "Stop JS" : "Run Interactive"}</span>
             </button>
           )}
+          {canCheck && (
+            <button
+              type="button"
+              disabled={checkBusy}
+              onClick={() => void handleCheck()}
+              className={cn(
+                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-bg/80 disabled:opacity-50",
+                checkResult?.ok
+                  ? "text-verified"
+                  : checkResult && !checkResult.ok
+                    ? "text-warn"
+                    : "text-muted hover:text-text"
+              )}
+              title="Run zero-execution Observer static & AST validation"
+            >
+              {checkBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3" />}
+              <span>Check</span>
+            </button>
+          )}
+          {isWat && (
+            <button
+              type="button"
+              disabled={wasmBusy}
+              onClick={() => void handleRunWasm()}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-accent transition-colors hover:bg-bg/80 disabled:opacity-50"
+              title="Execute WAT in air-gapped fuel-metered wasmi WASM sandbox"
+            >
+              {wasmBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+              <span>Run WASM</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleDownload}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted transition-colors hover:bg-bg/80 hover:text-text"
-            title={`Download as ${downloadFilenameForLang(lang)}`}
+            title={`Download as ${downloadFilenameForLang(lang, inner)}`}
           >
             <Download className="h-3 w-3" />
             <span className="hidden sm:inline">Save</span>
@@ -409,23 +584,170 @@ function CodeBlock({
           )}
         </div>
       </div>
-      {previewable && (mode === "preview" || mode === "interactive") ? (
-        <div className="space-y-1 p-2">
-          <iframe
-            key={mode}
-            title={`Sandboxed ${lang} ${mode === "interactive" ? "interactive" : "static"} preview`}
-            sandbox={mode === "interactive" ? "allow-scripts" : ""}
-            referrerPolicy="no-referrer"
-            srcDoc={buildSafePreviewDoc(lang || "html", inner, mode === "interactive")}
-            className={cn(
-              "w-full rounded border border-border/70 bg-[#101114]",
-              mode === "interactive" ? "h-[420px]" : "h-[272px]"
-            )}
-          />
-          <div className="text-[10px] text-muted/80">
-            {mode === "interactive"
-              ? "Interactive isolated sandbox · scripts enabled, no network/cookies/storage (use Save to persist locally)"
-              : "Sandboxed static preview · scripts, network & storage disabled"}
+
+      {isWat && watMeta && (
+        <div className="space-y-1.5 border-b border-border/60 bg-surface/50 px-3 py-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-verified">
+              <Lock className="h-3 w-3" /> wasmi · fuel=50k · 16 MiB · 0 imports
+            </span>
+            <span className="font-mono text-[10.5px] text-muted">fn {watMeta.exportName}</span>
+            <input
+              type="text"
+              value={wasmArgsText}
+              onChange={(e) => setWasmArgsText(e.target.value)}
+              aria-label="WASM JSON arguments"
+              className="h-6 w-28 rounded border border-border bg-bg px-1.5 font-mono text-[10.5px] text-text"
+            />
+          </div>
+          {wasmResult && (
+            <div
+              role={wasmResult.ok ? "status" : "alert"}
+              className={`break-all font-mono text-[10.5px] ${
+                wasmResult.ok ? "text-verified" : "text-danger"
+              }`}
+            >
+              {wasmResult.ok ? wasmResult.summary : `Blocked / Trapped: ${wasmResult.summary}`}
+            </div>
+          )}
+        </div>
+      )}
+
+      {checkResult && (
+        <div
+          role={checkResult.error ? "alert" : "status"}
+          className={cn(
+            "space-y-1 border-b border-border/60 px-3 py-2 text-[11px]",
+            checkResult.error
+              ? "bg-danger/10 text-danger"
+              : checkResult.ok
+                ? "bg-verified/10 text-verified"
+                : "bg-warn/10 text-warn"
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-1.5 font-medium">
+            {checkResult.ok ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+            <span>
+              {checkResult.error
+                ? checkResult.error
+                : checkResult.ok
+                  ? "Static check passed — zero issues detected"
+                  : `Observer flagged ${checkResult.warnings.length} issue(s)`}
+            </span>
+            <span className="ml-auto font-mono text-[10px] opacity-80">
+              {checkResult.language}
+              {checkResult.ast_checked ? " · AST checked (isolated)" : " · zero-execution"}
+            </span>
+          </div>
+          {checkResult.warnings.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-4 text-text/90">
+              {checkResult.warnings.map((w, wi) => (
+                <li key={wi}>{w}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {slideDeck && mode === "slides" && activeSlide ? (
+        <div className="space-y-2.5 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-mono text-muted">
+              Slide {Math.min(slideIdx, slideDeck.slides.length - 1) + 1} / {slideDeck.slides.length}
+              {slideDeck.normalizedControlChars ? " · multiline JSON strings normalized" : ""}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={slideIdx <= 0}
+                onClick={() => setSlideIdx((i) => Math.max(0, i - 1))}
+                aria-label="Previous slide"
+                className="rounded border border-border bg-surface p-1 text-text hover:border-accent/50 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={slideIdx >= slideDeck.slides.length - 1}
+                onClick={() => setSlideIdx((i) => Math.min(slideDeck.slides.length - 1, i + 1))}
+                aria-label="Next slide"
+                className="rounded border border-border bg-surface p-1 text-text hover:border-accent/50 disabled:opacity-40"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="rounded-control border border-border bg-surface p-4">
+            <h4 className="text-[15px] font-semibold text-text">{activeSlide.title}</h4>
+            <ul className="mt-2.5 list-disc space-y-1.5 pl-5 text-[12.5px] text-text/90">
+              {activeSlide.bullets.map((line, bi) => (
+                <li key={bi}>{renderInlineMarkdown(line.replace(/^[-*•]\s+/, ""))}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ) : previewable && (mode === "preview" || mode === "interactive") ? (
+        <div className="space-y-1.5 p-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+            <div className="inline-flex items-center gap-0.5 rounded border border-border bg-surface p-0.5">
+              {(
+                [
+                  { id: "desktop", label: "Desktop", icon: Monitor },
+                  { id: "tablet", label: "768px", icon: Tablet },
+                  { id: "mobile", label: "390px", icon: Smartphone },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setViewport(id)}
+                  aria-pressed={viewport === id}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors",
+                    viewport === id ? "bg-elevated text-accent" : "text-muted hover:text-text"
+                  )}
+                >
+                  <Icon className="h-2.5 w-2.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setExpandedHeight((v) => !v)}
+              className="inline-flex items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-muted hover:text-text"
+              title={expandedHeight ? "Compact preview height" : "Expand preview height"}
+            >
+              {expandedHeight ? <Minimize2 className="h-2.5 w-2.5" /> : <Maximize2 className="h-2.5 w-2.5" />}
+              <span>{expandedHeight ? "Compact" : "Tall"}</span>
+            </button>
+          </div>
+          <div className="overflow-x-auto rounded border border-border/70 bg-black/30 p-1">
+            <iframe
+              key={`${mode}-${viewport}`}
+              title={`Sandboxed ${lang} ${mode === "interactive" ? "interactive" : "static"} preview`}
+              sandbox={mode === "interactive" ? "allow-scripts" : ""}
+              referrerPolicy="no-referrer"
+              srcDoc={buildSafePreviewDoc(
+                lang || "html",
+                inner,
+                mode === "interactive",
+                !expandedHeight
+              )}
+              className={cn(
+                "block rounded border border-border/60 bg-[#101114]",
+                viewportWidthClass,
+                iframeHeightClass
+              )}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+            <Lock className={cn("h-3 w-3 shrink-0", mode === "interactive" ? "text-verified" : "text-accent")} />
+            <span className={mode === "interactive" ? "text-verified" : "text-muted/85"}>
+              {mode === "interactive"
+                ? "Sandbox: Isolated JS Only · allow-scripts with opaque origin, zero network, cookies, DOM host, or storage"
+                : "Sandbox: Strict Static · CSP default-src 'none' (scripts, network, cookies & storage blocked)"}
+            </span>
           </div>
         </div>
       ) : (

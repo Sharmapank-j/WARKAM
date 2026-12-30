@@ -13,6 +13,44 @@ import {
 } from "@/components/shared/StateBlocks";
 import { KernelEventTerminal } from "@/components/editors/LazyEditors";
 
+const WASM_PRESETS: Array<{ label: string; wat: string; exp: string; args: string; fuel: string }> = [
+  {
+    label: "Add (Safe)",
+    wat: '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))',
+    exp: "add",
+    args: "[19, 23]",
+    fuel: "50000",
+  },
+  {
+    label: "Fuel Trap (Loop)",
+    wat: '(module (func (export "spin") (loop br 0)))',
+    exp: "spin",
+    args: "[]",
+    fuel: "5000",
+  },
+  {
+    label: "Block WASI Import",
+    wat: '(module (import "wasi_snapshot_preview1" "fd_write" (func (param i32 i32 i32 i32) (result i32))) (func (export "main") (result i32) i32.const 1))',
+    exp: "main",
+    args: "[]",
+    fuel: "50000",
+  },
+  {
+    label: "Block Start Fn",
+    wat: '(module (func $s (loop br 0)) (start $s) (func (export "main") (result i32) i32.const 1))',
+    exp: "main",
+    args: "[]",
+    fuel: "50000",
+  },
+  {
+    label: "Memory > 16 MiB",
+    wat: '(module (memory 257) (func (export "main") (result i32) i32.const 1))',
+    exp: "main",
+    args: "[]",
+    fuel: "50000",
+  },
+];
+
 export function DeveloperView() {
   const [subFilter, setSubFilter] = useState("all");
   const [copiedMcp, setCopiedMcp] = useState(false);
@@ -82,6 +120,26 @@ export function DeveloperView() {
           <p className="text-muted">
             Executes <code className="font-mono">.wat</code> text or <code className="font-mono">.wasm</code> binaries with strict fuel metering, 16 MiB memory cap, and zero WASI/filesystem/network imports.
           </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-muted">Presets:</span>
+            {WASM_PRESETS.map((p) => (
+              <Button
+                key={p.label}
+                size="sm"
+                variant="secondary"
+                className="h-7 px-2.5 text-[11px]"
+                onClick={() => {
+                  setWat(p.wat);
+                  setWasmExport(p.exp);
+                  setWasmArgs(p.args);
+                  setWasmFuel(p.fuel);
+                  wasmMut.reset();
+                }}
+              >
+                {p.label}
+              </Button>
+            ))}
+          </div>
           <Textarea
             rows={4}
             value={wat}
@@ -100,6 +158,7 @@ export function DeveloperView() {
           </div>
           {wasmMut.isError && (
             <div role="alert" className="rounded-control border border-danger/40 bg-danger/10 p-2.5 text-danger">
+              <strong className="mr-1.5">Blocked / Trapped:</strong>{" "}
               {(wasmMut.error as Error).message}
             </div>
           )}

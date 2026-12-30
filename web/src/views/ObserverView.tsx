@@ -54,9 +54,21 @@ export function ObserverView() {
     enabled: Boolean(activeId),
   });
 
-  const taskEvents = (eventsQuery.data?.recent ?? []).filter(
+  const globalTaskEvents = (eventsQuery.data?.recent ?? []).filter(
     (e) => !activeId || e.task_id === activeId
   );
+  const taskEvents: Array<{
+    source?: string;
+    kind: string;
+    message?: string;
+  }> =
+    globalTaskEvents.length > 0
+      ? globalTaskEvents
+      : (trace.data?.steps ?? []).map((s) => ({
+          source: s.source,
+          kind: s.kind,
+          message: `#${s.sequence} · ${s.severity} · ${new Date(s.timestamp).toLocaleTimeString()}`,
+        }));
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
@@ -280,7 +292,7 @@ export function ObserverView() {
                             <span>{ev.source}</span>
                             <span>{ev.kind}</span>
                           </div>
-                          <div className="mt-0.5 text-text">{ev.message}</div>
+                          <div className="mt-0.5 text-text">{ev.message ?? ""}</div>
                         </div>
                       ))
                     )}

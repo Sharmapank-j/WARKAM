@@ -472,9 +472,23 @@ pub fn detect_intent_tools(objective: &str, web_allowed: bool) -> Vec<ChatToolCa
         });
     }
 
-    // 8. Explicit URL browse / surf via localhost CDP headless browser
+    // 8. Explicit URL or well-known site browse / surf via localhost CDP headless browser
     if web_allowed {
-        if let Some(url) = extract_first_https_url(trimmed) {
+        let target_url = extract_first_https_url(trimmed).or_else(|| {
+            let candidates: &[(&str, &str)] = &[
+                ("youtube", "https://www.youtube.com"),
+                ("wikipedia", "https://en.wikipedia.org/wiki/Main_Page"),
+                ("github", "https://github.com"),
+                ("mdn", "https://developer.mozilla.org/en-US/"),
+                ("example.com", "https://example.com"),
+            ];
+            candidates.iter().find_map(|(name, url)| {
+                let padded = format!(" {lower} ");
+                let needle = format!(" {name}");
+                padded.contains(&needle).then(|| (*url).to_string())
+            })
+        });
+        if let Some(url) = target_url {
             let wants_browse = [
                 "open ",
                 "browse ",
@@ -486,12 +500,15 @@ pub fn detect_intent_tools(objective: &str, web_allowed: bool) -> Vec<ChatToolCa
                 "inspect ",
                 "summarize ",
                 "fetch ",
+                "go to ",
             ]
             .iter()
             .any(|v| lower.contains(v));
             if wants_browse {
                 let scroll = if lower.contains("scroll down") {
                     Some("down")
+                } else if lower.contains("scroll up") {
+                    Some("up")
                 } else if lower.contains("scroll to bottom") || lower.contains("bottom") {
                     Some("bottom")
                 } else {
@@ -1369,6 +1386,13 @@ mod tests {
 
         let browse_on = detect_intent_tools("browse https://example.com and scroll down", true);
         assert!(browse_on.iter().any(|c| c.tool == "browser.browse"));
+
+        let yt_on = detect_intent_tools("open youtube and scroll down", true);
+        assert!(yt_on
+            .iter()
+            .any(|c| c.tool == "browser.browse" && c.args["url"] == "https://www.youtube.com"));
+        let yt_qa = detect_intent_tools("explain how youtube recommendations work", true);
+        assert!(!yt_qa.iter().any(|c| c.tool == "browser.browse"));
 
         // Abstract engineering prompts must NOT misfire live hardware telemetry.
         let abstract_eng = detect_intent_tools(

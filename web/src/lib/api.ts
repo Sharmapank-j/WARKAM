@@ -146,6 +146,10 @@ export interface BrowserSnapshot {
   inner_height: number;
   viewport_width: number;
   viewport_height: number;
+  cursor_x?: number;
+  cursor_y?: number;
+  last_action?: string | null;
+  cursor_seq?: number;
   text_excerpt: string;
   elements: BrowserElement[];
   screenshot_png_base64: string | null;
@@ -231,6 +235,15 @@ export const warkamApi = {
       fuel_consumed: number;
       duration_ms: number;
     }>("/api/sandbox/wasm", post(payload)),
+  checkCode: (payload: { code: string; language: string; python_ast?: boolean }) =>
+    apiJson<{
+      ok: boolean;
+      language: string;
+      repetition_detected: boolean;
+      unclosed_fence: boolean;
+      ast_checked: boolean;
+      warnings: string[];
+    }>("/api/code/check", post(payload)),
   ingestMultimodal: (payload: { filename: string; mime_type?: string; data_base64: string }) =>
     apiJson<{
       artifact: {
@@ -305,12 +318,30 @@ export const warkamApi = {
   browserNavigate: (url: string) =>
     apiJson<BrowserSnapshot>("/api/browser/navigate", post({ url })),
   browserAction: (payload: {
-    action: "navigate" | "scroll" | "click" | "type" | "key" | "back" | "forward" | "reload" | "screenshot";
-    direction?: "up" | "down" | "top" | "bottom";
+    action:
+      | "navigate"
+      | "scroll"
+      | "click"
+      | "double_click"
+      | "right_click"
+      | "move"
+      | "hover"
+      | "drag"
+      | "type"
+      | "key"
+      | "back"
+      | "forward"
+      | "reload"
+      | "screenshot";
+    direction?: "up" | "down" | "left" | "right" | "top" | "bottom";
     amount?: number;
     ref?: number;
     x?: number;
     y?: number;
+    to_x?: number;
+    to_y?: number;
+    delta_x?: number;
+    delta_y?: number;
     text?: string;
     submit?: boolean;
     key?: string;

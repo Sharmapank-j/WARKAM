@@ -133,7 +133,7 @@ pub static CATALOG: &[Skill] = &[
         name: "Contract review",
         stage: Stage::Analyze,
         triggers: "contract review|review this contract|review the contract|legal analysis|regulatory compliance|review my contract|contract risks|review this agreement|कानूनी समीक्षा|kanooni jaanch",
-        guide: "Extract obligations, exceptions, dates and remedies with clause references. Flag jurisdictional gaps and unresolved interpretations for counsel.",
+        guide: "Identify legal obligations, exceptions, dates and remedies with clause references. For mutual drafts keep obligations symmetric across both parties, use bracketed placeholders for jurisdiction/dates without inventing statutes, and include a non-legal-advice disclaimer for counsel review.",
     },
     Skill {
         id: "code-review",
@@ -189,7 +189,7 @@ pub static CATALOG: &[Skill] = &[
         name: "Presentation design",
         stage: Stage::Create,
         triggers: "presentation|slides|slide deck|ppt|pptx|powerpoint|slide presentation|presentation design|स्लाइड बनाओ|slides banao",
-        guide: "Build a slide sequence with one takeaway per slide, supporting evidence and a visual suggestion. Give speaker notes for complex points.",
+        guide: "Build a slide sequence with one takeaway per slide, supporting evidence and a visual suggestion. If JSON is requested, emit ONE valid JSON array matching the exact requested key types without duplicate fragments or commentary.",
     },
     Skill {
         id: "spreadsheet",
@@ -203,14 +203,14 @@ pub static CATALOG: &[Skill] = &[
         name: "Data visualization",
         stage: Stage::Create,
         triggers: "visualize|visualise|plot|create a chart|bar chart|line chart|make a chart|draw a graph|pie chart|scatter plot|data visualization|ग्राफ बनाओ|graph banao",
-        guide: "Choose a chart for the comparison. Specify field encodings, scales, units and missing-data treatment. Provide reproducible chart data or code.",
+        guide: "Choose a visual suited to the comparison with clear labels, units and scales. For SVG output, set explicit width and height on every <rect>, keep all coordinates inside viewBox, include readable <text> labels and avoid hidden or overlapping shapes.",
     },
     Skill {
         id: "coding",
         name: "Code generation",
         stage: Stage::Create,
         triggers: "write code|write a function|implement|generate code|build an app|write a script|requested output format code|code this|create a script|write a program|code generation|कोड लिखो|code likho",
-        guide: "Use the existing stack and interfaces. Produce a focused implementation with input checks, error handling, integration instructions and a runnable example.",
+        guide: "Use the existing stack and interfaces. Produce ONE complete, focused implementation with declared variables (let/const/var in JS), matching HTML element IDs, explicit dispatch/validation in CLI code, verified formulas/units, error handling and zero placeholders.",
     },
     Skill {
         id: "refactor",
@@ -301,14 +301,14 @@ pub static CATALOG: &[Skill] = &[
         name: "Risk assessment",
         stage: Stage::Verify,
         triggers: "risk assessment|assess risks|risk analysis|identify risks|assess the risks|identify the risks|what could go wrong|जोखिम विश्लेषण|jokhim batao",
-        guide: "Rank failure modes by impact and likelihood with reasons. Pair each material risk with a mitigation, owner role and residual uncertainty.",
+        guide: "Rank failure modes by impact and likelihood with reasons. Pair each material risk with a mitigation, owner role and residual uncertainty. Double-check physical safety states (e.g., power isolation/LOTO restoration order and emergency shut-off valves closed/safe, never contradictory).",
     },
     Skill {
         id: "math-check",
         name: "Calculation checks",
         stage: Stage::Verify,
         triggers: "verify calculation|check the math|check arithmetic|check calculations|check my math|verify the numbers|check the totals|calculation checks|गणना जांचो|hisab jaancho",
-        guide: "Recalculate using the provided values and units. Check scale, rounding and denominators independently. Prefer verified tool results when available.",
+        guide: "Recalculate using the provided values and units. Perform dimensional analysis so units match on both sides, check scale/denominators/exponents independently, and prefer verified tool results when available.",
     },
     Skill {
         id: "performance",

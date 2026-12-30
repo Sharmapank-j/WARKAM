@@ -8,7 +8,7 @@ use std::time::Instant;
 use warkam_core::{
     ImplementationStatus, Result, SandboxOutcome, SandboxRequest, SandboxRunner, WarkamError,
 };
-use wasmi::{core::ValType, Config, Engine, Linker, Module, Store, StoreLimitsBuilder, Val};
+use wasmi::{Config, Engine, Linker, Module, Store, StoreLimitsBuilder, Val, ValType};
 
 pub const MAX_WASM_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_WASM_FUEL: u64 = 100_000;
@@ -69,6 +69,7 @@ impl WasmSandboxRunner {
         let start = Instant::now();
         let mut config = Config::default();
         config.consume_fuel(true);
+        config.allow_start_fn(false);
         let engine = Engine::new(&config);
 
         let module = Module::new(&engine, module_bytes)
@@ -89,16 +90,10 @@ impl WasmSandboxRunner {
 
         let linker = Linker::new(&engine);
         let instance = linker
-            .instantiate(&mut store, &module)
+            .instantiate_and_start(&mut store, &module)
             .map_err(|e| {
                 WarkamError::PolicyViolation(format!(
-                    "WASM instantiation rejected (no host/WASI imports permitted): {e}"
-                ))
-            })?
-            .ensure_no_start(&mut store)
-            .map_err(|e| {
-                WarkamError::PolicyViolation(format!(
-                    "WASM start section not permitted in sandbox: {e}"
+                    "WASM instantiation rejected (no host/WASI imports or start section permitted): {e}"
                 ))
             })?;
 
@@ -269,6 +264,12 @@ mod tests {
         let import_wat = r#"(module (import "wasi_snapshot_preview1" "fd_write" (func (param i32 i32 i32 i32) (result i32))))"#;
         assert!(runner
             .execute_module(import_wat.as_bytes(), "main", &[], 10_000)
+            .is_err());
+
+        // Start sections MUST be rejected unconditionally (no side effects on load).
+        let start_wat = r#"(module (func $init) (start $init) (func (export "main") (result i32) i32.const 1))"#;
+        assert!(runner
+            .execute_module(start_wat.as_bytes(), "main", &[], 10_000)
             .is_err());
     }
 }
