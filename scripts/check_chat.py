@@ -200,6 +200,40 @@ def check_chat(url):
                 if width < 600:
                     wait("""return ![...document.querySelectorAll('nav[aria-label="Primary navigation"]')].some(x => x.offsetWidth)""")
                     wd("/execute/sync", {"args":[], "script":"""
+                      const canvas = document.createElement('canvas');
+                      canvas.width = 320; canvas.height = 180;
+                      const ctx = canvas.getContext('2d');
+                      const media = canvas.captureStream(12);
+                      const recorder = new MediaRecorder(media, {mimeType:'video/webm;codecs=vp8'});
+                      const chunks = [];
+                      recorder.ondataavailable = e => chunks.push(e.data);
+                      recorder.onstop = () => {
+                        media.getTracks().forEach(t => t.stop());
+                        const input = document.querySelector('input[aria-label="Choose local video"]');
+                        const dt = new DataTransfer();
+                        dt.items.add(new File(chunks, "local.webm", {type:"video/webm"}));
+                        input.files = dt.files;
+                        input.dispatchEvent(new Event('change', {bubbles:true}));
+                      };
+                      recorder.start();
+                      let n = 0;
+                      const timer = setInterval(() => {
+                        ctx.fillStyle = '#1e3762'; ctx.fillRect(0,0,320,180);
+                        ctx.fillStyle = '#95ddcc'; ctx.fillRect(18 + n,30,90,4);
+                        ctx.fillStyle = '#fff'; ctx.font = 'bold 20px sans-serif';
+                        ctx.fillText('Local video', 18, 72);
+                        ctx.font = '14px sans-serif'; ctx.fillText('Frame ' + (++n), 18, 100);
+                        if (n === 10) { clearInterval(timer); recorder.stop(); }
+                      }, 90);
+                    """})
+                    button("Add frame")
+                    wait("""return document.querySelector('[role="dialog"]')?.innerText.includes('1 of 3 images')""")
+                    Path("ci-artifacts/video-frame.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                    button("Done")
+                    wait("""const img = document.querySelector('img[alt^="frame-"]');
+                        return img && img.src.startsWith('data:image/jpeg') && !document.querySelector('video[aria-label="Local video preview"]')""")
+                    print("PASS local WebM decoding and still-frame selection before submission")
+                    wd("/execute/sync", {"args":[], "script":"""
                       const c = document.createElement('canvas');
                       c.width = 64; c.height = 32;
                       c.getContext('2d').fillRect(0,0,64,32);

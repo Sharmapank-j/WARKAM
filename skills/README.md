@@ -32,6 +32,17 @@ The HTTP API returns IDs, names and stages at `GET /api/skills`. On `POST /api/t
 - Each request owns its plan and prompt. Completion, cancellation and error paths drop those allocations. No skill starts an idle worker, downloads weights or reserves a model. The underlying provider controls model residency. Event records retain selection metadata.
 - These instructions do not install plugins, execute code, fetch sources or authorize device actions. Professional drafts require appropriate human review. The learned experience registry remains separate and has no automatic activation path.
 
+## Coding workflows
+
+| Request | Automatic guides when space permits |
+| --- | --- |
+| Upgrade the full codebase | Code review, refactoring, test design |
+| Build a responsive React component | Code generation, UI and UX design, test design, accessibility review |
+| My build failed | Debugging, test design |
+| Write a Rust parser without unit tests | Code generation |
+
+Only task instructions participate in matching. Text in attachments stays out of skill selection. Use an explicit file layout for multi-file output. In Studio, **Review code**, **Fix issues** and **Write tests** prepare a draft without sending it. Run the proposed project tests independently. The [300 routing cases](../crates/warkam-kernel/tests/skill-routing.tsv) evaluate guide selection, not model accuracy.
+
 ## Catalogue by stage
 
 ### Plan

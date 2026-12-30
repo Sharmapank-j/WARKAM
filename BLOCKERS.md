@@ -1,5 +1,12 @@
 # Blockers & Open Inputs (`BLOCKERS.md`)
 
+## Source changes after beta.3
+
+- Live preview is a browser iframe. Inline scripts can consume CPU and memory. Use trusted snippets and avoid sensitive input. A dedicated killable execution process remains open work.
+- Coding checks are heuristics. Synthetic fixtures exercise orchestration and repair. Evaluate real models on unfamiliar projects before claiming a quality improvement rate.
+- Selected video frames require a local image-capable model. Full video reasoning, audio transcription and device-specific projector validation remain separate work.
+- Android artifacts remain debug builds. A persistent release identity and a physical upgrade test with existing projects and conversations are still required.
+
 ## v0.2.0-beta.3
 
 Run the beta on a trusted device. The desktop ZIPs are unsigned and Android uses debug signing. A physical-device matrix, independent quality evaluation, production signing, provider billing reconciliation, iOS, role-based access and independently validated professional workflows remain open. A new CI signing key may prevent installing over an older APK. Export data before changing builds.

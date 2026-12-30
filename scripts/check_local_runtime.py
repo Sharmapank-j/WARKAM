@@ -464,7 +464,10 @@ print(json.dumps(dict(text="fixture reply")))
                         selected = [p for p in prompts if "Explain typography" in p and
                                     "Trace changed paths" in p and "Task guidance only." in p]
                         assert len(selected) >= 2, "Both browser sizes should submit selected skills"
-                        assert any(base64.b64decode(image[0]).startswith(bytes([255,216,255])) for image in seen_images)
+                        assert any(len(batch) == 2 and all(
+                            base64.b64decode(image).startswith(bytes([255,216,255])) for image in batch
+                        ) for batch in seen_images), "Expected one video still and one photo, both sent as JPEGs"
+                        assert not any("Rank concrete defects" in prompt and "PulseFlow" in prompt for prompt in prompts)
                         assert waiting.is_set()
                         assert not call("security/emergency-stop")["active"]
                         assert sum("slow-test-browser" in p for p in prompts) == 1

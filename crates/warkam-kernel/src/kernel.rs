@@ -3428,13 +3428,17 @@ fn sanitize_history_text(history: &str) -> String {
         "[PersistentProjectKnowledge]",
         "[UserKnowledge]",
     ];
-    warkam_inference::clean_public_text(history)
+    let filtered = history
         .lines()
         .filter(|line| !LEAKED_MARKERS.iter().any(|m| line.contains(m)))
+        .filter(|line| {
+            let trimmed = line.trim();
+            let possible_marker = trimmed.starts_with(['<', '[']);
+            !possible_marker || !warkam_inference::clean_public_text(line).is_empty()
+        })
         .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_string()
+        .join("\n");
+    warkam_inference::clean_public_text(&filtered)
 }
 
 fn section_label_for_layer(layer: ContextLayer) -> &'static str {
@@ -3609,6 +3613,9 @@ mod prompt_budget_tests {
             sanitize_history_text("Valid text [end of text]"),
             "Valid text"
         );
+        let source = "first\n\n    second\n[end of text]\n    third";
+        let expected = "first\n\n    second\n    third";
+        assert_eq!(sanitize_history_text(source), expected);
         let legacy = parse_history_lines("prior-message");
         assert_eq!(legacy.len(), 1);
         assert_eq!(legacy[0].role, "user");

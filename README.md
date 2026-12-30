@@ -40,7 +40,18 @@ Choose the [package for your platform](releases/v0.2.0-beta.3.md). Back up your 
 
 In Chat, skills are automatic by default. To inspect what ran, select the skill names below a response. Use the Skills menu for manual selection or to switch guidance off. The [routing regression](BENCHMARKS.md) covers English, Hindi and Hinglish prompts.
 
+## Live preview and coding in the current source
+
+1. Ask for a self-contained HTML page. Watch the static preview as the response streams. Choose **Code** to inspect it, then **Run JS** to enable inline JavaScript for this revision. **Stop JS** restores the static preview.
+2. Use **Open in Studio editor** for side-by-side editing. Try the **Responsive Landing** starter, switch between Fit, Tablet and Phone, and inspect console output. Editing the source stops scripts. Use trusted code and keep secrets out of previews.
+3. **Check Code** runs static checks. **Review code**, **Fix issues** and **Write tests** open an editable chat draft with a copy of up to 6,000 characters. Review the attachment and provider before sending. WARKAM does not execute generated project tests.
+4. Leave **Skills** on Auto for task-specific combinations. See the [coding workflows](skills/README.md#coding-workflows) and [preview limits](SECURITY.md#live-preview).
+
 ## Live answers and images
+
+The current source adds **Choose video frames** to the attachment menu. Scrub the local clip, choose **Add frame** and select **Done**. Review the stills before sending. The vision provider receives only the selected images. **Audio or video details** reads metadata. For spoken content, attach a transcript or subtitle file.
+
+For llama.cpp vision, install a compatible local vision runner and import the matching projector GGUF. In Models, select a text model and its projector or choose **Text only**. Ambiguous automatic pairing needs an explicit choice.
 
 In **Models**, choose an installed local Ollama model and select **Load and test**. Check for **Text + images**. In Chat, attach or paste up to three images, or use **Attach frame** on a supported camera or screen preview. Review the thumbnails before sending. The app resizes images and sends them to the local model for this turn. Reattach an image to ask about it again. Text and answers can remain in project history.
 
