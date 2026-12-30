@@ -3,8 +3,8 @@ package com.warkam.app.data
 import android.content.Context
 
 enum class RuntimeMode(val id: String, val label: String, val defaultUrl: String) {
-    STANDALONE("standalone", "On-device (Standalone)", "http://127.0.0.1:18787"),
-    PC_BRIDGE("bridge", "PC Bridge (adb reverse)", "http://127.0.0.1:8787"),
+    STANDALONE("standalone", "On-device", "http://127.0.0.1:18787"),
+    PC_BRIDGE("bridge", "PC bridge", "http://127.0.0.1:8787"),
 }
 
 class WarkamPrefs(context: Context) {

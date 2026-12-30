@@ -1,3 +1,4 @@
+import * as Drawer from "@radix-ui/react-dialog";
 import {
   ChevronDown,
   ChevronRight,
@@ -395,18 +396,16 @@ export function Sidebar({ status }: { status?: StatusResponse }) {
       </aside>
 
       {/* Mobile Slide-over Drawer */}
-      {mobileDrawerOpen && (
-        <div className="fixed inset-0 z-40 flex md:hidden">
-          <div
-            className="fixed inset-0 bg-[var(--wk-overlay)] backdrop-blur-sm"
-            onClick={() => setMobileDrawerOpen(false)}
-            aria-hidden="true"
-          />
-          <aside className="relative z-50 h-full w-64 max-w-[82vw] border-r border-border/80 shadow-[var(--wk-shadow-pop)]">
+      <Drawer.Root open={mobileDrawerOpen} onOpenChange={setMobileDrawerOpen}>
+        <Drawer.Portal>
+          <Drawer.Overlay className="fixed inset-0 z-40 bg-[var(--wk-overlay)] backdrop-blur-sm" />
+          <Drawer.Content className="wk-drawer fixed inset-y-0 left-0 z-50 w-[min(310px,88vw)] overflow-hidden rounded-r-3xl border-r border-border bg-surface shadow-[var(--wk-shadow-pop)]"
+            aria-describedby={undefined}>
+            <Drawer.Title className="sr-only">Workspace navigation</Drawer.Title>
             {railContent(true)}
-          </aside>
-        </div>
-      )}
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
     </>
   );
 }

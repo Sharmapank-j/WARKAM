@@ -1,6 +1,6 @@
 # Blockers & Open Inputs (`BLOCKERS.md`)
 
-## v0.2.0-beta.2
+## v0.2.0-beta.3
 
 Run the beta on a trusted device. The desktop ZIPs are unsigned and Android uses debug signing. A physical-device matrix, independent quality evaluation, production signing, provider billing reconciliation, iOS, role-based access and independently validated professional workflows remain open. A new CI signing key may prevent installing over an older APK. Export data before changing builds.
 

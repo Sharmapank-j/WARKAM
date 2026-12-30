@@ -66,7 +66,7 @@ export function ModelsView() {
   ];
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+    <div className="wk-models mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
       <ModelLibrary />
       <CloudModelsPanel emergencyStopActive={statusQuery.data?.emergency_stop_active} />
       <ImageGenPanel emergencyStopActive={statusQuery.data?.emergency_stop_active} />

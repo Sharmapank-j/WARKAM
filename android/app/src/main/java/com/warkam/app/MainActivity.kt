@@ -6,20 +6,32 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,6 +71,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         extractSharedText(intent)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -77,7 +93,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             WarkamTheme {
                 val scope = rememberCoroutineScope()
-                var activeTab by remember { mutableIntStateOf(0) }
+                var activeTab by rememberSaveable { mutableIntStateOf(0) }
                 var mode by remember { mutableStateOf(prefs.mode) }
                 var backendReady by remember { mutableStateOf(false) }
                 var status by remember { mutableStateOf(RuntimeStatusSnapshot(online = false)) }
@@ -88,19 +104,31 @@ class MainActivity : ComponentActivity() {
                 val logs by WarkamRuntimeService.logs.collectAsState()
                 val sharedText by sharedTextState
 
+                val focusManager = LocalFocusManager.current
+                var checkedConnection by remember(mode) { mutableStateOf(false) }
+                LaunchedEffect(sharedText) {
+                    if (!sharedText.isNullOrBlank()) activeTab = 0
+                }
+                BackHandler(enabled = activeTab != 0) { activeTab = 0 }
+
                 suspend fun refreshAll() {
                     val url = mode.defaultUrl
                     val ok = WarkamApiClient.pingHealth(url)
+                    if (mode.defaultUrl != url) return
+                    checkedConnection = true
                     backendReady = ok
                     telemetry = DeviceTelemetry.collect(this@MainActivity)
                     if (ok) {
-                        status = WarkamApiClient.fetchStatus(url)
-                        tasks = WarkamApiClient.fetchTasks(url)
+                        val snapshot = WarkamApiClient.fetchStatus(url)
+                        val recent = if (activeTab == 1) WarkamApiClient.fetchTasks(url) else emptyList()
+                        if (mode.defaultUrl != url) return
+                        status = snapshot
+                        if (activeTab == 1) tasks = recent
                     } else {
                         status = RuntimeStatusSnapshot(
                             online = false,
                             error = if (mode == RuntimeMode.STANDALONE) {
-                                runtimeError ?: "Starting local server on $url"
+                                runtimeError ?: "The on-device runtime is not responding."
                             } else {
                                 "Run `adb reverse tcp:8787 tcp:8787` on PC"
                             },
@@ -120,61 +148,27 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Scaffold(
-                    containerColor = WarkamObsidian,
-                    bottomBar = {
-                        NavigationBar(containerColor = WarkamGraphite) {
-                            NavigationBarItem(
-                                selected = activeTab == 0,
-                                onClick = { activeTab = 0 },
-                                icon = { Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Workspace") },
-                                label = { Text("Workspace") },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = WarkamAccent,
-                                    selectedTextColor = WarkamAccent,
-                                    unselectedIconColor = WarkamMuted,
-                                    unselectedTextColor = WarkamMuted,
-                                ),
-                            )
-                            NavigationBarItem(
-                                selected = activeTab == 1,
-                                onClick = {
-                                    activeTab = 1
-                                    scope.launch { refreshAll() }
-                                },
-                                icon = { Icon(Icons.Outlined.Memory, contentDescription = "Pulse") },
-                                label = { Text("Pulse") },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = WarkamAccent,
-                                    selectedTextColor = WarkamAccent,
-                                    unselectedIconColor = WarkamMuted,
-                                    unselectedTextColor = WarkamMuted,
-                                ),
-                            )
-                            NavigationBarItem(
-                                selected = activeTab == 2,
-                                onClick = {
-                                    activeTab = 2
-                                    telemetry = DeviceTelemetry.collect(this@MainActivity)
-                                },
-                                icon = { Icon(Icons.Outlined.Smartphone, contentDescription = "Device") },
-                                label = { Text("Device") },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = WarkamAccent,
-                                    selectedTextColor = WarkamAccent,
-                                    unselectedIconColor = WarkamMuted,
-                                    unselectedTextColor = WarkamMuted,
-                                ),
-                            )
-                        }
-                    },
-                ) { padding ->
-                    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                        when (activeTab) {
-                            0 -> WorkspaceWebView(
+                val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                Column(
+                    Modifier.fillMaxSize().background(WarkamObsidian)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                ) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        // Retain the WebView and running transfers when inspecting native tabs.
+                        // Recreate it on a connection change to isolate the two origins.
+                        key(mode) {
+                            WorkspaceWebView(
+                                visible = activeTab == 0,
+                                onLeaveWorkspace = { moveTaskToBack(true) },
                                 baseUrl = mode.defaultUrl,
                                 backendReady = backendReady,
-                                runtimeError = if (!backendReady && (localState == LocalRuntimeState.FAILED || mode == RuntimeMode.PC_BRIDGE)) status.error else null,
+                                runtimeError = when {
+                                    !checkedConnection || backendReady -> null
+                                    mode == RuntimeMode.PC_BRIDGE -> status.error
+                                    localState == LocalRuntimeState.STOPPED -> "The local runtime is stopped."
+                                    localState == LocalRuntimeState.STARTING -> null
+                                    else -> status.error
+                                },
                                 sharedText = sharedText,
                                 onClearSharedText = { sharedTextState.value = null },
                                 onRetryStart = {
@@ -185,7 +179,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenDeviceTab = { activeTab = 2 },
                             )
-                            1 -> PulseScreen(
+                        }
+                        if (activeTab == 1) {
+                            PulseScreen(
                                 mode = mode,
                                 localState = localState,
                                 status = status,
@@ -202,11 +198,16 @@ class MainActivity : ComponentActivity() {
                                 onRestartRuntime = { WarkamRuntimeService.restart(this@MainActivity) },
                                 onStopRuntime = { WarkamRuntimeService.stop(this@MainActivity) },
                             )
-                            else -> DeviceScreen(
+                        } else if (activeTab == 2) {
+                            DeviceScreen(
+                                localState = localState,
                                 mode = mode,
                                 telemetry = telemetry,
                                 logs = logs,
                                 onSelectMode = { next ->
+                                    if (mode == next) return@DeviceScreen
+                                    tasks = emptyList()
+                                    status = RuntimeStatusSnapshot(online = false)
                                     prefs.mode = next
                                     mode = next
                                     backendReady = false
@@ -215,9 +216,16 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                         WarkamRuntimeService.stop(this@MainActivity)
                                     }
-                                    scope.launch { refreshAll() }
                                 },
                             )
+                        }
+                    }
+                    if (!typing) {
+                        WorkspaceTabs(activeTab) { next ->
+                            focusManager.clearFocus(force = true)
+                            activeTab = next
+                            if (next == 1) scope.launch { refreshAll() }
+                            if (next == 2) telemetry = DeviceTelemetry.collect(this@MainActivity)
                         }
                     }
                 }
@@ -236,6 +244,41 @@ class MainActivity : ComponentActivity() {
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
             if (!shared.isNullOrBlank()) {
                 sharedTextState.value = shared
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceTabs(current: Int, onSelect: (Int) -> Unit) {
+    val tabs = listOf(
+        "Workspace" to Icons.Outlined.ChatBubbleOutline,
+        "Pulse" to Icons.Outlined.Memory,
+        "Device" to Icons.Outlined.Smartphone,
+    )
+    Row(
+        Modifier.fillMaxWidth().background(WarkamGraphite).selectableGroup()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        tabs.forEachIndexed { index, (name, icon) ->
+            val selected = index == current
+            val tint = if (selected) WarkamAccent else WarkamMuted
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
+                    .heightIn(min = 56.dp).padding(vertical = 3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(
+                    Modifier.size(54.dp, 28.dp).background(
+                        WarkamAccent.copy(alpha = if (selected) 0.16f else 0f), RoundedCornerShape(16.dp)
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp)) }
+                Text(name, color = tint, fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
             }
         }
     }

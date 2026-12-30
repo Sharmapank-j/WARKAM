@@ -1,3 +1,4 @@
+import { useStore } from "zustand";
 import { SkillPicker } from "./SkillPicker";
 import { type Skill, warkamApi } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
@@ -68,13 +69,14 @@ export function UniversalComposer({
     setSearchProvider,
     deviceActionPreview,
     setDeviceActionPreview,
-    attachments,
+    draft, attachments,
     addAttachment, activeSessionId,
     removeAttachment,
     setActiveView,
   } = useWarkamStore();
 
-  const [text, setText] = useState("");
+  const text = useStore(draft, s => s.text);
+  const setText = (value: string) => draft.setState({text: value});
   const [showControls, setShowControls] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
@@ -159,7 +161,7 @@ export function UniversalComposer({
     setVoiceListening(true);
     rec.onresult = (ev) => {
       const transcript = ev.results?.[0]?.[0]?.transcript ?? "";
-      setText((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      draft.setState(({text}) => ({text: text ? `${text} ${transcript}` : transcript}));
       setVoiceListening(false);
     };
     const finish = () => {
@@ -249,7 +251,7 @@ export function UniversalComposer({
         if (!textContent.trim() || textContent.length > 6000) throw Error("Attach a text excerpt of 1–6,000 characters.");
         attachment = {...meta, kind:"text", textContent};
       } else throw Error("Choose a JPEG, PNG, WebP, PDF, audio, video, or text file.");
-      if (activeSessionId === useWarkamStore.getState().activeSessionId) addAttachment(attachment);
+      if (draft === useWarkamStore.getState().draft && activeSessionId === useWarkamStore.getState().activeSessionId) addAttachment(attachment);
     } catch (e) {
       setFileError(e instanceof Error ? e.message : "Could not read file.");
     } finally { setLoadingFiles(n => n - 1); }
@@ -297,11 +299,11 @@ export function UniversalComposer({
       </div>}
       {/* Attachments & active tags */}
       {(attachments.length > 0 || webResearchRequested || deviceActionPreview) && (
-        <div className="flex flex-wrap items-center gap-1.5 px-1">
+        <div className="wk-attachments flex flex-wrap items-center gap-1.5 px-1">
           {attachments.map((att) => (
-            <Badge key={att.id} variant="accent" className="gap-1.5 pr-1">
+            <Badge key={att.id} variant="accent" className="max-w-full gap-1.5 pr-1">
               {att.image ? <img src={att.image} alt={att.name} className="h-14 w-14 rounded-lg object-contain"/> : <Paperclip className="h-3 w-3" />}
-              <span className="max-w-32 truncate">{att.name}</span> ({Math.max(1, Math.round(att.size / 1024))} KB)
+              <span className="min-w-0 max-w-32 truncate">{att.name}</span> ({Math.max(1, Math.round(att.size / 1024))} KB)
               <button
                 type="button"
                 aria-label={`Remove ${att.name}`}
@@ -396,6 +398,7 @@ export function UniversalComposer({
               setShowControls(false);
             }
           }}
+          enterKeyHint="send"
           rows={1}
           placeholder="Ask anything…"
           aria-label="Objective composer"
@@ -403,8 +406,13 @@ export function UniversalComposer({
         />
 
         {/* Progressive Advanced Routing & Intelligence Controls */}
-        {showControls && (
-          <div className="mb-2 mt-2 grid grid-cols-1 gap-3 rounded-xl border border-border/80 bg-bg/80 p-3 sm:grid-cols-3">
+        <Dialog open={showControls} onOpenChange={setShowControls}>
+          <DialogContent className="wk-tools-panel">
+            <DialogHeader>
+              <DialogTitle>Response settings</DialogTitle>
+              <DialogDescription>Choose how WARKAM handles your message.</DialogDescription>
+            </DialogHeader>
+            <div className="mb-3 mt-2 grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-muted">Intelligence depth</span>
@@ -465,7 +473,7 @@ export function UniversalComposer({
               </NativeSelect>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 sm:col-span-3">
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <label htmlFor="call-limit" className="text-[11px] text-muted">
                   Model calls per task
                 </label>
@@ -485,12 +493,39 @@ export function UniversalComposer({
                 Reviews apply in Deep / Maximum mode on eligible local models.
               </span>
             </div>
-          </div>
-        )}
+            </div>
+            <div className="grid grid-cols-2 gap-2 border-t border-border pt-3">
+              <Button variant={webResearchRequested ? "verified" : "secondary"}
+                aria-pressed={webResearchRequested} disabled={!webResearchRequested && (offline || offlineOnly)}
+                onClick={() => setWebResearchRequested(!webResearchRequested)}>
+                <Globe className="h-4 w-4"/>Web search
+              </Button>
+              <Button variant={deviceActionPreview ? "verified" : "secondary"} aria-pressed={deviceActionPreview}
+                onClick={() => setDeviceActionPreview(!deviceActionPreview)}>
+                <Smartphone className="h-4 w-4"/>Device preview
+              </Button>
+              {typeof navigator.mediaDevices?.getUserMedia === "function" && !/; wv\)/.test(navigator.userAgent) ?
+                <Button onClick={() => { setShowControls(false); void openMediaCapture("camera"); }}>
+                  <Camera className="h-4 w-4"/>Camera preview
+                </Button> :
+                <Button onClick={() => { setShowControls(false); fileRef.current?.click(); }}>
+                  <Camera className="h-4 w-4"/>Attach photo
+                </Button>}
+              {typeof navigator.mediaDevices?.getDisplayMedia === "function" &&
+                <Button onClick={() => { setShowControls(false); void openMediaCapture("screen"); }}>
+                  <MonitorUp className="h-4 w-4"/>Share screen
+                </Button>}
+              <Button onClick={() => {setShowControls(false); setActiveView("automation");}}>
+                <Clock className="h-4 w-4"/>Schedule
+              </Button>
+            </div>
+            <Button className="mt-3 w-full" variant="default" onClick={() => setShowControls(false)}>Done</Button>
+          </DialogContent>
+        </Dialog>
 
         {/* Composer Action Toolbar */}
-        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="flex flex-wrap items-center gap-0.5">
+        <div className="wk-toolbar mt-1 flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="wk-actions flex flex-wrap items-center gap-0.5">
             <input
               ref={fileRef}
               type="file"
@@ -515,6 +550,7 @@ export function UniversalComposer({
               variant={voiceListening ? "default" : "ghost"}
               size="icon"
               disabled={!speechSupported}
+              className={speechSupported ? "wk-mic" : "wk-mic wk-unavailable"}
               aria-label="Voice input"
               title={speechSupported ? "Voice input" : "Web Speech API unavailable in this browser"}
               onClick={handleVoice}
@@ -528,6 +564,8 @@ export function UniversalComposer({
               variant={webResearchRequested ? (offline || offlineOnly ? "secondary" : "verified") : "ghost"}
               size="icon"
               aria-pressed={webResearchRequested}
+              className="wk-search"
+              disabled={!webResearchRequested && (offline || offlineOnly)}
               aria-label="Toggle web search"
               title={
                 offline || offlineOnly
@@ -540,47 +578,10 @@ export function UniversalComposer({
             >
               <Globe className="h-4 w-4" />
             </Button>
-            {showControls && <>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Camera preview"
-              title="Local camera preview (multimodal inference requires vision model)"
-              onClick={() => openMediaCapture("camera")}
-            >
-              <Camera className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Screen share preview"
-              title="Local screen share preview"
-              onClick={() => openMediaCapture("screen")}
-            >
-              <MonitorUp className="h-4 w-4" />
-            </Button>
-            <Button
-              variant={deviceActionPreview ? "verified" : "ghost"}
-              size="icon"
-              aria-label="Toggle device action preview"
-              title="Device action preview"
-              onClick={() => setDeviceActionPreview(!deviceActionPreview)}
-            >
-              <Smartphone className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Schedule objective"
-              title="Open Automation & scheduled objectives"
-              onClick={() => setActiveView("automation")}
-            >
-              <Clock className="h-4 w-4" />
-            </Button>
-            </>}
+
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="wk-send-group flex flex-wrap items-center gap-1.5">
             {offline && (
               <span className="text-[11px] text-warn">Offline</span>
             )}
@@ -607,7 +608,9 @@ export function UniversalComposer({
               size="sm"
               aria-expanded={showControls}
               aria-label="More tools and response settings"
-              className="h-10 rounded-full bg-elevated/60 px-3 text-xs"
+              aria-haspopup="dialog"
+              title={`Response settings · ${intelligenceDepth}`}
+              className="wk-response-toggle h-10 rounded-full bg-elevated/60 px-3 text-xs"
               onClick={() => setShowControls(!showControls)}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -619,7 +622,7 @@ export function UniversalComposer({
               onClick={busy ? onStop : send}
               aria-label={busy ? "Stop task" : "Send objective"}
               title={busy ? "Stop this task" : "Send (Enter)"}
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-ink shadow-sm transition-all duration-150 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-muted disabled:opacity-60 disabled:shadow-none"
+              className="wk-send flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink shadow-sm transition-all duration-150 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-muted disabled:opacity-60 disabled:shadow-none"
             >
               {busy && onStop ? <Square className="h-4 w-4 fill-current" /> : busy ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

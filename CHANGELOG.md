@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.0-beta.3
+
+- Updated the Android workspace, launcher mark, native tabs, Pulse and Device. Kept the current WebView alive during tab changes and made disconnected sessions recoverable.
+- Improved mobile model selection, touch controls, keyboard clearance and navigation. Added editable prompt shortcuts and kept unsent text in memory while visiting Models.
+- Bound shared text insertion to the chat composer. Added regression coverage for narrow screens, dialog dismissal and conversation changes.
+- Bumped Android version code to 4. Retained the reviewed Wasmi 0.47.2 dependency.
+
 ## v0.2.0-beta.2
 
 - Upgraded Wasmi from 0.42.1 to 0.47.2 for [GHSA-g4v2-cjqp-rfmq](https://github.com/wasmi-labs/wasmi/security/advisories/GHSA-g4v2-cjqp-rfmq). Use beta.2 for all new installations.

@@ -85,6 +85,27 @@ export default function App() {
     }
   }, [theme, accent, customAccentHex, density, radiusPreset, font, textSize, reduceMotion, systemDark]);
 
+  // Android asks the page to unwind its own UI before leaving the workspace.
+  useEffect(() => {
+    const back = (event: Event) => {
+      const ui = useWarkamStore.getState();
+      const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"]');
+      const modal = dialogs[dialogs.length - 1];
+      if (modal) {
+        const close = modal.querySelector<HTMLButtonElement>('[aria-label="Close dialog"], [aria-label="Close navigation"]');
+        if (close) close.click();
+        else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      } else if (ui.commandPaletteOpen) ui.setCommandPaletteOpen(false);
+      else if (ui.mobileDrawerOpen) ui.setMobileDrawerOpen(false);
+      else if (ui.activeView !== "chat") ui.setActiveView("chat");
+      else if (ui.inspectorTurnId) ui.setInspectorTurnId(null);
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener("warkam:back", back);
+    return () => window.removeEventListener("warkam:back", back);
+  }, []);
+
   // Keyboard shortcuts: Alt+1..8 for core views.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -127,7 +148,7 @@ export default function App() {
     },
   });
 
-  const online = !statusQuery.isError;
+  const online = statusQuery.isSuccess;
 
   const renderView = () => {
     switch (activeView) {
@@ -178,7 +199,7 @@ export default function App() {
         <Sidebar status={statusQuery.data} />
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar status={statusQuery.data} online={online} />
-          {!online && (
+          {statusQuery.isError && (
             <OfflineBanner onRetry={() => statusQuery.refetch()} />
           )}
           <main className="min-h-0 flex-1 overflow-y-auto">

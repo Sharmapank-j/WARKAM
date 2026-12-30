@@ -4,7 +4,7 @@ All AI coding agents (Antigravity, Codex, Claude Code, GitHub Copilot, etc.) wor
 
 ## Identity & Scope
 
-- **Product:** WARKAM — Universal Adaptive Intelligence and Action Harness (`V1`, currently `v0.2.0-beta.2`, mature target `v1.0.0`).
+- **Product:** WARKAM — Universal Adaptive Intelligence and Action Harness (`V1`, currently `v0.2.0-beta.3`, mature target `v1.0.0`).
 - **Architecture:** Rust-first modular monolith (13 acyclic crates under `crates/`), consolidating all 48 architectural subsystems.
 - **Deployment default:** Local-first, offline-safe, zero paid cloud expenditure by default.
 - **Primary docs to inspect before edits:**

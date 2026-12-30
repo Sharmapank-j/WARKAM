@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -71,29 +74,30 @@ fun PulseScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
-                Text("System Pulse", color = WarkamText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Text("Live backend status & native Android sensors", color = WarkamMuted, fontSize = 12.sp)
+            Column(Modifier.weight(1f)) {
+                Text("Pulse", color = WarkamText, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (status.online) "Connected" else "Waiting for runtime",
+                    color = if (status.online) WarkamVerified else WarkamWarn, fontSize = 14.sp)
             }
             OutlinedButton(onClick = onRefresh) {
-                Text("Refresh", color = WarkamAccent, fontSize = 12.sp)
+                Text("Refresh", color = WarkamAccent, fontSize = 13.sp)
             }
         }
 
         // Runtime & Safety Control Card
-        SurfaceCard("Runtime & Safety") {
+        SurfaceCard("Runtime and safety") {
             StatusRow("Mode", mode.label, WarkamText)
             StatusRow(
                 "Backend",
-                if (status.online) "Online · ${status.generation} v${status.version}" else "Offline (${status.error ?: "unreachable"})",
+                if (status.online) "v${status.version}" else status.error ?: "Offline",
                 if (status.online) WarkamVerified else WarkamWarn,
             )
             if (mode == RuntimeMode.STANDALONE) {
-                StatusRow("On-device Service", localState.name.lowercase(), WarkamAccent)
+                StatusRow("Local service", localState.name.lowercase(), WarkamAccent)
             }
-            StatusRow("Audit Entries", if (status.online) "${status.auditEntries}" else "—", WarkamText)
-            StatusRow("Capabilities / Memory", if (status.online) "${status.capabilitiesCount} / ${status.memoryCount}" else "—", WarkamText)
-            StatusRow("Network Policy", if (status.offlineOnly) "offline-only (loopback)" else "external permitted", WarkamAccent)
+            StatusRow("Audit entries", if (status.online) "${status.auditEntries}" else "—", WarkamText)
+            StatusRow("Tools / memories", if (status.online) "${status.capabilitiesCount} / ${status.memoryCount}" else "—", WarkamText)
+            StatusRow("Network policy", if (!status.online) "Unknown" else if (status.offlineOnly) "offline-only (loopback)" else "external permitted", WarkamAccent)
 
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -108,31 +112,33 @@ fun PulseScreen(
                 ) {
                     Text(
                         if (status.emergencyStopActive) "Release Emergency Stop" else "Emergency Stop",
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
 
             if (mode == RuntimeMode.STANDALONE) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = onStartRuntime, modifier = Modifier.weight(1f)) {
-                        Text("Start", color = WarkamText, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    val compact = PaddingValues(horizontal = 4.dp, vertical = 10.dp)
+                    OutlinedButton(onClick = onStartRuntime, contentPadding = compact, modifier = Modifier.weight(1f),
+                        enabled = localState in setOf(LocalRuntimeState.STOPPED, LocalRuntimeState.FAILED)) {
+                        Text("Start", fontSize = 13.sp)
                     }
-                    OutlinedButton(onClick = onRestartRuntime, modifier = Modifier.weight(1f)) {
-                        Text("Restart", color = WarkamAccent, fontSize = 12.sp)
+                    OutlinedButton(onClick = onRestartRuntime, contentPadding = compact, modifier = Modifier.weight(1f), enabled = localState != LocalRuntimeState.STARTING) {
+                        Text("Restart", fontSize = 13.sp)
                     }
-                    OutlinedButton(onClick = onStopRuntime, modifier = Modifier.weight(1f)) {
-                        Text("Stop", color = WarkamWarn, fontSize = 12.sp)
+                    OutlinedButton(onClick = onStopRuntime, contentPadding = compact, modifier = Modifier.weight(1f), enabled = localState != LocalRuntimeState.STOPPED) {
+                        Text("Stop", fontSize = 13.sp)
                     }
                 }
             }
         }
 
         // Native Android Sensors Card
-        SurfaceCard("Native Android Sensors") {
+        SurfaceCard("Device health") {
             StatusRow("Device", "${telemetry.manufacturer} ${telemetry.model}", WarkamText)
-            StatusRow("RAM Free", "${telemetry.ramFreeMb} MB / ${telemetry.ramTotalMb} MB", WarkamText)
+            StatusRow("RAM available", "${telemetry.ramFreeMb} MB / ${telemetry.ramTotalMb} MB", WarkamText)
             LinearProgressIndicator(
                 progress = { ramUsedPct },
                 modifier = Modifier.fillMaxWidth().height(6.dp),
@@ -154,22 +160,22 @@ fun PulseScreen(
         }
 
         // Active Inference Engines Card
-        SurfaceCard("Ready Inference Engines") {
+        SurfaceCard("Available providers") {
             if (!status.online) {
-                Text("Start or connect to the WARKAM backend to inspect ready engines.", color = WarkamMuted, fontSize = 12.sp)
+                Text("Start or connect to the WARKAM backend to inspect ready engines.", color = WarkamMuted, fontSize = 13.sp)
             } else if (status.readyProviders.isEmpty()) {
-                Text("No ready inference engines reported.", color = WarkamWarn, fontSize = 12.sp)
+                Text("No ready inference engines reported.", color = WarkamWarn, fontSize = 13.sp)
             } else {
                 status.readyProviders.forEach { label ->
-                    Text("• $label", color = WarkamText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text("• $label", color = WarkamText, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                 }
             }
         }
 
         // Recent Durable Tasks
-        SurfaceCard("Recent Tasks (${tasks.size})") {
+        SurfaceCard("Recent tasks (${tasks.size})") {
             if (tasks.isEmpty()) {
-                Text("No tasks persisted yet. Open Workspace to execute an objective.", color = WarkamMuted, fontSize = 12.sp)
+                Text("No tasks persisted yet. Open Workspace to execute an objective.", color = WarkamMuted, fontSize = 13.sp)
             } else {
                 tasks.forEach { t ->
                     Column(
@@ -180,11 +186,11 @@ fun PulseScreen(
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(t.objective, color = WarkamText, fontSize = 12.sp, maxLines = 2)
+                        Text(t.objective, color = WarkamText, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             "${t.state} · risk:${t.risk} · ${t.id.take(12)}",
                             color = WarkamMuted,
-                            fontSize = 10.sp,
+                            fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,
                         )
                     }
@@ -199,12 +205,12 @@ internal fun SurfaceCard(title: String, content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, WarkamSlate, RoundedCornerShape(14.dp))
-            .background(WarkamGraphite, RoundedCornerShape(14.dp))
-            .padding(14.dp),
+            .border(1.dp, WarkamSlate, RoundedCornerShape(20.dp))
+            .background(WarkamGraphite, RoundedCornerShape(20.dp))
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(title, color = WarkamAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = WarkamText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         content()
     }
 }
@@ -212,11 +218,12 @@ internal fun SurfaceCard(title: String, content: @Composable () -> Unit) {
 @Composable
 internal fun StatusRow(label: String, value: String, valueColor: Color) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Text(label, color = WarkamMuted, fontSize = 12.sp)
-        Text(value, color = valueColor, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        Text(label, modifier = Modifier.weight(0.45f), color = WarkamMuted, fontSize = 14.sp)
+        Text(value, modifier = Modifier.weight(0.55f), textAlign = TextAlign.End,
+            color = valueColor, fontWeight = FontWeight.Medium, fontSize = 14.sp)
     }
 }

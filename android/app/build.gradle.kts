@@ -12,8 +12,8 @@ android {
         applicationId = "com.warkam.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.0-beta.2"
+        versionCode = 4
+        versionName = "0.2.0-beta.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

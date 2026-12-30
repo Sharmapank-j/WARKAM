@@ -46,10 +46,10 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
     <Dialog open={open} onOpenChange={setOpen}>
       <Button type="button" variant={selected.length ? "secondary" : "ghost"} size="sm"
         disabled={disabled} aria-label="Choose skills" aria-haspopup="dialog"
-        className="h-9 rounded-full px-2 text-xs" onClick={() => { setSearch(""); setOpen(true); }}>
-        <Layers3 className="h-4 w-4" /> Skills · {status}
+        className="wk-skills h-9 rounded-full px-2 text-xs" onClick={() => { setSearch(""); setOpen(true); }}>
+        <Layers3 className="h-4 w-4" /> Skills<span> · {status}</span>
       </Button>
-      <DialogContent className="flex max-h-[88dvh] flex-col gap-3 overflow-hidden p-4 sm:p-5">
+      <DialogContent className="wk-skill-sheet flex max-h-[88dvh] flex-col gap-3 overflow-hidden p-4 sm:p-5">
         <DialogHeader className="mb-0">
           <DialogTitle>Skills for this message</DialogTitle>
           <DialogDescription>
@@ -73,7 +73,7 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
             placeholder={data ? `Search ${data.skills.length} skills` : "Search skills"}
             onChange={e => setSearch(e.target.value)} className="w-full bg-transparent text-base outline-none" />
         </label>
-        <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1">
+        <div className="wk-skill-list min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1">
           {catalog.isError ? <Button onClick={() => void catalog.refetch()}>Retry loading skills</Button>
             : !data ? <p role="status">Loading skills…</p> : <>
               {!term && <div className="flex flex-wrap gap-1.5">

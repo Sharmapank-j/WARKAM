@@ -56,6 +56,56 @@ def check_chat(url):
               el.click();
               return true""")
 
+        def check_phone():
+            def size(width, height):
+                wd("/goog/cdp/execute", {"cmd": "Emulation.setDeviceMetricsOverride", "params": {
+                    "width": width, "height": height, "deviceScaleFactor": 1, "mobile": True}})
+
+            def back():
+                assert wd("/execute/sync", {"args": [], "script":
+                    "return !window.dispatchEvent(new Event('warkam:back', {cancelable:true}))"})
+
+            size(360, 720)
+            wd("/url", {"url": url})
+            wait("""return document.querySelector('.wk-shortcuts button')?.offsetWidth &&
+                !document.querySelector('[aria-label="Choose skills"]')?.disabled""")
+            for width, height in [(320, 568), (360, 720), (390, 330), (720, 330), (412, 810)]:
+                size(width, height)
+                wait("""const buttons = ['Attach file', 'Choose skills', 'More tools and response settings', 'Send objective']
+                      .map(label => document.querySelector('button[aria-label="' + label + '"]')?.getBoundingClientRect());
+                    const header = document.querySelector('.wk-load-model')?.getBoundingClientRect();
+                    const toolbar = document.querySelector('.wk-toolbar');
+                    return header && header.height >= 44 && header.right <= innerWidth
+                      && toolbar && toolbar.scrollWidth <= toolbar.clientWidth + 1
+                      && buttons.every(b => b && b.width >= 44 && b.height >= 44 && b.left >= 0
+                        && b.right <= innerWidth && b.bottom <= innerHeight && Math.abs(b.top - buttons[0].top) < 2)
+                      && document.querySelector('main').scrollWidth <= innerWidth""")
+                if width in (320, 360, 390):
+                    Path(f"ci-artifacts/compose-{width}-{height}.png").write_bytes(base64.b64decode(wd("/screenshot")))
+            print("PASS phone toolbar, small-screen and keyboard-height viewports")
+            button("Study")
+            wait("""return document.querySelector('textarea')?.value.startsWith('Explain this step by step')""")
+            wait("""const more = document.querySelector('[aria-label="More tools and response settings"]');
+                if (!more) return false;
+                more.click(); return true""")
+            wait("""return !!document.querySelector('[role="dialog"] #provider-route')""")
+            back()
+            wait("""return !document.querySelector('[role="dialog"]')""")
+            open_nav_if_closed()
+            wait("""return !!document.querySelector('.wk-drawer')""")
+            back()
+            wait("""return !document.querySelector('.wk-drawer')""")
+            button("Manage models")
+            wait("""return !!document.querySelector('main .wk-load-model')""")
+            back()
+            wait("""return document.querySelector('textarea')?.value.startsWith('Explain this step by step')""")
+            wait("""const btn = document.querySelector('[aria-label="Start new chat"]');
+                if (!btn || btn.disabled) return false;
+                btn.click(); return true""")
+            wait("""return document.querySelector('textarea')?.value === '' &&
+                !Object.values(localStorage).some(value => value.includes("Explain this step by step and quiz me"))""")
+            print("PASS Back, draft restoration, new-chat reset and no draft persistence")
+
         try:
             for _ in range(60):
                 try:
@@ -66,6 +116,7 @@ def check_chat(url):
             options = {"browserName": "chrome", "goog:chromeOptions":
                        {"args": ["--headless", "--disable-dev-shm-usage", "--disable-background-networking"]}}
             session = "/session/" + wd("/session", {"capabilities": {"alwaysMatch": options}})["sessionId"]
+            check_phone()
             for width, height in [(390, 844), (1366, 900)]:
                 wd("/goog/cdp/execute", {"cmd": "Emulation.setDeviceMetricsOverride", "params": {
                     "width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600}})
@@ -73,6 +124,8 @@ def check_chat(url):
                 wait("""const el = document.querySelector('textarea[aria-label="Objective composer"]')
                     return el && el.offsetWidth && el.getBoundingClientRect().bottom <= innerHeight
                       && document.documentElement.scrollWidth <= innerWidth""")
+                wait("""return !document.querySelector('[aria-label="Choose skills"]')?.disabled""")
+                time.sleep(.3)  # Capture the settled greeting and toolbar.
                 Path(f"ci-artifacts/chat-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
                 wait("""return [...document.querySelectorAll("button")].some(x => x.offsetWidth && x.innerText.includes("Load model file"))""")
                 open_view("Models")

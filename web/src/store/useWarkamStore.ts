@@ -1,4 +1,4 @@
-import { create } from "zustand";
+import { create, createStore } from "zustand";
 import { persist } from "zustand/middleware";
 import type {
   IntelligenceDepth,
@@ -7,6 +7,9 @@ import type {
   TaskOutcome,
   WorkspaceLayout,
 } from "@/types/contracts";
+
+// A draft lives only in memory. Keep keystrokes out of the persisted session store.
+const createDraft = () => createStore(() => ({ text: "" }));
 
 export type ThemeMode = "dark" | "midnight" | "amoled" | "light" | "system";
 export type AccentPreset = "periwinkle" | "mint" | "ice" | "amber" | "rose";
@@ -166,6 +169,7 @@ interface WarkamState {
   webResearchRequested: boolean;
   searchProvider: "auto" | "wikipedia" | "duckduckgo" | "google_cse";
   deviceActionPreview: boolean;
+  draft: ReturnType<typeof createDraft>;
   attachments: LocalAttachment[];
 
   // Active conversation, user projects, saved local history & selection
@@ -340,6 +344,7 @@ export const useWarkamStore = create<WarkamState>()(
       webResearchRequested: false,
       searchProvider: "auto",
       deviceActionPreview: false,
+      draft: createDraft(),
       attachments: [],
 
       turns: [],
@@ -470,6 +475,7 @@ export const useWarkamStore = create<WarkamState>()(
           homeRefreshSeed: s.homeRefreshSeed + 1,
           inspectorTurnId: null,
           attachments: [],
+          draft: createDraft(),
           activeView: "chat",
           mobileDrawerOpen: false,
         })),
@@ -487,6 +493,7 @@ export const useWarkamStore = create<WarkamState>()(
           homeRefreshSeed: s.homeRefreshSeed + 1,
           inspectorTurnId: null,
           attachments: [],
+          draft: createDraft(),
           activeView: "chat",
           mobileDrawerOpen: false,
         })),
@@ -504,6 +511,8 @@ export const useWarkamStore = create<WarkamState>()(
               s.turns
             ),
             turns: target.turns,
+            attachments: [],
+            draft: createDraft(),
             activeSessionId: target.id,
             activeProjectId: target.projectId ?? null,
             inspectorTurnId: null,
@@ -538,11 +547,15 @@ export const useWarkamStore = create<WarkamState>()(
           activeSessionId: s.activeSessionId === id ? null : s.activeSessionId,
           activeProjectId: s.activeSessionId === id ? null : s.activeProjectId,
           turns: s.activeSessionId === id ? [] : s.turns,
+          draft: s.activeSessionId === id ? createDraft() : s.draft,
+          attachments: s.activeSessionId === id ? [] : s.attachments,
         })),
       clearSavedSessions: () =>
         set({
           savedSessions: [],
           activeSessionId: null,
+          draft: createDraft(),
+          attachments: [],
         }),
       createProject: (input) => {
         const id = `prj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
