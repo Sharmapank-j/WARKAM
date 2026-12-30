@@ -97,6 +97,28 @@ def check_chat(url):
             wait("""return !document.querySelector('.wk-drawer')""")
             button("Manage models")
             wait("""return !!document.querySelector('main .wk-load-model')""")
+            for width in (320, 390):
+                size(width, 720)
+                wait("""const files = document.querySelector('.wk-model-files');
+                      const field = document.querySelector('[aria-label="Local GGUF file"]');
+                      const del = document.querySelector('[aria-label="Delete model file"]');
+                      return field && del && field.clientWidth >= innerWidth * 0.60 &&
+                        files.scrollWidth <= files.clientWidth && del.getBoundingClientRect().top >= field.getBoundingClientRect().bottom;""")
+            wd("/execute/sync", {"args": [], "script": """
+                const dt = new DataTransfer();
+                dt.items.add(new File(['GGUF'], 'sample-file-selected-for-import.gguf'));
+                const input = document.querySelector('main input[accept=".gguf"]');
+                input.files = dt.files;
+                input.dispatchEvent(new Event('change', {bubbles:true}));
+            """})
+            wait("""const box = document.querySelector('.wk-staged');
+                return box && box.innerText.includes('Import GGUF') && box.scrollWidth <= box.clientWidth;""")
+            Path("ci-artifacts/import-390.png").write_bytes(base64.b64decode(wd("/screenshot")))
+            wd("/execute/sync", {"args": [], "script": """
+                document.querySelector('[aria-label="Discard selection"]').click()
+            """})
+            wait("return !document.querySelector('.wk-staged')")
+            print("PASS readable model selector and staged GGUF import with discard")
             back()
             wait("""return document.querySelector('textarea')?.value.startsWith('Explain this step by step')""")
             wait("""const btn = document.querySelector('[aria-label="Start new chat"]');
@@ -149,6 +171,7 @@ def check_chat(url):
                      return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth &&
                         rect.bottom <= innerHeight && dialog.scrollWidth <= dialog.clientWidth &&
                         done.contains(document.elementFromPoint(x + width / 2, y + height / 2))""")
+                time.sleep(.25)
                 Path(f"ci-artifacts/skills-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
                 done = wd("/element", {"using": "xpath", "value": "//button[normalize-space(.)='Done']"})
                 wd("/element/" + next(iter(done.values())) + "/click", {})

@@ -93,7 +93,7 @@ export function ModelLibrary() {
       <p className="mt-1 text-xs text-muted">Project {project} · {info?.platform ?? "Checking device…"}</p></div>
       <ModelPicker primary />
     </header>
-    {staged && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent/30 bg-accent/5 p-3">
+    {staged && <div className="wk-staged flex flex-wrap items-center gap-3 rounded-xl border border-accent/30 bg-accent/5 p-3">
       <HardDrive className="h-5 w-5 text-accent" />
       <div className="min-w-0 flex-1 basis-44"><p className="break-all font-medium">{staged.name}</p>
       <p className="text-xs text-muted">{size(staged.size)} · Copies the file into this project. Only import trusted models.</p></div>

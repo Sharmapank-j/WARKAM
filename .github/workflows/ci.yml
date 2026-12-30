@@ -76,6 +76,9 @@ jobs:
         working-directory: web
         run: npm ci
 
+      - name: Check conversation drafts and project boundaries
+        run: node --experimental-strip-types --test web/tests/drafts.test.mjs
+
       - name: Typecheck React/TS UI
         working-directory: web
         run: npm run typecheck

@@ -547,6 +547,7 @@ export const useWarkamStore = create<WarkamState>()(
           activeSessionId: s.activeSessionId === id ? null : s.activeSessionId,
           activeProjectId: s.activeSessionId === id ? null : s.activeProjectId,
           turns: s.activeSessionId === id ? [] : s.turns,
+          inspectorTurnId: s.activeSessionId === id ? null : s.inspectorTurnId,
           draft: s.activeSessionId === id ? createDraft() : s.draft,
           attachments: s.activeSessionId === id ? [] : s.attachments,
         })),
@@ -554,6 +555,9 @@ export const useWarkamStore = create<WarkamState>()(
         set({
           savedSessions: [],
           activeSessionId: null,
+          activeProjectId: null,
+          inspectorTurnId: null,
+          turns: [],
           draft: createDraft(),
           attachments: [],
         }),
@@ -616,6 +620,9 @@ export const useWarkamStore = create<WarkamState>()(
             activeProjectId: clearActive ? null : s.activeProjectId,
             activeSessionId: deleteChats && clearActive ? null : s.activeSessionId,
             turns: deleteChats && clearActive ? [] : s.turns,
+            draft: deleteChats && clearActive ? createDraft() : s.draft,
+            attachments: deleteChats && clearActive ? [] : s.attachments,
+            inspectorTurnId: deleteChats && clearActive ? null : s.inspectorTurnId,
           };
         }),
       setSelectedProjectId: (selectedProjectId) => set({ selectedProjectId }),

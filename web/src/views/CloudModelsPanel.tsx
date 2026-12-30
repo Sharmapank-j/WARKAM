@@ -178,16 +178,16 @@ export function CloudModelsPanel({ emergencyStopActive }: { emergencyStopActive?
 
   return (
     <Card aria-label="Cloud models and APIs">
-      <CardHeader>
+      <CardHeader className="flex-wrap">
         <CardTitle className="flex items-center gap-2">
           <Cloud className="h-4 w-4 text-accent" />
           <span>Cloud Models &amp; APIs</span>
         </CardTitle>
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 sm:w-auto">
           <Badge variant={allowCloud ? "warn" : "verified"}>
             {allowCloud ? "Cloud Opt-In Enabled" : "Local-Only Default"}
           </Badge>
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-muted">
+          <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-muted">
             <span>Allow cloud API calls</span>
             <Switch
               checked={allowCloud}
