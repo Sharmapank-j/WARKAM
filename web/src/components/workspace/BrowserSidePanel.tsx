@@ -9,16 +9,20 @@ import {
   Globe,
   Loader2,
   Maximize2,
+  Mic,
   Minimize2,
   MousePointer2,
   MousePointerClick,
   RefreshCw,
+  Send,
   ShieldAlert,
   Square,
   Type,
   X,
 } from "lucide-react";
 import { warkamApi, type BrowserSnapshot } from "@/lib/api";
+import { isSttSupported } from "@/lib/voice";
+import { useWarkamStore } from "@/store/useWarkamStore";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +30,8 @@ import { Input } from "@/components/ui/input";
 interface BrowserSidePanelProps {
   syncTick: number;
   fullscreenSignal?: { seq: number; enabled: boolean } | null;
+  lastReply?: string;
+  onCommand?: (text: string) => void;
   onClose: () => void;
   onSnapshot?: (snap: BrowserSnapshot) => void;
 }
@@ -37,6 +43,9 @@ const QUICK_KEYS = [
   { label: "Tab", key: "Tab" },
   { label: "Esc", key: "Escape" },
   { label: "Space", key: "Space" },
+  { label: "K", key: "k" },
+  { label: "M", key: "m" },
+  { label: "F", key: "f" },
   { label: "↑", key: "ArrowUp" },
   { label: "↓", key: "ArrowDown" },
 ];
@@ -44,11 +53,17 @@ const QUICK_KEYS = [
 export function BrowserSidePanel({
   syncTick,
   fullscreenSignal,
+  lastReply,
+  onCommand,
   onClose,
   onSnapshot,
 }: BrowserSidePanelProps) {
+  const { voiceSettings } = useWarkamStore();
   const [snap, setSnap] = useState<BrowserSnapshot | null>(null);
   const [urlInput, setUrlInput] = useState("https://www.youtube.com");
+  const [cmdDraft, setCmdDraft] = useState("");
+  const [listening, setListening] = useState(false);
+  const recRef = useRef<{ abort: () => void } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pointerMode, setPointerMode] = useState<PointerMode>("click");
@@ -92,6 +107,74 @@ export function BrowserSidePanel({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [isFullscreen]);
+
+  useEffect(() => () => recRef.current?.abort(), []);
+
+  const submitFullscreenCommand = (override?: string) => {
+    const cmd = (override ?? cmdDraft).trim();
+    if (!cmd || !onCommand) return;
+    setCmdDraft("");
+    onCommand(cmd);
+  };
+
+  const toggleFullscreenVoice = () => {
+    if (!isSttSupported() || !voiceSettings.enabled || !onCommand) return;
+    if (!voiceSettings.consentGranted) {
+      setError("Allow dictation once in Chat or Settings → Voice & Speech before using fullscreen mic.");
+      return;
+    }
+    if (recRef.current) {
+      recRef.current.abort();
+      recRef.current = null;
+      setListening(false);
+      return;
+    }
+    const ctor =
+      (window as unknown as Record<string, unknown>).SpeechRecognition ??
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+    if (typeof ctor !== "function") return;
+    const rec = new (ctor as new () => {
+      lang: string;
+      continuous: boolean;
+      interimResults: boolean;
+      onresult: ((ev: {
+        resultIndex: number;
+        results: ArrayLike<{ 0: { transcript: string } }>;
+      }) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+      abort: () => void;
+    })();
+    rec.lang = voiceSettings.language || "en-US";
+    rec.continuous = false;
+    rec.interimResults = false;
+    setListening(true);
+    rec.onresult = (ev) => {
+      const idx = ev.resultIndex ?? ev.results.length - 1;
+      const text = (ev.results?.[idx]?.[0]?.transcript ?? "").trim();
+      if (!text) return;
+      if (voiceSettings.autoSend) {
+        submitFullscreenCommand(text);
+      } else {
+        setCmdDraft((prev) => (prev ? `${prev} ${text}` : text));
+      }
+    };
+    const done = () => {
+      if (recRef.current === rec) {
+        recRef.current = null;
+        setListening(false);
+      }
+    };
+    rec.onerror = done;
+    rec.onend = done;
+    recRef.current = rec;
+    try {
+      rec.start();
+    } catch {
+      done();
+    }
+  };
 
   const handleNavigate = async (target?: string) => {
     const url = (target ?? urlInput).trim();
@@ -374,7 +457,7 @@ export function BrowserSidePanel({
                   if (pt) void handleAction({ action: pointerMode, x: pt.x, y: pt.y });
                 }}
                 className={`block select-none rounded-control ${
-                  isFullscreen ? "max-h-[calc(100vh-195px)] max-w-full h-auto w-auto" : "w-full"
+                  isFullscreen ? "max-h-[calc(100vh-255px)] max-w-full h-auto w-auto" : "w-full"
                 } ${pointerMode === "hover" ? "cursor-default" : "cursor-crosshair"}`}
               />
 
@@ -485,6 +568,50 @@ export function BrowserSidePanel({
             </span>
           </div>
         </div>
+
+        {/* Compact Chat & Voice command bar while in Fullscreen */}
+        {isFullscreen && onCommand && (
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-control border border-accent/40 bg-surface/95 p-2 shadow-sm">
+            {isSttSupported() && voiceSettings.enabled && (
+              <Button
+                size="icon"
+                variant={listening ? "default" : "secondary"}
+                className="h-8 w-8 shrink-0"
+                aria-label="Voice command in fullscreen"
+                title={`Voice command (${voiceSettings.language})`}
+                onClick={toggleFullscreenVoice}
+              >
+                <Mic className={`h-3.5 w-3.5 ${listening ? "animate-pulse" : ""}`} />
+              </Button>
+            )}
+            <Input
+              value={cmdDraft}
+              onChange={(e) => setCmdDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  submitFullscreenCommand();
+                }
+              }}
+              placeholder="Command WARKAM in fullscreen (e.g. scroll down, press f, mute, click Skip, read this page, exit fullscreen)…"
+              aria-label="Fullscreen chat command"
+              className="h-8 min-w-[180px] flex-1 text-xs"
+            />
+            <Button
+              size="sm"
+              className="h-8 px-3 text-xs"
+              disabled={!cmdDraft.trim()}
+              onClick={() => submitFullscreenCommand()}
+            >
+              <Send className="h-3.5 w-3.5" /> Send
+            </Button>
+            {lastReply && (
+              <span className="hidden max-w-[320px] truncate text-[11px] text-muted xl:inline">
+                {lastReply.replace(/\*\*/g, "").slice(0, 90)}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Collapsible interactive refs */}
         {showElements && snap && (
