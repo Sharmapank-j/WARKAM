@@ -7,10 +7,18 @@ import {
   Bot,
   ChevronsDown,
   ChevronsUp,
+  Crosshair,
   ExternalLink,
   Globe,
+  Hand,
+  Keyboard,
   Loader2,
+  Maximize2,
+  Minimize2,
+  Mouse,
+  MousePointer2,
   MousePointerClick,
+  PanelRight,
   Play,
   RefreshCw,
   ShieldAlert,
@@ -33,7 +41,30 @@ interface ActionLogItem {
   detail?: string;
 }
 
+type PointerMode = "click" | "hover" | "double_click" | "right_click" | "drag";
+
+const POINTER_MODES: { id: PointerMode; label: string }[] = [
+  { id: "click", label: "Click" },
+  { id: "hover", label: "Hover" },
+  { id: "double_click", label: "Double" },
+  { id: "right_click", label: "Right" },
+  { id: "drag", label: "Drag" },
+];
+
+const QUICK_KEYS = [
+  { label: "Enter", key: "Enter" },
+  { label: "Tab", key: "Tab" },
+  { label: "Esc", key: "Escape" },
+  { label: "Bksp", key: "Backspace" },
+  { label: "Space", key: "Space" },
+  { label: "↑", key: "ArrowUp" },
+  { label: "↓", key: "ArrowDown" },
+  { label: "PgUp", key: "PageUp" },
+  { label: "PgDn", key: "PageDown" },
+];
+
 const QUICK_SITES = [
+  { label: "YouTube", url: "https://www.youtube.com" },
   { label: "Wikipedia", url: "https://en.wikipedia.org/wiki/Main_Page" },
   { label: "Example", url: "https://example.com" },
   { label: "MDN Docs", url: "https://developer.mozilla.org/en-US/" },
@@ -58,6 +89,28 @@ export function BrowserView() {
   const [agentGoal, setAgentGoal] = useState("");
   const [agentRunning, setAgentRunning] = useState(false);
   const stopAgentRef = useRef(false);
+
+  // On-screen pointer, cursor HUD & overlay controls
+  const [pointerMode, setPointerMode] = useState<PointerMode>("click");
+  const [showRefs, setShowRefs] = useState(true);
+  const [showCursor, setShowCursor] = useState(true);
+  const [wheelCapture, setWheelCapture] = useState(false);
+  const [keyCapture, setKeyCapture] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showFsElements, setShowFsElements] = useState(false);
+  const fsContainerRef = useRef<HTMLDivElement | null>(null);
+  const [hoveredRef, setHoveredRef] = useState<number | null>(null);
+  const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
+  const [dragState, setDragState] = useState<{
+    sx: number;
+    sy: number;
+    cx: number;
+    cy: number;
+  } | null>(null);
+  const viewportStageRef = useRef<HTMLDivElement | null>(null);
+  const viewportImgRef = useRef<HTMLImageElement | null>(null);
+  const wheelLockRef = useRef(false);
+  const wheelHandlerRef = useRef<(e: WheelEvent) => void>(() => {});
 
   // Legacy local API iframe state
   const [localUrlInput, setLocalUrlInput] = useState("/api/health");
@@ -92,6 +145,40 @@ export function BrowserView() {
   useEffect(() => {
     void refreshState();
   }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isFullscreen && !keyCapture) {
+        setIsFullscreen(false);
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isFullscreen, keyCapture]);
+
+  const toggleFullscreen = () => {
+    if (isFullscreen) {
+      setIsFullscreen(false);
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
+    } else {
+      setIsFullscreen(true);
+    }
+  };
+
+  const toggleNativeFullscreen = () => {
+    if (!isFullscreen) setIsFullscreen(true);
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      const target = fsContainerRef.current ?? document.documentElement;
+      void target.requestFullscreen?.().catch(() => {});
+    }
+  };
 
   const handleStart = async () => {
     setBusy(true);
@@ -175,13 +262,120 @@ export function BrowserView() {
     }
   };
 
+  const toViewportPoint = (clientX: number, clientY: number) => {
+    const img = viewportImgRef.current;
+    if (!img || !snap) return null;
+    const rect = img.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const rawX = ((clientX - rect.left) / rect.width) * snap.viewport_width;
+    const rawY = ((clientY - rect.top) / rect.height) * snap.viewport_height;
+    return {
+      x: Math.max(0, Math.min(snap.viewport_width - 1, Math.round(rawX))),
+      y: Math.max(0, Math.min(snap.viewport_height - 1, Math.round(rawY))),
+    };
+  };
+
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!snap?.running || busy || pointerMode !== "drag") return;
+    if (e.button !== 0) return;
+    const pt = toViewportPoint(e.clientX, e.clientY);
+    if (!pt) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragState({ sx: pt.x, sy: pt.y, cx: pt.x, cy: pt.y });
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!snap?.running) return;
+    const pt = toViewportPoint(e.clientX, e.clientY);
+    if (!pt) return;
+    setHoverPoint(pt);
+    if (dragState) {
+      setDragState((prev) => (prev ? { ...prev, cx: pt.x, cy: pt.y } : null));
+    }
+  };
+
+  const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragState || !snap?.running) {
+      setDragState(null);
+      return;
+    }
+    const pt = toViewportPoint(e.clientX, e.clientY) ?? { x: dragState.cx, y: dragState.cy };
+    const { sx, sy } = dragState;
+    setDragState(null);
+    if (busy) return;
+    if (Math.hypot(pt.x - sx, pt.y - sy) < 4) {
+      void handleAction({ action: "click", x: pt.x, y: pt.y });
+    } else {
+      void handleAction({ action: "drag", x: sx, y: sy, to_x: pt.x, to_y: pt.y });
+    }
+  };
+
   const handleViewportClick = (e: React.MouseEvent<HTMLImageElement>) => {
+    if (!snap?.running || busy || pointerMode === "drag" || pointerMode === "right_click") return;
+    const pt = toViewportPoint(e.clientX, e.clientY);
+    if (!pt) return;
+    void handleAction({ action: pointerMode, x: pt.x, y: pt.y });
+  };
+
+  const handleViewportContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!snap?.running || pointerMode !== "right_click") return;
+    e.preventDefault();
+    if (busy) return;
+    const pt = toViewportPoint(e.clientX, e.clientY);
+    if (!pt) return;
+    void handleAction({ action: "right_click", x: pt.x, y: pt.y });
+  };
+
+  wheelHandlerRef.current = (e: WheelEvent) => {
+    if (!wheelCapture || !snap?.running || busy || wheelLockRef.current) return;
+    e.preventDefault();
+    const pt = toViewportPoint(e.clientX, e.clientY) ?? {
+      x: Math.round(snap.cursor_x ?? snap.viewport_width / 2),
+      y: Math.round(snap.cursor_y ?? snap.viewport_height / 2),
+    };
+    wheelLockRef.current = true;
+    void handleAction({
+      action: "scroll",
+      x: pt.x,
+      y: pt.y,
+      delta_x: Math.round(e.deltaX),
+      delta_y: Math.round(e.deltaY || 320),
+    }).finally(() => {
+      wheelLockRef.current = false;
+    });
+  };
+
+  useEffect(() => {
+    const el = viewportStageRef.current;
+    if (!el || !wheelCapture) return;
+    const listener = (e: WheelEvent) => wheelHandlerRef.current(e);
+    el.addEventListener("wheel", listener, { passive: false });
+    return () => el.removeEventListener("wheel", listener);
+  }, [wheelCapture, snap?.screenshot_png_base64]);
+
+  const handleViewportKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!keyCapture || !snap?.running || busy) return;
+    const supported = new Set([
+      "Enter",
+      "Escape",
+      "Tab",
+      "Backspace",
+      "ArrowDown",
+      "ArrowUp",
+      "PageDown",
+      "PageUp",
+      " ",
+    ]);
+    if (!supported.has(e.key)) return;
+    e.preventDefault();
+    void handleAction({ action: "key", key: e.key === " " ? "Space" : e.key });
+  };
+
+  const handleRefOverlayAction = (refId: number, e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
     if (!snap?.running || busy) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = Math.round(((e.clientX - rect.left) / rect.width) * snap.viewport_width);
-    const y = Math.round(((e.clientY - rect.top) / rect.height) * snap.viewport_height);
-    void handleAction({ action: "click", x, y });
+    if (pointerMode === "drag") return;
+    void handleAction({ action: pointerMode, ref: refId });
   };
 
   const runAgentSteps = async (maxSteps: number) => {
@@ -248,6 +442,12 @@ export function BrowserView() {
   };
 
   const isRunning = Boolean(snap?.running);
+  const vpW = snap?.viewport_width || 1280;
+  const vpH = snap?.viewport_height || 720;
+  const cursorX = Math.max(0, Math.min(vpW - 1, Math.round(snap?.cursor_x ?? vpW / 2)));
+  const cursorY = Math.max(0, Math.min(vpH - 1, Math.round(snap?.cursor_y ?? vpH / 2)));
+  const cursorPctX = (cursorX / vpW) * 100;
+  const cursorPctY = (cursorY / vpH) * 100;
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
@@ -270,11 +470,13 @@ export function BrowserView() {
 
       <Tabs defaultValue="live" className="space-y-4">
         <TabsList>
-          <TabsTrigger value="live">
-            <Globe className="mr-1.5 h-3.5 w-3.5" />
-            Live Headless Browser
+          <TabsTrigger value="live" className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <Globe className="h-3.5 w-3.5 shrink-0" />
+            <span>Live Headless Browser</span>
           </TabsTrigger>
-          <TabsTrigger value="local">Local API Frame</TabsTrigger>
+          <TabsTrigger value="local" className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            Local API Frame
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="live" className="space-y-4">
@@ -496,31 +698,388 @@ export function BrowserView() {
             </CardContent>
           </Card>
 
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.5fr)_380px]">
-            {/* Clickable Live Screenshot */}
-            <Card className="min-w-0">
-              <CardHeader>
-                <div className="min-w-0">
-                  <CardTitle className="truncate">
-                    {snap?.title || (isRunning ? "Blank Tab" : "Viewport Offline")}
-                  </CardTitle>
-                  {isRunning && (
-                    <p className="truncate font-mono text-[10.5px] text-muted">
-                      scroll {snap?.scroll_y ?? 0}/{snap?.scroll_height ?? 0}px · Click screenshot to interact
-                    </p>
-                  )}
-                </div>
-                {busy && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />}
-              </CardHeader>
-              <CardContent>
-                {snap?.screenshot_png_base64 ? (
-                  <div className="overflow-hidden rounded-control border border-border bg-bg">
-                    <img
-                      src={`data:image/png;base64,${snap.screenshot_png_base64}`}
-                      alt="Live headless browser viewport"
-                      onClick={handleViewportClick}
-                      className="block w-full cursor-crosshair select-none"
+          <div
+            ref={fsContainerRef}
+            className={
+              isFullscreen
+                ? showFsElements
+                  ? "fixed inset-0 z-50 grid grid-cols-1 gap-2.5 bg-bg p-2.5 lg:grid-cols-[minmax(0,1fr)_330px] sm:p-3"
+                  : "fixed inset-0 z-50 flex flex-col gap-2 bg-bg p-2.5 sm:p-3"
+                : "grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.5fr)_380px]"
+            }
+          >
+            {/* Clickable Live Screenshot + Visual Cursor & On-Screen Controls */}
+            <Card className={isFullscreen ? "flex min-h-0 flex-1 flex-col" : "min-w-0"}>
+              <CardHeader className="flex-col items-stretch gap-2 space-y-0 pb-2">
+                {isFullscreen && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="icon"
+                      variant="secondary"
+                      aria-label="Back"
+                      className="h-7 w-7"
+                      disabled={!isRunning || busy}
+                      onClick={() => void handleAction({ action: "back" })}
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="secondary"
+                      aria-label="Forward"
+                      className="h-7 w-7"
+                      disabled={!isRunning || busy}
+                      onClick={() => void handleAction({ action: "forward" })}
+                    >
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="secondary"
+                      aria-label="Reload page"
+                      className="h-7 w-7"
+                      disabled={!isRunning || busy}
+                      onClick={() => void handleAction({ action: "reload" })}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    </Button>
+                    <Input
+                      value={browseUrl}
+                      onChange={(e) => setBrowseUrl(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && void handleNavigate()}
+                      placeholder="https://www.youtube.com"
+                      className="h-7 min-w-[180px] flex-1 font-mono text-xs"
+                      aria-label="Fullscreen browser URL"
                     />
+                    <Button
+                      size="sm"
+                      className="h-7 px-2.5 text-[11px]"
+                      disabled={busy || !available || privacyStrict}
+                      onClick={() => void handleNavigate()}
+                    >
+                      Go
+                    </Button>
+                    {QUICK_SITES.slice(0, 2).map((s) => (
+                      <Button
+                        key={s.url}
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-[11px]"
+                        disabled={busy || !available || privacyStrict}
+                        onClick={() => void handleNavigate(s.url)}
+                      >
+                        {s.label}
+                      </Button>
+                    ))}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 px-2 text-[11px]"
+                      disabled={!isRunning || busy}
+                      onClick={() => void handleAction({ action: "scroll", direction: "up" })}
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 px-2 text-[11px]"
+                      disabled={!isRunning || busy}
+                      onClick={() => void handleAction({ action: "scroll", direction: "down" })}
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </Button>
+                    {isRunning && (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        className="h-7 px-2 text-[11px]"
+                        disabled={busy}
+                        onClick={() => void handleStop()}
+                      >
+                        <Square className="h-3 w-3" /> Stop
+                      </Button>
+                    )}
+                  </div>
+                )}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <CardTitle className="truncate">
+                      {snap?.title || (isRunning ? "Blank Tab" : "Viewport Offline")}
+                    </CardTitle>
+                    {isRunning && (
+                      <p className="truncate font-mono text-[10.5px] text-muted">
+                        scroll {snap?.scroll_y ?? 0}/{snap?.scroll_height ?? 0}px · cursor ({cursorX},{" "}
+                        {cursorY})
+                        {hoverPoint ? ` · hover (${hoverPoint.x}, ${hoverPoint.y})` : ""}
+                        {snap?.last_action ? ` · last: ${snap.last_action}` : ""}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {busy && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />}
+                    {isFullscreen && (
+                      <Button
+                        size="sm"
+                        variant={showFsElements ? "secondary" : "ghost"}
+                        className="h-7 px-2 text-[11px]"
+                        onClick={() => setShowFsElements((v) => !v)}
+                      >
+                        <PanelRight className="h-3.5 w-3.5" /> Elements ({snap?.elements.length ?? 0})
+                      </Button>
+                    )}
+                    {isFullscreen && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-[11px]"
+                        title="Toggle native OS fullscreen"
+                        onClick={toggleNativeFullscreen}
+                      >
+                        <Maximize2 className="h-3 w-3" /> Native FS
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant={isFullscreen ? "secondary" : "ghost"}
+                      className="h-7 px-2 text-[11px]"
+                      aria-pressed={isFullscreen}
+                      onClick={toggleFullscreen}
+                    >
+                      {isFullscreen ? (
+                        <>
+                          <Minimize2 className="h-3.5 w-3.5" /> Exit Fullscreen
+                        </>
+                      ) : (
+                        <>
+                          <Maximize2 className="h-3.5 w-3.5" /> Fullscreen
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Pointer mode">
+                    {POINTER_MODES.map((m) => (
+                      <Button
+                        key={m.id}
+                        size="sm"
+                        variant={pointerMode === m.id ? "default" : "secondary"}
+                        className="h-7 px-2 text-[11px]"
+                        disabled={!isRunning}
+                        aria-pressed={pointerMode === m.id}
+                        onClick={() => setPointerMode(m.id)}
+                      >
+                        {m.id === "drag" ? (
+                          <Hand className="h-3 w-3" />
+                        ) : m.id === "hover" ? (
+                          <MousePointer2 className="h-3 w-3" />
+                        ) : (
+                          <MousePointerClick className="h-3 w-3" />
+                        )}
+                        {m.label}
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant={showRefs ? "secondary" : "ghost"}
+                      className="h-7 px-2 text-[11px]"
+                      aria-pressed={showRefs}
+                      onClick={() => setShowRefs((v) => !v)}
+                    >
+                      <Crosshair className="h-3 w-3" /> Refs
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={showCursor ? "secondary" : "ghost"}
+                      className="h-7 px-2 text-[11px]"
+                      aria-pressed={showCursor}
+                      onClick={() => setShowCursor((v) => !v)}
+                    >
+                      <MousePointer2 className="h-3 w-3" /> Cursor
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={wheelCapture ? "secondary" : "ghost"}
+                      className="h-7 px-2 text-[11px]"
+                      aria-pressed={wheelCapture}
+                      onClick={() => setWheelCapture((v) => !v)}
+                    >
+                      <Mouse className="h-3 w-3" /> Wheel
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={keyCapture ? "secondary" : "ghost"}
+                      className="h-7 px-2 text-[11px]"
+                      aria-pressed={keyCapture}
+                      onClick={() => setKeyCapture((v) => !v)}
+                    >
+                      <Keyboard className="h-3 w-3" /> Keys
+                    </Button>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent
+                className={
+                  isFullscreen
+                    ? "flex min-h-0 flex-1 flex-col gap-2 overflow-hidden pb-3"
+                    : "space-y-2"
+                }
+              >
+                {snap?.screenshot_png_base64 ? (
+                  <div
+                    className={
+                      isFullscreen
+                        ? "flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-control border border-border/50 bg-black/50 p-1"
+                        : ""
+                    }
+                  >
+                    <div
+                      ref={viewportStageRef}
+                      tabIndex={0}
+                      onPointerDown={handleViewportPointerDown}
+                      onPointerMove={handleViewportPointerMove}
+                      onPointerUp={handleViewportPointerUp}
+                      onPointerLeave={() => {
+                        setHoverPoint(null);
+                        if (dragState) setDragState(null);
+                      }}
+                      onContextMenu={handleViewportContextMenu}
+                      onKeyDown={handleViewportKeyDown}
+                      aria-label="Live headless browser viewport"
+                      className={`relative rounded-control border bg-bg focus:outline-none focus:ring-2 focus:ring-accent/60 ${
+                        isFullscreen ? "inline-block max-h-full max-w-full" : "block w-full"
+                      } ${keyCapture ? "border-accent" : "border-border"}`}
+                    >
+                      <img
+                        ref={viewportImgRef}
+                        src={`data:image/png;base64,${snap.screenshot_png_base64}`}
+                        alt="Live headless browser viewport"
+                        draggable={false}
+                        onClick={handleViewportClick}
+                        className={`block select-none rounded-control ${
+                          isFullscreen ? "max-h-[calc(100vh-205px)] max-w-full w-auto h-auto" : "w-full"
+                        } ${
+                          pointerMode === "drag"
+                            ? "cursor-grab active:cursor-grabbing"
+                            : pointerMode === "hover"
+                              ? "cursor-default"
+                              : "cursor-crosshair"
+                        }`}
+                      />
+
+                    {/* Optional Set-of-Mark [ref] overlay boxes */}
+                    {showRefs && snap.elements.length > 0 && (
+                      <div className="pointer-events-none absolute inset-0">
+                        {snap.elements.map((el) => {
+                          const left = Math.max(0, ((el.x - el.w / 2) / vpW) * 100);
+                          const top = Math.max(0, ((el.y - el.h / 2) / vpH) * 100);
+                          const width = Math.min(100 - left, Math.max(1.2, (el.w / vpW) * 100));
+                          const height = Math.min(100 - top, Math.max(1.8, (el.h / vpH) * 100));
+                          const active = hoveredRef === el.ref;
+                          return (
+                            <div
+                              key={el.ref}
+                              style={{
+                                left: `${left}%`,
+                                top: `${top}%`,
+                                width: `${width}%`,
+                                height: `${height}%`,
+                              }}
+                              className={`absolute rounded-[3px] border transition-colors ${
+                                active
+                                  ? "border-accent bg-accent/20"
+                                  : "border-accent/45 bg-accent/5"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                title={`[${el.ref}] ${el.text || el.tag} (${pointerMode})`}
+                                onMouseEnter={() => setHoveredRef(el.ref)}
+                                onMouseLeave={() => setHoveredRef(null)}
+                                onClick={(e) => handleRefOverlayAction(el.ref, e)}
+                                className={`pointer-events-auto absolute rounded-[3px] px-1 py-0 font-mono text-[9px] font-semibold leading-[13px] shadow-sm transition-transform hover:scale-110 ${
+                                  top < 2.2 ? "left-[2px] top-[2px]" : "-left-[1px] -top-[14px]"
+                                } ${
+                                  active
+                                    ? "bg-accent text-accent-ink"
+                                    : "bg-bg/90 text-accent ring-1 ring-accent/60"
+                                }`}
+                              >
+                                {el.ref}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Live SVG drag preview line */}
+                    {dragState && (
+                      <svg
+                        viewBox={`0 0 ${vpW} ${vpH}`}
+                        className="pointer-events-none absolute inset-0 h-full w-full"
+                      >
+                        <line
+                          x1={dragState.sx}
+                          y1={dragState.sy}
+                          x2={dragState.cx}
+                          y2={dragState.cy}
+                          stroke="var(--wk-accent)"
+                          strokeWidth={3}
+                          strokeDasharray="8 6"
+                        />
+                        <circle cx={dragState.sx} cy={dragState.sy} r={7} fill="var(--wk-accent)" />
+                        <circle
+                          cx={dragState.cx}
+                          cy={dragState.cy}
+                          r={9}
+                          fill="none"
+                          stroke="var(--wk-accent)"
+                          strokeWidth={3}
+                        />
+                      </svg>
+                    )}
+
+                    {/* Visual headless CDP cursor pointer + ripple */}
+                    {showCursor && (
+                      <div
+                        style={{ left: `${cursorPctX}%`, top: `${cursorPctY}%` }}
+                        className="pointer-events-none absolute z-10 transition-[left,top] duration-200 ease-out"
+                      >
+                        <span
+                          key={snap.cursor_seq ?? 0}
+                          className="absolute -left-3 -top-3 h-6 w-6 animate-ping rounded-full border-2 border-accent/70 [animation-iteration-count:1]"
+                        />
+                        <svg
+                          width="22"
+                          height="22"
+                          viewBox="0 0 24 24"
+                          className="relative -left-[2px] -top-[2px] drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M4 3L19 11L12.5 13L10 20L4 3Z"
+                            fill="#A5BAFF"
+                            stroke="#101114"
+                            strokeWidth="2"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        {snap.last_action && (
+                          <span
+                            className={`absolute whitespace-nowrap rounded bg-bg/90 px-1.5 py-0.5 font-mono text-[9.5px] text-accent ring-1 ring-accent/50 ${
+                              cursorPctX > 80 ? "right-2" : "left-4"
+                            } ${cursorPctY > 88 ? "-top-6" : "top-4"}`}
+                          >
+                            {snap.last_action} ({cursorX},{cursorY})
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    </div>
                   </div>
                 ) : (
                   <div className="flex h-[360px] flex-col items-center justify-center gap-2 rounded-control border border-dashed border-border bg-bg/50 px-4 text-center text-xs text-muted">
@@ -531,11 +1090,59 @@ export function BrowserView() {
                     </p>
                   </div>
                 )}
+
+                {/* On-screen key & horizontal scroll bar */}
+                {isRunning && (
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-control border border-border/70 bg-bg/50 p-1.5">
+                    <div className="flex flex-wrap items-center gap-1" role="group" aria-label="On-screen keys">
+                      {QUICK_KEYS.map((k) => (
+                        <Button
+                          key={k.key}
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 font-mono text-[10.5px]"
+                          disabled={busy}
+                          onClick={() => void handleAction({ action: "key", key: k.key })}
+                        >
+                          {k.label}
+                        </Button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-1.5 text-[10.5px]"
+                        disabled={busy}
+                        onClick={() => void handleAction({ action: "scroll", direction: "left" })}
+                      >
+                        ← Scroll
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-1.5 text-[10.5px]"
+                        disabled={busy}
+                        onClick={() => void handleAction({ action: "scroll", direction: "right" })}
+                      >
+                        Scroll →
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
             {/* Interactive DOM Elements + Action Log */}
-            <div className="flex min-w-0 flex-col gap-4">
+            <div
+              className={
+                isFullscreen
+                  ? showFsElements
+                    ? "flex min-h-0 flex-col gap-3 overflow-y-auto"
+                    : "hidden"
+                  : "flex min-w-0 flex-col gap-4"
+              }
+            >
               <Card>
                 <CardHeader>
                   <CardTitle>Interactive Elements ({snap?.elements.length ?? 0})</CardTitle>
@@ -551,7 +1158,13 @@ export function BrowserView() {
                       return (
                         <div
                           key={el.ref}
-                          className="space-y-1.5 rounded-control border border-border/70 bg-bg/60 p-2 text-xs"
+                          onMouseEnter={() => setHoveredRef(el.ref)}
+                          onMouseLeave={() => setHoveredRef(null)}
+                          className={`space-y-1.5 rounded-control border p-2 text-xs transition-colors ${
+                            hoveredRef === el.ref
+                              ? "border-accent bg-accent/10"
+                              : "border-border/70 bg-bg/60"
+                          }`}
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0 flex-1">
@@ -562,15 +1175,27 @@ export function BrowserView() {
                                 {el.text || el.placeholder || el.href || "(unlabeled)"}
                               </span>
                             </div>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-6 shrink-0 px-2 text-[10.5px]"
-                              disabled={busy}
-                              onClick={() => void handleAction({ action: "click", ref: el.ref })}
-                            >
-                              <MousePointerClick className="h-3 w-3" /> Click
-                            </Button>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 px-1.5 text-[10.5px]"
+                                disabled={busy}
+                                title="Move cursor to element"
+                                onClick={() => void handleAction({ action: "hover", ref: el.ref })}
+                              >
+                                <MousePointer2 className="h-3 w-3" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 px-2 text-[10.5px]"
+                                disabled={busy}
+                                onClick={() => void handleAction({ action: "click", ref: el.ref })}
+                              >
+                                <MousePointerClick className="h-3 w-3" /> Click
+                              </Button>
+                            </div>
                           </div>
                           {isInput && (
                             <div className="flex gap-1">
