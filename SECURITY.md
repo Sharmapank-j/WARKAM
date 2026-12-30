@@ -1,5 +1,9 @@
 # Security Architecture (`SECURITY.md`)
 
+## Sandbox version notice
+
+Upgrade v0.2.0-beta.1 to v0.2.0-beta.2 before running WebAssembly. Beta.1 includes Wasmi 0.42.1, affected by [GHSA-g4v2-cjqp-rfmq](https://github.com/wasmi-labs/wasmi/security/advisories/GHSA-g4v2-cjqp-rfmq). Beta.2 uses Wasmi 0.47.2. CI and the release pipeline check the resolved dependency against the reviewed workspace version. The sandbox keeps fuel and memory limits and denies host imports and start sections.
+
 WARKAM enforces security **independently of model-generated instructions**.
 
 ## Core Security Guarantees in v0.1.0

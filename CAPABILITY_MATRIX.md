@@ -1,6 +1,6 @@
-# Capability Matrix (v0.2.0-beta.1)
+# Capability Matrix (v0.2.0-beta.2)
 
-## v0.2.0-beta.1
+## v0.2.0-beta.2
 
 The skill router includes 50 on-demand guides and multilingual matching. Research uses per-message consent. Named backend projects enforce strict privacy and cannot control the shared browser. Browser-side project folders are organizational. API authentication is optional. Estimated spending checks do not enforce provider billing.
 
@@ -70,7 +70,7 @@ Experimental features include saved sessions, distinct Ollama reviewer pairs, GG
 | Component | Module | Status | Notes |
 | --- | --- | --- | --- |
 | `ToolProvider` & `WorkspaceSandboxRunner` (`SandboxRunner`) | `warkam-core`, `warkam-capabilities` | tested | Pure-Rust provider/consumer decoupling; `PathGuard` + `PermissionEngine` always enforced |
-| `WasmSandboxRunner` (`SandboxRunner`) | `warkam-capabilities` | tested | Pure-Rust `wasmi` (`0.42.1`, zero C deps) fuel-metered WebAssembly sandbox (1 MiB module cap, 16 MiB memory cap, zero host/WASI imports); exposed at `POST /api/sandbox/wasm` |
+| `WasmSandboxRunner` (`SandboxRunner`) | `warkam-capabilities` | tested | Pure-Rust `wasmi` (`0.47.2`, zero C deps) fuel-metered WebAssembly sandbox (1 MiB module cap, 16 MiB memory cap, zero host/WASI imports); exposed at `POST /api/sandbox/wasm` |
 | `ingest_bytes` (PDF / Container Metadata) | `warkam-cognition` | tested | Pure-Rust `lopdf` (`0.42.0`) PDF text extraction (≤ 32 KiB) + WAV/FLAC/MP3/OGG/MP4/WebM/PNG/JPEG/WebP container headers (`POST /api/multimodal/ingest`); honestly flags missing OCR/ASR/video decoders |
 | `ImageGenerationAdapter` | `warkam-inference` | tested | OpenAI-compatible `/v1/images/generations` adapter for local (`sd-server`, LocalAI, ComfyUI bridge) or opt-in cloud endpoints (`POST /api/images/generate`); never fabricates fake images |
 | `ProviderRegistry` & `verify_adapter_descriptor` | `warkam-inference` | tested | Dynamic inference adapter registration honoring `disabled_providers` (keeping `deterministic-local` safety fallback) |

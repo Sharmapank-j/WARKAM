@@ -22,6 +22,11 @@ def version():
     manifest = tomllib.loads(Path("Cargo.toml").read_text())
     require(manifest["workspace"]["package"]["version"] == v, "workspace version")
     lock = tomllib.loads(Path("Cargo.lock").read_text())
+    # GHSA-g4v2-cjqp-rfmq. Fail closed on a downgrade or a new, unreviewed Wasmi line.
+    engines = [p["version"] for p in lock["package"] if p["name"] == "wasmi"]
+    approved = manifest["workspace"]["dependencies"]["wasmi"]
+    require(engines == [approved] and re.fullmatch(r"0\.47\.\d+", approved)
+            and int(approved.rsplit(".", 1)[1]) >= 2, "review the locked Wasmi release before packaging")
     local = [p["version"] for p in lock["package"] if p["name"].startswith("warkam-")]
     require(local == [v] * len(manifest["workspace"]["members"]), "Rust crate versions")
     for filename in ["web/package.json", "web/package-lock.json"]:
