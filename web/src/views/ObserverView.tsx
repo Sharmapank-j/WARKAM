@@ -224,6 +224,28 @@ export function ObserverView() {
                           ? `Planned reviews · ${trace.data.plan.reviewers} · ${trace.data.plan.reason.replace(/_/g, " ")}`
                           : "No review plan recorded"}</span>
                       </div>
+                      {trace.data.blood && trace.data.blood.mode !== "idle" && (
+                        <section aria-label="BLOOD context flow" className="rounded-xl border border-border bg-bg p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="font-semibold">BLOOD · Context flow</h4>
+                            <Badge variant="outline">{trace.data.blood.mode.replace(/_/g, " ")}</Badge>
+                          </div>
+                          <dl className="my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            {[
+                              ["Received", trace.data.blood.received],
+                              ["To peer", trace.data.blood.peer_transfers],
+                              ["To synthesis", trace.data.blood.synthesis_notes],
+                              ["Withheld", trace.data.blood.withheld],
+                            ].map(([label, count]) =>
+                              <div key={label} className="rounded-lg bg-surface p-2">
+                                <dt className="text-muted">{label}</dt>
+                                <dd className="mt-1 text-base font-semibold tabular-nums">{count}</dd>
+                              </div>
+                            )}
+                          </dl>
+                          <p className="text-muted">{trace.data.blood.bytes} bytes routed · Up to {trace.data.blood.review_tokens} tokens per review</p>
+                        </section>
+                      )}
                       {trace.data.skills && <section aria-label="Skill plan" className="space-y-2">
                         <h4 className="font-medium">Skills · {trace.data.skills.mode} · {trace.data.skills.bytes} prompt bytes</h4>
                         <ol className="flex flex-wrap gap-1.5">

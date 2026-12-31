@@ -86,17 +86,39 @@ fn candidates(
     let transcribe = any("extract|transcribe|ocr|copy|handwriting|read|text from|image to text");
     let bug = any("keeps crashing|keeps failing|app crashes|stack trace|traceback")
         || (fixing && (code || any("bug|error|crash|issue in the app|build")));
+    let repo = any("codebase|repository|repo|monorepo");
+    let upgrade = repo && any("upgrade|modernize|modernise|migrate|restructure|upgrade karo");
+    let stack = any("rust|python|javascript|typescript|kotlin|java|react|swift|golang|node js");
+    let ui = any("responsive|mobile friendly|accessible")
+        && any("website|webpage|landing page|interface|dashboard|component|app")
+        && any("create|make|build|design|implement|develop");
+    let api = any("api endpoint|rest api|graphql api|http handler");
+    let delivery = (writing || any("implement|develop|likho|banao|बनाओ"))
+        && ((stack && any("function|parser|class|component|cli|script|app|service|module|कोड"))
+            || api);
+    let bug = bug
+        || any("compiler error|compilation error|build failed|failing build|failing test|tests fail|segmentation fault|panic in|runtime error|type error|build toot gaya");
     let skip_tests = [
         "no tests",
         "without tests",
         "skip tests",
         "not write tests",
         "don t write tests",
+        "don t add tests",
+        "not add tests",
+        "no unit tests",
+        "without unit tests",
+        "skip unit tests",
+        "tests mat likho",
+        "परीक्षण मत लिखो",
     ]
     .iter()
     .any(|phrase| query.contains(phrase));
     let mut matches = Vec::new();
     for skill in CATALOG {
+        if skill.id == "test-design" && skip_tests {
+            continue;
+        }
         // Direct requests take precedence over inferred companion skills.
         let direct = skill
             .triggers
@@ -106,14 +128,17 @@ fn candidates(
             .max();
         let inferred = match skill.id {
             "debug" => bug,
-            "code-review" => review && code,
+            "code-review" => upgrade || (review && (code || repo || any("diff|pull request"))),
+            "refactor" => upgrade,
+            "api-design" => delivery && api,
             "coding" => {
-                writing
-                    && any("function|script|program|app|component|cli|website|webpage|html|html5|landing page")
+                delivery
+                    || (writing
+                        && any("function|script|program|app|component|cli|website|webpage|html|html5|landing page"))
             }
             "ui-design" => {
-                any("design|improve|fix|build|create")
-                    && any("ui|ux|interface|layout|kiosk|dashboard|wireframe")
+                ui || (any("design|improve|fix|build|create")
+                    && any("ui|ux|interface|layout|kiosk|dashboard|wireframe"))
             }
             "email" => writing && any("email|mail|reply"),
             "report" => writing && any("report|brief|sop"),
@@ -133,11 +158,11 @@ fn candidates(
             _ => false,
         };
         let companion = match skill.id {
-            "test-design" => bug && !skip_tests,
+            "test-design" => bug || upgrade || delivery,
             "data" => any("bar chart|line chart|pie chart") && any("csv|dataset"),
             "math-check" => any("thermal resistance|deflection|junction temp|dimensional"),
             "risk" => any("emergency stop|loto|lockout|reflow soldering|thermal runaway"),
-            "accessibility" => any("wcag|touch target|contrast ratio|kiosk"),
+            "accessibility" => ui || any("wcag|touch target|contrast ratio|kiosk"),
             _ => false,
         };
         if let Some(length) = direct {
@@ -283,6 +308,33 @@ mod tests {
         assert!(auto("Hello [Attached File: debug.rs] write tests", false).is_empty());
         let off = SkillPlan::for_input("read this", Some(&[]), Balanced, 4096, None, true);
         assert!(off.steps.is_empty());
+    }
+
+    #[test]
+    fn coding_composes_only_relevant_steps_within_device_limits() {
+        let steps = |text, profile| {
+            SkillPlan::compose(text, None, profile, 4096, None)
+                .steps
+                .into_iter()
+                .map(|s| s.id)
+                .collect::<Vec<_>>()
+        };
+        let upgrade = "Upgrade the full codebase";
+        assert_eq!(
+            steps(upgrade, Balanced),
+            ["code-review", "refactor", "test-design"]
+        );
+        assert_eq!(steps(upgrade, Constrained), ["code-review", "refactor"]);
+        assert_eq!(steps(upgrade, Critical), ["code-review"]);
+        assert_eq!(
+            steps("Write a Rust parser without unit tests", Balanced),
+            ["coding"]
+        );
+        assert_eq!(
+            steps("Build a responsive React component", Balanced),
+            ["coding", "ui-design", "test-design", "accessibility"]
+        );
+        assert!(steps("Explain a Rust parser", Balanced).is_empty());
     }
 
     #[test]

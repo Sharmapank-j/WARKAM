@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import android.Manifest
+import android.app.Activity
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -139,9 +140,22 @@ fun WorkspaceWebView(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val data = result.data
-        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
-        pendingFileCallback?.onReceiveValue(uris)
+        val callback = pendingFileCallback
         pendingFileCallback = null
+        val uris = if (result.resultCode == Activity.RESULT_OK && data != null) {
+            val items = data.clipData
+            val selected = if (items != null) {
+                List(items.itemCount) { items.getItemAt(it).uri }
+            } else {
+                listOf(data.data)
+            }
+            selected.filterNotNull()
+                .filter { it.scheme == "content" }
+                .distinct()
+                .toTypedArray()
+                .takeIf { it.isNotEmpty() }
+        } else null
+        callback?.onReceiveValue(uris)
     }
 
     val micPermLauncher = rememberLauncherForActivityResult(
@@ -401,20 +415,27 @@ fun WorkspaceWebView(
                                 filePathCallback: ValueCallback<Array<Uri>>?,
                                 fileChooserParams: FileChooserParams?,
                             ): Boolean {
-                                pendingFileCallback?.onReceiveValue(null)
+                                if (filePathCallback == null || pendingFileCallback != null) return false
                                 pendingFileCallback = filePathCallback
                                 return try {
                                     val intent = fileChooserParams?.createIntent()
                                         ?: Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
-                                    // Extension-only filters hide GGUF on many document providers.
-                                    if (fileChooserParams?.acceptTypes?.any { it.contains("gguf", true) } == true) {
+                                    // Mixed extensions (source, subtitles, GGUF) may have no MIME mapping.
+                                    val types = fileChooserParams?.acceptTypes.orEmpty()
+                                        .flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }
+                                    if (types.any { !it.contains('/') || it.contains("gguf", true) }) {
                                         intent.type = "*/*"
                                         intent.removeExtra(Intent.EXTRA_MIME_TYPES)
+                                    } else if (types.size > 1) {
+                                        intent.type = "*/*"
+                                        intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
                                     }
+                                    val multiple = fileChooserParams?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+                                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+                                    intent.addCategory(Intent.CATEGORY_OPENABLE)
                                     filePicker.launch(intent)
                                     true
                                 } catch (_: Exception) {
-                                    pendingFileCallback?.onReceiveValue(null)
                                     pendingFileCallback = null
                                     false
                                 }

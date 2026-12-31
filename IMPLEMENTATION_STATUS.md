@@ -1,5 +1,15 @@
 # Implementation Status (v0.2.0-beta.3)
 
+## Source changes after beta.3
+
+BLOOD routes bounded findings within a single eligible review plan. A local reviewer can challenge the previous finding. Untrusted content is screened, wrapped and subject to pre-model hooks. Independent or supervised reviews have no peer context. The task trace exposes only counts, bytes, mode and allowance for this feature. No cross-task learning or additional inference calls are involved.
+
+The chat renderer and Studio share a browser preview. Static HTML and SVG update during generation. Running scripts takes a separate action. The optional console accepts text from the active frame. Replacing the source invalidates script approval.
+
+The inference path handles split control markers, preserves adjacent answer text and rejects empty final answers. The coding observer flags missing or incomplete implementations, invalid JSON and some unsupported test claims. A local model can make one corrective pass within the original call and context limits. Its guarded excerpt is bounded to 1,200 characters. These checks do not run project tests.
+
+The locked workspace requires Rust 1.88. CI also builds on that minimum version. The local runtime test uses synthetic providers, two browser widths and controlled streaming responses. Its success establishes integration behavior. Real model quality and physical Android behavior require separate evaluation.
+
 ## v0.2.0-beta.3
 
 The beta builds the 13 Rust crates, web client, Android shell and portable desktop packages. Release validation checks the version in each manifest, inspects each archive, verifies APK signatures and hashes every package. Real-model quality, physical device behavior and production signing remain open.

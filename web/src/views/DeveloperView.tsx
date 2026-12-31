@@ -1,3 +1,4 @@
+import { numericArgs } from "@/lib/previewHelpers";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Copy, Play } from "lucide-react";
@@ -62,13 +63,14 @@ export function DeveloperView() {
   const [wasmFuel, setWasmFuel] = useState("50000");
   const wasmMut = useMutation({
     mutationFn: () => {
-      const parsedArgs = JSON.parse(wasmArgs || "[]") as number[];
-      if (!Array.isArray(parsedArgs)) throw new Error("Args must be a JSON array of numbers.");
+      const parsedArgs = numericArgs(wasmArgs);
+      const fuel = Number(wasmFuel);
+      if (!Number.isInteger(fuel) || fuel < 1 || fuel > 5_000_000) throw Error("Choose 1 to 5,000,000 fuel.");
       return warkamApi.runWasmSandbox({
         wat,
         export: wasmExport.trim() || "main",
         args: parsedArgs,
-        fuel_limit: Number(wasmFuel) || 50000,
+        fuel_limit: fuel,
       });
     },
   });
@@ -218,7 +220,7 @@ export function DeveloperView() {
             {availableStatuses.map((f) => {
               const cnt = f === "all" ? allSubs.length : allSubs.filter((s) => s.status === f).length;
               return (
-                <Button key={f} size="sm" variant={subFilter === f ? "default" : "secondary"} onClick={() => setSubFilter(f)}>
+                <Button key={f} size="sm" aria-pressed={subFilter === f} variant={subFilter === f ? "default" : "secondary"} onClick={() => setSubFilter(f)}>
                   {f} <span className="font-mono opacity-80">({cnt})</span>
                 </Button>
               );

@@ -97,6 +97,7 @@ export interface LocalAttachment {
   size: number;
   kind: string;
   textContent?: string;
+  detail?: string;
   image?: string;
 }
 
@@ -164,6 +165,8 @@ interface WarkamState {
   workspaceLayout: WorkspaceLayout;
   autoWorkspace: boolean;
   requireApprovalForWrite: boolean;
+  peerFeedback: boolean;
+  setPeerFeedback: (enabled: boolean) => void;
   pythonSyntaxCheck: boolean;
   voiceSettings: VoiceSettings;
   browserPanelOpen: boolean;
@@ -347,6 +350,8 @@ export const useWarkamStore = create<WarkamState>()(
       workspaceLayout: "conversational",
       autoWorkspace: true,
       requireApprovalForWrite: true,
+      peerFeedback: true,
+      setPeerFeedback: (peerFeedback) => set({peerFeedback}),
       pythonSyntaxCheck: false,
       voiceSettings: DEFAULT_VOICE_SETTINGS,
       browserPanelOpen: false,
@@ -438,7 +443,9 @@ export const useWarkamStore = create<WarkamState>()(
       setPythonSyntaxCheck: (pythonSyntaxCheck) => set({ pythonSyntaxCheck }),
       updateVoiceSettings: (patch) =>
         set((s) => ({ voiceSettings: { ...s.voiceSettings, ...patch } })),
-      setBrowserPanelOpen: (browserPanelOpen) => set({ browserPanelOpen }),
+      setBrowserPanelOpen: (browserPanelOpen) => set(s => ({
+        browserPanelOpen, browserSessionAllowed: browserPanelOpen && s.browserSessionAllowed,
+      })),
       setBrowserSessionAllowed: (browserSessionAllowed) => set({ browserSessionAllowed }),
 
       setIntelligenceDepth: (intelligenceDepth) => set({ intelligenceDepth }),
@@ -491,6 +498,7 @@ export const useWarkamStore = create<WarkamState>()(
           ),
           turns: [],
           activeSessionId: null,
+          browserSessionAllowed: false, browserPanelOpen: false,
           activeProjectId: null,
           homeRefreshSeed: s.homeRefreshSeed + 1,
           inspectorTurnId: null,
@@ -509,6 +517,7 @@ export const useWarkamStore = create<WarkamState>()(
           ),
           turns: [],
           activeSessionId: null,
+          browserSessionAllowed: false, browserPanelOpen: false,
           activeProjectId: projectId,
           homeRefreshSeed: s.homeRefreshSeed + 1,
           inspectorTurnId: null,
@@ -534,6 +543,7 @@ export const useWarkamStore = create<WarkamState>()(
             attachments: [],
             draft: createDraft(),
             activeSessionId: target.id,
+            browserSessionAllowed: false, browserPanelOpen: false,
             activeProjectId: target.projectId ?? null,
             inspectorTurnId: null,
             activeView: "chat",
@@ -575,6 +585,7 @@ export const useWarkamStore = create<WarkamState>()(
         set({
           savedSessions: [],
           activeSessionId: null,
+          browserSessionAllowed: false, browserPanelOpen: false,
           activeProjectId: null,
           inspectorTurnId: null,
           turns: [],
@@ -847,6 +858,7 @@ export const useWarkamStore = create<WarkamState>()(
         showAllNav: s.showAllNav,
         sidebarCollapsed: s.sidebarCollapsed,
         requireApprovalForWrite: s.requireApprovalForWrite,
+        peerFeedback: s.peerFeedback,
         pythonSyntaxCheck: s.pythonSyntaxCheck,
         voiceSettings: s.voiceSettings,
         intelligenceDepth: s.intelligenceDepth,

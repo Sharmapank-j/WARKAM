@@ -278,3 +278,23 @@ email,rewrite	Draft an email then proofread it
 ui-design,accessibility	UI sudharo with keyboard navigation
 debug,test-design	Fix the bug in the app and write tests
 compare,finance	Compare the cash flow over two years
+code-review,refactor,test-design	Upgrade the full codebase
+code-review,refactor,test-design	Modernize this repository
+code-review,refactor,test-design	Migrate the monorepo
+code-review,refactor	Upgrade the repo without tests
+code-review	Review this pull request
+coding,test-design	Write a Python parser
+coding,test-design	Implement a Kotlin service
+coding,test-design	Rust function likho
+coding,test-design	Python कोड बनाओ
+coding	Write a Rust parser without unit tests
+coding,api-design,test-design	Build a REST API
+coding,ui-design,accessibility,test-design	Build a responsive React component
+coding,ui-design,accessibility	Create a mobile-friendly website
+debug,test-design	Compiler error in the scheduler
+debug,test-design	My build failed
+debug	Fix this bug but do not add tests
+debug	Build toot gaya tests mat likho
+-	Explain a Rust parser
+-	What is a monorepo
+-	Do not upgrade this repo

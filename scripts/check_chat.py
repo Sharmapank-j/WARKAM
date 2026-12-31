@@ -83,12 +83,55 @@ def check_chat(url):
                 if width in (320, 360, 390):
                     Path(f"ci-artifacts/compose-{width}-{height}.png").write_bytes(base64.b64decode(wd("/screenshot")))
             print("PASS phone toolbar, small-screen and keyboard-height viewports")
+            wait("""const b = document.querySelector('button[aria-label="Attach file"]');
+                if (!b) return false; b.click(); return true""")
+            wait("""const d = document.querySelector('[role="dialog"]');
+                return d && d.innerText.includes("Choose video frames") && d.scrollWidth <= d.clientWidth""")
+            Path("ci-artifacts/attachment-menu.png").write_bytes(base64.b64decode(wd("/screenshot")))
+            wait("""const b = document.querySelector('button[aria-label="Close dialog"]');
+                if (!b) return false; b.click(); return true""")
+            wait("""return !document.querySelector('[role="dialog"]')""")
             button("Study")
             wait("""return document.querySelector('textarea')?.value.startsWith('Explain this step by step')""")
             wait("""const more = document.querySelector('[aria-label="More tools and response settings"]');
                 if (!more) return false;
                 more.click(); return true""")
             wait("""return !!document.querySelector('[role="dialog"] #provider-route')""")
+            wait("""const depth = document.querySelectorAll('.wk-depth button');
+                if (depth.length !== 5) return false;
+                depth[3].click(); return true""")
+            wait("""return document.querySelector('.wk-depth [aria-pressed=true]')?.textContent === 'deep'""")
+            control = wd("/element", {"using": "css selector", "value": '[role="switch"][aria-label="BLOOD peer feedback"]'})
+            action = "/element/" + next(iter(control.values())) + "/value"
+            wd(action, {"text": "\ue00d"})
+            wait("""return document.querySelector('[aria-label="BLOOD peer feedback"]')?.getAttribute('aria-checked') === 'false'""")
+            wd(action, {"text": "\ue00d"})
+            wait("""const panel = document.querySelector('.wk-tools-panel');
+                return panel && panel.querySelector('[aria-label="BLOOD peer feedback"]')?.getAttribute('aria-checked') === 'true'
+                  && panel.scrollWidth <= panel.clientWidth && [...panel.querySelectorAll('[role=switch]')].every(
+                    b => b.offsetHeight >= 44 && b.offsetWidth >= 44 && b.getAttribute('aria-label'))""")
+            wait("""const s = document.querySelector('select[aria-label="Appearance"]');
+                if (!s) return false; s.value = 'light';
+                s.dispatchEvent(new Event('change', {bubbles:true})); s.closest('.wk-response-options').scrollTop = 0; return true""")
+            wait("""return document.documentElement.dataset.theme === 'light'""")
+            time.sleep(.3)
+            wait("""const done = document.querySelector('.wk-controls-done');
+                const rect = done?.getBoundingClientRect();
+                return rect && rect.bottom <= innerHeight && done.contains(document.elementFromPoint(rect.x + 30, rect.y + 20))""")
+            Path("ci-artifacts/controls-light.png").write_bytes(base64.b64decode(wd("/screenshot")))
+            wait("""const depth = document.querySelectorAll('.wk-depth button');
+                depth[2].click(); return true""")
+            back()
+            wait("""return !document.querySelector('[role="dialog"]') &&
+                document.querySelector('textarea')?.value.startsWith('Explain this step by step')""")
+            Path("ci-artifacts/chat-light.png").write_bytes(base64.b64decode(wd("/screenshot")))
+            wait("""const more = document.querySelector('[aria-label="More tools and response settings"]');
+                if (!more) return false; more.click(); return true""")
+            wait("""const s = document.querySelector('select[aria-label="Appearance"]');
+                if (!s) return false; s.value = 'dark';
+                s.dispatchEvent(new Event('change', {bubbles:true})); return true""")
+            wait("""return document.documentElement.dataset.theme === 'dark'""")
+            print("PASS keyboard-operated BLOOD switch, depth, appearance and draft preservation")
             back()
             wait("""return !document.querySelector('[role="dialog"]')""")
             open_nav_if_closed()
@@ -186,11 +229,52 @@ def check_chat(url):
                 wd("/element/" + next(iter(el.values())) + "/value", {"text": "My app keeps crashing\ue007"})
                 wait("""return document.querySelector('button[aria-label="Applied skills"]')
                      ?.innerText.includes('Debugging')""")
+                wait("""const paragraph = document.querySelector('.wk-answer .wk-prose p');
+                    return paragraph && parseFloat(getComputedStyle(paragraph).fontSize) >= (innerWidth < 600 ? 16 : 15)""")
+                wait("""const more = document.querySelector('.wk-reply-extra summary');
+                    if (!more) return false; more.click(); return true""")
+                wait("""return document.querySelector('.wk-reply-extra[open]')?.innerText.includes('Checklist')
+                     && document.documentElement.scrollWidth <= innerWidth""")
+                Path(f"ci-artifacts/conversation-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
                 print(f"PASS {width}px automatic text skill without opening the picker")
                 new_chat()
                 wait("return !!document.querySelector('main')?.innerText.includes('What would you like to work on?')")
                 if width < 600:
                     wait("""return ![...document.querySelectorAll('nav[aria-label="Primary navigation"]')].some(x => x.offsetWidth)""")
+                    wd("/execute/sync", {"args":[], "script":"""
+                      const canvas = document.createElement('canvas');
+                      canvas.width = 320; canvas.height = 180;
+                      const ctx = canvas.getContext('2d');
+                      const media = canvas.captureStream(12);
+                      const recorder = new MediaRecorder(media, {mimeType:'video/webm;codecs=vp8'});
+                      const chunks = [];
+                      recorder.ondataavailable = e => chunks.push(e.data);
+                      recorder.onstop = () => {
+                        media.getTracks().forEach(t => t.stop());
+                        const input = document.querySelector('input[aria-label="Choose local video"]');
+                        const dt = new DataTransfer();
+                        dt.items.add(new File(chunks, "local.webm", {type:"video/webm"}));
+                        input.files = dt.files;
+                        input.dispatchEvent(new Event('change', {bubbles:true}));
+                      };
+                      recorder.start();
+                      let n = 0;
+                      const timer = setInterval(() => {
+                        ctx.fillStyle = '#1e3762'; ctx.fillRect(0,0,320,180);
+                        ctx.fillStyle = '#95ddcc'; ctx.fillRect(18 + n,30,90,4);
+                        ctx.fillStyle = '#fff'; ctx.font = 'bold 20px sans-serif';
+                        ctx.fillText('Local video', 18, 72);
+                        ctx.font = '14px sans-serif'; ctx.fillText('Frame ' + (++n), 18, 100);
+                        if (n === 10) { clearInterval(timer); recorder.stop(); }
+                      }, 90);
+                    """})
+                    button("Add frame")
+                    wait("""return document.querySelector('[role="dialog"]')?.innerText.includes('1 of 3 images')""")
+                    Path("ci-artifacts/video-frame.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                    button("Done")
+                    wait("""const img = document.querySelector('img[alt^="frame-"]');
+                        return img && img.src.startsWith('data:image/jpeg') && !document.querySelector('video[aria-label="Local video preview"]')""")
+                    print("PASS local WebM decoding and still-frame selection before submission")
                     wd("/execute/sync", {"args":[], "script":"""
                       const c = document.createElement('canvas');
                       c.width = 64; c.height = 32;
@@ -214,6 +298,58 @@ def check_chat(url):
                     print("PASS automatic image skill without opening the picker")
                     print("PASS mobile image input and live partial answer rendered before final response")
                     new_chat()
+                wait("""return !!document.querySelector('textarea[aria-label="Objective composer"]')""")
+                el = wd("/element", {"using":"css selector", "value":'textarea[aria-label="Objective composer"]'})
+                wd("/element/" + next(iter(el.values())) + "/value", {"text":"preview-fixture\ue007"})
+                wait("""const f = document.querySelector('[data-live-answer] iframe');
+                    return f && f.getAttribute('sandbox') === '' && f.srcdoc.includes('Sandbox demo')""")
+                wait("""const f = document.querySelector('.wk-live-preview iframe');
+                    return !document.querySelector('[data-live-answer]') && f &&
+                      !f.srcdoc.includes('preview-ready') && !f.sandbox.length && !f.contentDocument""")
+                button("Run JS")
+                wait("""const f = document.querySelector('.wk-live-preview iframe');
+                    return f && f.sandbox.length === 1 && f.sandbox.contains('allow-scripts')
+                      && !f.contentDocument && document.querySelector('.wk-preview-log')?.innerText.includes('preview-ready')""")
+                wait("""const b = document.querySelector('button[aria-label="Phone preview"]');
+                    if (!b) return false; b.click(); return true""")
+                wait("""const f = document.querySelector('.wk-live-preview iframe');
+                    return f && f.offsetWidth === 390 && document.documentElement.scrollWidth <= innerWidth""")
+                Path(f"ci-artifacts/preview-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                frame = wd("/element", {"using": "css selector", "value": ".wk-live-preview iframe"})
+                wd("/frame", {"id": frame})
+                try:
+                    wait("""const b = document.querySelector('#add');
+                        if (!b) return false; b.click(); return document.querySelector('#count').textContent === '1'""")
+                finally:
+                    wd("/frame", {"id": None})
+                wait("""return document.querySelector('.wk-preview-log')?.innerText.includes('count 1')""")
+                button("Stop JS")
+                wait("""const f = document.querySelector('.wk-live-preview iframe');
+                    return f && !f.sandbox.length && !document.querySelector('.wk-preview-log')""")
+                print(f"PASS {width}px streaming preview, explicit execution, console, phone layout and stop")
+                wait("""const b = document.querySelector('button[aria-label="Open in Studio editor"]');
+                    if (!b) return false; b.click(); return true""")
+                wait("""const f = document.querySelector('.wk-live-preview.is-studio iframe');
+                    return f && f.srcdoc.includes('Sandbox demo') && !f.sandbox.length &&
+                        document.querySelector('.monaco-editor')""")
+                button("Check Code")
+                wait("""return document.querySelector("main").innerText.includes("No static warnings")""")
+                button("Run JS")
+                wait("""return document.querySelector('.wk-preview-log')?.innerText.includes('preview-ready')""")
+                wait("""const s = document.querySelector('select[aria-label="Load starter template"]');
+                    if (!s) return false; s.value = 'landing';
+                    s.dispatchEvent(new Event('change', {bubbles:true})); return true""")
+                wait("""const f = document.querySelector('.wk-live-preview.is-studio iframe');
+                    return f && f.srcdoc.includes('PulseFlow') && !f.sandbox.length &&
+                      !document.querySelector('.wk-preview-log') && !document.querySelector("main").innerText.includes("No static warnings")""")
+                wait("""return document.documentElement.scrollWidth <= innerWidth &&
+                    [...document.querySelectorAll('.wk-studio-requests button')].every(b => b.offsetHeight >= (innerWidth < 600 ? 40 : 32))""")
+                Path(f"ci-artifacts/studio-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
+                button("Review code")
+                wait("""return document.querySelector('textarea[aria-label="Objective composer"]')?.value.startsWith('Review this code')
+                    && document.querySelector('button[aria-label="Remove index.html"]')""")
+                print(f"PASS {width}px interactive counter, Studio transfer, revoked script approval and unsent review draft")
+                new_chat()
                 if width > 1000:
                     open_view("History")
                     button("Explain typography")

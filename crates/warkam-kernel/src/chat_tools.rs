@@ -65,6 +65,21 @@ pub(crate) fn user_instruction(objective: &str) -> &str {
     objective.split("[Attached ").next().unwrap_or("").trim()
 }
 
+/// Negative or ambiguous prompts must not become external browser commands.
+pub(crate) fn declines_web_action(text: &str) -> bool {
+    let lower = text.to_lowercase().replace('’', "'");
+    let negatives = [
+        "no", "not", "never", "without", "avoid", "cancel", "dont", "cannot", "skip", "mat",
+        "nahi", "nahin",
+    ];
+    lower.contains("n't")
+        || lower.contains("नहीं")
+        || lower.contains("मत ")
+        || lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| negatives.contains(&word))
+}
+
 fn direct_command(text: &str, markers: &[&str]) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let body = if lower.starts_with("please ") {
@@ -473,7 +488,7 @@ pub fn detect_intent_tools(objective: &str, web_allowed: bool) -> Vec<ChatToolCa
     }
 
     // 8. Explicit URL or well-known site browse / surf via localhost CDP headless browser
-    if web_allowed {
+    if web_allowed && !declines_web_action(trimmed) && !trimmed.contains(['\n', '\r']) {
         let target_url = extract_first_https_url(trimmed).or_else(|| {
             let candidates: &[(&str, &str)] = &[
                 ("youtube", "https://www.youtube.com"),
@@ -489,6 +504,7 @@ pub fn detect_intent_tools(objective: &str, web_allowed: bool) -> Vec<ChatToolCa
             })
         });
         if let Some(url) = target_url {
+            let command = lower.strip_prefix("please ").unwrap_or(&lower);
             let wants_browse = [
                 "open ",
                 "browse ",
@@ -503,7 +519,7 @@ pub fn detect_intent_tools(objective: &str, web_allowed: bool) -> Vec<ChatToolCa
                 "go to ",
             ]
             .iter()
-            .any(|v| lower.contains(v));
+            .any(|v| command.starts_with(v));
             if wants_browse {
                 let scroll = if lower.contains("scroll down") {
                     Some("down")
@@ -1381,6 +1397,16 @@ mod tests {
         let tone = detect_intent_tools("set my tone to concise and technical", false);
         assert!(tone.iter().any(|c| c.tool == "profile.update"));
 
+        for phrase in [
+            "Please do not open GitHub",
+            "Don’t visit https://example.com",
+            "Explain how to open GitHub",
+            "Open GitHub but never browse the page",
+        ] {
+            assert!(!detect_intent_tools(phrase, true)
+                .iter()
+                .any(|call| call.tool == "browser.browse"));
+        }
         let browse_off = detect_intent_tools("browse https://example.com", false);
         assert!(!browse_off.iter().any(|c| c.tool == "browser.browse"));
 

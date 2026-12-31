@@ -1,4 +1,5 @@
 import { useStore } from "zustand";
+import { AttachmentMenu, VideoFrames } from "./AttachmentMenu";
 import { SkillPicker } from "./SkillPicker";
 import { type Skill, warkamApi } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
@@ -13,7 +14,6 @@ import {
   MonitorUp,
   Paperclip,
   SlidersHorizontal,
-  Smartphone,
   X,
 } from "lucide-react";
 import { isSttSupported } from "@/lib/voice";
@@ -21,7 +21,7 @@ import { useWarkamStore } from "@/store/useWarkamStore";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { NativeSelect } from "@/components/ui/input";
-import { Slider } from "@/components/ui/controls";
+import { Switch } from "@/components/ui/controls";
 import {
   Dialog,
   DialogContent,
@@ -58,6 +58,8 @@ export function UniversalComposer({
   const {
     intelligenceDepth,
     setIntelligenceDepth,
+    peerFeedback, setPeerFeedback,
+    theme, setTheme,
     preferredProvider,
     setPreferredProvider,
     outputFormat,
@@ -90,9 +92,19 @@ export function UniversalComposer({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [attachmentMenu, setAttachmentMenu] = useState(false);
+  const [clip, setClip] = useState<File>();
+  const clipPicker = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setClip(undefined);
+    setAttachmentMenu(false);
+    setFileError("");
+    stopMedia();
+    setMediaDialog(null);
+  }, [draft, activeSessionId]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const depthIdx = Math.max(0, DEPTH_LEVELS.indexOf(intelligenceDepth));
+  const reviewEligible = intelligenceDepth === "deep" || intelligenceDepth === "maximum";
   const speechSupported = isSttSupported();
 
   const captureEpoch = useRef(0);
@@ -232,10 +244,11 @@ export function UniversalComposer({
   const images = attachments.filter(a => !!a.image);
   const localModel = providers.find(p => p.id === "ollama-local" && p.available)?.model_name;
   const llamaModel = providers.find(p => p.id === "llama-cpp" && p.available)?.model_name;
+  const providerAllowsVision = ["auto", "ollama-local", "llama-cpp"].includes(preferredProvider);
   const vision = useQuery({
     queryKey: ["vision", preferredProvider, localModel, llamaModel],
     queryFn: () => warkamApi.vision(preferredProvider),
-    enabled: images.length > 0 && !busy,
+    enabled: images.length > 0 && !busy && providerAllowsVision,
     retry: false,
     staleTime: 0,
   });
@@ -245,18 +258,20 @@ export function UniversalComposer({
     enabled: webResearchRequested || showControls,
     staleTime: 60_000,
   });
-  const providerAllowsVision = ["auto", "ollama-local", "llama-cpp"].includes(preferredProvider);
   const incompatible = images.length > 0 && (!vision.data?.vision || vision.isFetching || vision.isError || !providerAllowsVision);
   const handleFiles = async (files: File[]) => {
+    setFileError("");
     for (const file of files) {
-      await handleFile(file);
+      if (useWarkamStore.getState().draft !== draft) return;
+      await handleFile(file, false);
     }
   };
-  const handleFile = async (file: File) => {
+  const handleFile = async (file: File, reset = true) => {
     if (busy) return;
-    setFileError("");
+    if (reset) setFileError("");
     setLoadingFiles(n => n + 1);
     try {
+      if (useWarkamStore.getState().attachments.length >= 8) throw Error("Use up to eight attachments per message.");
       const id = crypto.randomUUID();
       const meta = {id, name:file.name, size:file.size};
       let attachment;
@@ -295,8 +310,10 @@ export function UniversalComposer({
         const textContent = ingested.extracted_text
           ? ingested.extracted_text.slice(0, 6000)
           : `[${ingested.artifact.modality} metadata: ${JSON.stringify(ingested.artifact.metadata)}]${ingested.notes.length ? ` Note: ${ingested.notes.join(" ")}` : ""}`;
-        attachment = { ...meta, kind: ingested.artifact.modality, textContent };
-      } else if (file.type.startsWith("text/") || /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log)$/i.test(file.name)) {
+        const detail = !ingested.extracted_text ? "Metadata only" :
+          ingested.truncated || ingested.extracted_text.length > 6000 ? "Text excerpt" : "Extracted text";
+        attachment = { ...meta, kind: ingested.artifact.modality, textContent, detail };
+      } else if (file.type.startsWith("text/") || /\.(txt|md|json|rs|py|ts|tsx|js|jsx|css|html|toml|yaml|yml|csv|log|srt|vtt)$/i.test(file.name)) {
         if (file.size > 64 * 1024) throw Error("Choose a text file under 64 KB.");
         const textContent = await file.text();
         if (!textContent.trim() || textContent.length > 6000) throw Error("Attach a text excerpt of 1–6,000 characters.");
@@ -337,13 +354,24 @@ export function UniversalComposer({
 
   return (
     <div className="w-full space-y-2">
+      <AttachmentMenu open={attachmentMenu} close={() => setAttachmentMenu(false)}
+        capture={kind => void openMediaCapture(kind)} imageCount={images.length}
+        pick={(types, video) => {
+          const el = video ? clipPicker.current : fileRef.current;
+          if (el) { el.accept = types; el.click(); }
+        }}/>
+      <input hidden type="file" ref={clipPicker} accept="video/*" aria-label="Choose local video"
+        onChange={e => {setClip(e.target.files?.[0]); e.target.value = "";}}/>
+      {clip && <VideoFrames file={clip} count={images.length} close={() => setClip(undefined)} attach={handleFile}/>}
       {fileError && <div role="alert" className="text-xs text-danger">{fileError}</div>}
       {!!loadingFiles && <div role="status" className="text-xs text-muted">Preparing attachments…</div>}
-      {images.length > 0 && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+      {attachments.some(a => a.detail === "Metadata only") &&
+        <p role="status" className="text-xs text-muted">Metadata only. For content, attach a transcript, PDF text, or a video frame.</p>}
+      {images.length > 0 && <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl bg-accent/5 px-3 py-2 text-xs text-muted [overflow-wrap:anywhere]">
         {vision.isFetching ? "Checking vision support…" : !providerAllowsVision ?
           <>Images require Auto, Ollama Local, or llama.cpp (with mmproj) routing (currently {preferredProvider}).<Button size="sm" onClick={() => setPreferredProvider("auto")}>Use Auto</Button></> :
           vision.isError ?
-          <>Could not check vision support: {(vision.error as Error).message}</> :
+          <>Vision check failed. {(vision.error as Error).message}<Button size="sm" onClick={() => void vision.refetch()}>Retry</Button></> :
           !vision.data?.vision ?
           <>{vision.data?.model ? `Active model (${vision.data.model}) does not report vision support. ` : ""}Select a local Ollama vision model or a llama.cpp GGUF paired with mmproj.<Button size="sm" onClick={() => setActiveView("models")}>Models</Button></> :
           <>Vision · {vision.data?.model} ({vision.data?.provider === "llama-cpp" ? "llama.cpp CPU" : "Ollama"}) · Up to 1600 px · Sent locally on submit</>}
@@ -354,7 +382,7 @@ export function UniversalComposer({
           {attachments.map((att) => (
             <Badge key={att.id} variant="accent" className="max-w-full gap-1.5 pr-1">
               {att.image ? <img src={att.image} alt={att.name} className="h-14 w-14 rounded-lg object-contain"/> : <Paperclip className="h-3 w-3" />}
-              <span className="min-w-0 max-w-32 truncate">{att.name}</span> ({Math.max(1, Math.round(att.size / 1024))} KB)
+              <span className="min-w-0 max-w-32 truncate">{att.name}</span> {att.detail ?? (Math.max(1, Math.round(att.size / 1024)) + " KB")}
               <button
                 type="button"
                 aria-label={`Remove ${att.name}`}
@@ -507,132 +535,146 @@ export function UniversalComposer({
           }}
           enterKeyHint="send"
           rows={1}
-          placeholder="Ask anything…"
+          placeholder="Message WARKAM…"
           aria-label="Objective composer"
           className="max-h-[180px] min-h-[54px] w-full resize-none bg-transparent px-1 py-0.5 text-[16px] leading-relaxed text-text placeholder:text-muted focus:outline-none"
         />
 
         {/* Progressive Advanced Routing & Intelligence Controls */}
         <Dialog open={showControls} onOpenChange={setShowControls}>
-          <DialogContent className="wk-tools-panel">
+          <DialogContent className="wk-tools-panel max-w-[590px]">
             <DialogHeader>
               <DialogTitle>Response settings</DialogTitle>
               <DialogDescription>Choose how WARKAM handles your message.</DialogDescription>
             </DialogHeader>
-            <div className="mb-3 mt-2 grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-muted">Intelligence depth</span>
-                <span className="font-mono font-medium capitalize text-accent">
-                  {intelligenceDepth}
-                </span>
+            <div className="wk-response-options" role="region" aria-label="Response options" tabIndex={0}>
+              <div className="wk-depth">
+                <div className="mb-2 text-sm font-medium">Response depth</div>
+                <div role="group" aria-label="Intelligence depth" className="wk-segments">
+                  {DEPTH_LEVELS.map(level =>
+                    <button key={level} type="button" aria-pressed={intelligenceDepth === level}
+                      onClick={() => setIntelligenceDepth(level)}>
+                      {level === "maximum" ? "Max" : level === "adaptive" ? "Auto" : level}
+                    </button>
+                  )}
+                </div>
+                <p className="mt-2 text-xs text-muted" role="status">
+                  {intelligenceDepth === "instant" ? "Prioritize a short answer." :
+                   intelligenceDepth === "quick" ? "Keep the answer focused and use a smaller response budget." :
+                   intelligenceDepth === "adaptive" ? "WARKAM adjusts effort to the task and available resources." :
+                   "Allow specialist reviews when the task, model and call budget support them."}
+                </p>
               </div>
-              <Slider
-                min={0}
-                max={4}
-                step={1}
-                value={[depthIdx]}
-                onValueChange={([v]) => setIntelligenceDepth(DEPTH_LEVELS[v] ?? "adaptive")}
-                aria-label="Intelligence depth"
-              />
-              <div className="flex justify-between font-mono text-[9px] text-muted/70">
-                <span>Instant</span>
-                <span>Adaptive</span>
-                <span>Max</span>
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="provider-route" className="text-[11px] text-muted">
-                Inference routing
-              </label>
-              <NativeSelect
-                id="provider-route"
-                value={preferredProvider}
-                onChange={(e) => setPreferredProvider(e.target.value)}
-                className="h-8 w-full text-xs"
-              >
-                <option value="auto">Auto (adaptive routing)</option>
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id} disabled={!p.available}>
-                    {p.display_name} ({p.local ? "local" : "cloud"} · {p.available ? "ready" : p.status})
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="output-fmt" className="text-[11px] text-muted">
-                Output format
-              </label>
-              <NativeSelect
-                id="output-fmt"
-                value={outputFormat}
-                onChange={(e) => setOutputFormat(e.target.value as OutputFormat)}
-                className="h-8 w-full text-xs"
-              >
-                <option value="auto">Auto</option>
-                <option value="markdown">Markdown</option>
-                <option value="structured_report">Structured Report</option>
-                <option value="json">JSON</option>
-                <option value="code">Code</option>
-                <option value="summary">Concise Summary</option>
-              </NativeSelect>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 sm:col-span-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <label htmlFor="call-limit" className="text-[11px] text-muted">
-                  Model calls per task
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label htmlFor="provider-route" className="text-[11px] text-muted">
+                  Inference routing
                 </label>
                 <NativeSelect
-                  id="call-limit"
-                  className="h-8 w-auto py-0 text-xs"
-                  value={callLimit}
-                  onChange={e => setCallLimit(Number(e.target.value))}
+                  id="provider-route"
+                  value={preferredProvider}
+                  onChange={(e) => setPreferredProvider(e.target.value)}
+                  className="h-8 w-full text-xs"
                 >
-                  <option value={0}>Runtime default</option>
-                  <option value={1}>1 · Answer only</option>
-                  <option value={2}>2 · Up to one review</option>
-                  <option value={3}>3 · Up to two reviews</option>
+                  <option value="auto">Auto (adaptive routing)</option>
+                  {providers.map((p) => (
+                    <option key={p.id} value={p.id} disabled={!p.available}>
+                      {p.display_name} ({p.local ? "local" : "cloud"} · {p.available ? "ready" : p.status})
+                    </option>
+                  ))}
                 </NativeSelect>
               </div>
-              <span className="text-[11px] text-muted/85">
-                Reviews apply in Deep / Maximum mode on eligible local models.
-              </span>
-            </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2 border-t border-border pt-3">
-              <Button variant={webResearchRequested ? "verified" : "secondary"}
-                aria-pressed={webResearchRequested} disabled={!webResearchRequested && (offline || offlineOnly)}
-                onClick={() => setWebResearchRequested(!webResearchRequested)}>
-                <Globe className="h-4 w-4"/>Web search
-              </Button>
-              <Button variant={deviceActionPreview ? "verified" : "secondary"} aria-pressed={deviceActionPreview}
-                onClick={() => setDeviceActionPreview(!deviceActionPreview)}>
-                <Smartphone className="h-4 w-4"/>Device preview
-              </Button>
-              {typeof navigator.mediaDevices?.getUserMedia === "function" && !/; wv\)/.test(navigator.userAgent) ?
-                <Button onClick={() => { setShowControls(false); void openMediaCapture("camera"); }}>
-                  <Camera className="h-4 w-4"/>Camera preview
-                </Button> :
-                <Button onClick={() => { setShowControls(false); fileRef.current?.click(); }}>
-                  <Camera className="h-4 w-4"/>Attach photo
+
+              <div className="space-y-1">
+                <label htmlFor="output-fmt" className="text-[11px] text-muted">
+                  Output format
+                </label>
+                <NativeSelect
+                  id="output-fmt"
+                  value={outputFormat}
+                  onChange={(e) => setOutputFormat(e.target.value as OutputFormat)}
+                  className="h-8 w-full text-xs"
+                >
+                  <option value="auto">Auto</option>
+                  <option value="markdown">Markdown</option>
+                  <option value="structured_report">Structured Report</option>
+                  <option value="json">JSON</option>
+                  <option value="code">Code</option>
+                  <option value="summary">Concise Summary</option>
+                </NativeSelect>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 sm:col-span-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <label htmlFor="call-limit" className="text-[11px] text-muted">
+                    Model calls per task
+                  </label>
+                  <NativeSelect
+                    id="call-limit"
+                    className="h-8 w-auto py-0 text-xs"
+                    value={callLimit}
+                    onChange={e => setCallLimit(Number(e.target.value))}
+                  >
+                    <option value={0}>Runtime default</option>
+                    <option value={1}>1 · Answer only</option>
+                    <option value={2}>2 · Up to one review</option>
+                    <option value={3}>3 · Up to two reviews</option>
+                  </NativeSelect>
+                </div>
+              </div>
+              </div>
+              <div className="wk-tool-rows">
+                <label>
+                  <span><strong>BLOOD · Peer feedback</strong>
+                    <small>{!peerFeedback ? "Reviewers work independently." :
+                      !reviewEligible ? "Available in Deep or Max for eligible local tasks." :
+                      callLimit > 0 && callLimit < 3 ? "Peer feedback needs two reviews and one final call." :
+                      "Let a second specialist check a short finding. Supervised reviews stay independent."}</small>
+                  </span>
+                  <Switch checked={peerFeedback} onCheckedChange={setPeerFeedback} aria-label="BLOOD peer feedback"/>
+                </label>
+                <label>
+                  <span><strong>Web search</strong><small>{offline || offlineOnly ? "Unavailable in offline mode." :
+                      "Allow a search for this message."}</small></span>
+                  <Switch checked={webResearchRequested} disabled={!webResearchRequested && (offline || offlineOnly)}
+                    aria-label="Web search" onCheckedChange={setWebResearchRequested}/>
+                </label>
+                <label>
+                  <span><strong>Device preview</strong><small>Preview the requested device action.</small></span>
+                  <Switch checked={deviceActionPreview} onCheckedChange={setDeviceActionPreview} aria-label="Device preview"/>
+                </label>
+                <label className="wk-appearance">
+                  <span><strong>Appearance</strong></span>
+                  <NativeSelect value={theme} aria-label="Appearance" onChange={e => setTheme(e.target.value as typeof theme)}>
+                    <option value="system">System</option><option value="light">Light</option>
+                    <option value="dark">Dark</option><option value="midnight">Midnight</option>
+                    <option value="amoled">AMOLED</option>
+                  </NativeSelect>
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {typeof navigator.mediaDevices?.getUserMedia === "function" && !/; wv\)/.test(navigator.userAgent) ?
+                  <Button onClick={() => { setShowControls(false); void openMediaCapture("camera"); }}>
+                    <Camera className="h-4 w-4"/>Camera preview
+                  </Button> :
+                  <Button onClick={() => { setShowControls(false); if (fileRef.current) { fileRef.current.accept = "image/*"; fileRef.current.click(); } }}>
+                    <Camera className="h-4 w-4"/>Attach photo
+                  </Button>}
+                {speechSupported && <Button className="min-[377px]:hidden" onClick={() => {
+                  setShowControls(false);
+                  handleVoice();
+                }}>
+                  <Mic className="h-4 w-4"/>Dictate
                 </Button>}
-              {speechSupported && <Button className="min-[377px]:hidden" onClick={() => {
-                setShowControls(false);
-                handleVoice();
-              }}>
-                <Mic className="h-4 w-4"/>Dictate
-              </Button>}
-              {typeof navigator.mediaDevices?.getDisplayMedia === "function" &&
-                <Button onClick={() => { setShowControls(false); void openMediaCapture("screen"); }}>
-                  <MonitorUp className="h-4 w-4"/>Share screen
-                </Button>}
-              <Button onClick={() => {setShowControls(false); setActiveView("automation");}}>
-                <Clock className="h-4 w-4"/>Schedule
-              </Button>
+                {typeof navigator.mediaDevices?.getDisplayMedia === "function" &&
+                  <Button onClick={() => { setShowControls(false); void openMediaCapture("screen"); }}>
+                    <MonitorUp className="h-4 w-4"/>Share screen
+                  </Button>}
+                <Button onClick={() => {setShowControls(false); setActiveView("automation");}}>
+                  <Clock className="h-4 w-4"/>Schedule
+                </Button>
+              </div>
             </div>
-            <Button className="mt-3 w-full" variant="default" onClick={() => setShowControls(false)}>Done</Button>
+            <Button className="wk-controls-done w-full shrink-0" variant="default" onClick={() => setShowControls(false)}>Done</Button>
           </DialogContent>
         </Dialog>
 
@@ -654,8 +696,11 @@ export function UniversalComposer({
               variant="ghost"
               size="icon"
               aria-label="Attach file"
-              title="Attach images or text"
-              onClick={() => fileRef.current?.click()}
+              aria-expanded={attachmentMenu}
+              title="Add images, documents, video frames or media details"
+              aria-haspopup="dialog"
+              disabled={busy}
+              onClick={() => setAttachmentMenu(true)}
             >
               <Paperclip className="h-4 w-4" />
             </Button>

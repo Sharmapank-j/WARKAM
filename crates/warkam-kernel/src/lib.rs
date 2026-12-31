@@ -1,6 +1,7 @@
 //! Unified Intelligence Kernel (1), Meta-Control Engine (3), Adaptive Harness Compiler (4),
 //! and Objective & Expectation Intelligence (5).
 
+mod blood;
 pub mod chat_tools;
 pub mod compiler;
 pub mod hooks;

@@ -97,17 +97,14 @@ export function parseChatBrowserIntent(
   rawText: string,
   browserOpenOrRunning: boolean
 ): ChatBrowserIntent | null {
-  const trimmed = rawText.trim();
-  if (!trimmed) return null;
-  const lower = trimmed.toLowerCase();
-
-  // Do not hijack educational/explanatory questions.
-  if (/^(what|why|how|when|who|explain|describe|compare|write|code)\b/.test(lower)) {
-    return null;
-  }
+  // Accept direct commands only. Never search a paragraph for an actionable verb.
+  const trimmed = rawText.trim().replace(/^(?:(?:can|could|would) you\s+)?(?:please[,\s]+)?/i, "").trim();
+  const lower = trimmed.toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/, "");
+  if (!lower || /[\r\n]/.test(trimmed)) return null;
+  if (/\b(?:no|not|never|without|avoid|cancel|dont|cannot|skip|mat|nahi|nahin)\b|n['’]t\b|(?:मत|नहीं)/u.test(lower)) return null;
 
   // Stop / close browser
-  if (/\b(close|stop|exit|quit)\s+(the\s+)?(inbuilt\s+|built[- ]?in\s+)?browser\b/.test(lower)) {
+  if (/^(close|stop|exit|quit)\s+(the\s+)?(inbuilt\s+|built[- ]?in\s+)?browser$/.test(lower)) {
     return { kind: "stop", actionLabel: "Stop built-in browser" };
   }
 
@@ -124,8 +121,8 @@ export function parseChatBrowserIntent(
 
   // Explicit URL or well-known site with launch/surf verb
   const hasLaunchVerb =
-    /\b(open|browse|visit|surf|launch|go\s+to|navigate\s+to|watch|play)\b/.test(lower) ||
-    /\buse\s+(the\s+)?(inbuilt|built[- ]?in)\s+browser\b/.test(lower);
+    /^(open|browse|visit|surf|launch|go\s+to|navigate\s+to|watch|play)\s+/.test(lower) ||
+    /^use\s+(the\s+)?(inbuilt|built[- ]?in)\s+browser\b/.test(lower);
   if (hasLaunchVerb) {
     const explicitUrl = extractExplicitUrl(trimmed);
     const followUpScroll = extractFollowUpScroll(lower);
@@ -168,51 +165,34 @@ export function parseChatBrowserIntent(
 
   // Follow-up commands when side-by-side browser is open or running
   if (!browserOpenOrRunning) return null;
-
-  if (/\b(exit|leave|close)\s+fullscreen\b/.test(lower)) {
+  if (/^(exit|leave|close) fullscreen$/.test(lower)) {
     return { kind: "fullscreen", enabled: false, actionLabel: "Exit browser fullscreen" };
   }
-  if (/\b(player|video)\s+fullscreen\b/.test(lower)) {
+  if (/^(player|video) fullscreen$/.test(lower)) {
     return { kind: "key", key: "f", actionLabel: "Toggle player fullscreen (F)" };
   }
-  if (/\b(go|enter|open|make\s+it|toggle)\s+fullscreen\b|^fullscreen$/.test(lower)) {
+  if (/^(?:(?:go|enter|open|make it|toggle) )?fullscreen$/.test(lower)) {
     return { kind: "fullscreen", enabled: true, actionLabel: "Open browser fullscreen" };
   }
-  if (/^(?:un)?mute(?:\s+video|\s+audio)?$/.test(lower)) {
+  if (/^(?:un)?mute(?: video| audio)?$/.test(lower)) {
     return { kind: "key", key: "m", actionLabel: "Toggle mute (M)" };
   }
-  if (/^(?:pause|resume)(?:\s+video)?$/.test(lower)) {
+  if (/^(?:pause|resume)(?: video)?$/.test(lower)) {
     return { kind: "key", key: "k", actionLabel: "Toggle play/pause (K)" };
   }
-  if (/\b(read|summarize|describe)\s+(this|the|current)\s+(page|screen|tab)\b/.test(lower)) {
+  if (/^(read|summarize|describe) (this|the|current) (page|screen|tab)$/.test(lower)) {
     return { kind: "read_page", actionLabel: "Read current browser page" };
   }
-
-  if (/\bscroll\s+(?:to\s+)?(?:the\s+)?top\b/.test(lower)) {
-    return { kind: "scroll", direction: "top", actionLabel: "Scroll to top" };
+  const scroll = lower.match(/^scroll(?:\s+(?:to\s+)?(?:the\s+)?(top|bottom|left|right|up|down))?$/);
+  if (scroll || lower === "up" || lower === "down") {
+    const direction = (scroll ? scroll[1] ?? "down" : lower) as Extract<ChatBrowserIntent, {kind:"scroll"}>["direction"];
+    return { kind: "scroll", direction, actionLabel: "Scroll " + direction };
   }
-  if (/\bscroll\s+(?:to\s+)?(?:the\s+)?bottom\b/.test(lower)) {
-    return { kind: "scroll", direction: "bottom", actionLabel: "Scroll to bottom" };
+  if (/^(?:go )?(back|forward)$/.test(lower)) {
+    const action = lower.endsWith("back") ? "back" : "forward";
+    return { kind: "nav_history", action, actionLabel: "Go " + action };
   }
-  if (/\bscroll\s+up\b|^up$/.test(lower)) {
-    return { kind: "scroll", direction: "up", actionLabel: "Scroll up" };
-  }
-  if (/\bscroll\s+left\b/.test(lower)) {
-    return { kind: "scroll", direction: "left", actionLabel: "Scroll left" };
-  }
-  if (/\bscroll\s+right\b/.test(lower)) {
-    return { kind: "scroll", direction: "right", actionLabel: "Scroll right" };
-  }
-  if (/\bscroll\s+down\b|\bscroll\b|^down$/.test(lower)) {
-    return { kind: "scroll", direction: "down", actionLabel: "Scroll down" };
-  }
-  if (/\b(?:go\s+)?back\b/.test(lower)) {
-    return { kind: "nav_history", action: "back", actionLabel: "Go back" };
-  }
-  if (/\b(?:go\s+)?forward\b/.test(lower)) {
-    return { kind: "nav_history", action: "forward", actionLabel: "Go forward" };
-  }
-  if (/\b(?:reload|refresh)\b/.test(lower)) {
+  if (/^(reload|refresh)( (the )?page)?$/.test(lower)) {
     return { kind: "nav_history", action: "reload", actionLabel: "Reload page" };
   }
 
@@ -266,4 +246,10 @@ export function parseChatBrowserIntent(
   }
 
   return null;
+}
+
+export function routeBrowserCommand(text: string, open: boolean, allowed: boolean) {
+  const intent = parseChatBrowserIntent(text, open);
+  if (!intent) return null;
+  return {intent, execute: intent.kind === "stop" || (open && allowed)};
 }

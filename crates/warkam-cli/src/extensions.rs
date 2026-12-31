@@ -128,6 +128,28 @@ fn default_export() -> String {
     "main".to_string()
 }
 
+#[derive(Deserialize)]
+pub struct InspectWat {
+    wat: String,
+}
+
+pub async fn inspect_wat(
+    Extension(k): Extension<SharedKernel>,
+    Json(input): Json<InspectWat>,
+) -> ApiResult {
+    let stop = k.lock().await.emergency_stop.clone();
+    stop.check("inspect WASM").map_err(err_response)?;
+    let slot = heavy_slot()?;
+    let exports = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        WasmSandboxRunner::inspect_module(input.wat.as_bytes())
+    })
+    .await
+    .map_err(|e| err_response(WarkamError::CapabilityFailed(e.to_string())))?
+    .map_err(err_response)?;
+    Ok((StatusCode::OK, Json(json!({ "exports": exports }))))
+}
+
 pub async fn run_wasm(
     Extension(k): Extension<SharedKernel>,
     Json(payload): Json<WasmPayload>,
@@ -141,6 +163,11 @@ pub async fn run_wasm(
         kernel.audit.clone()
     };
     let slot = heavy_slot()?;
+    if payload.module_base64.is_some() == payload.wat.is_some() {
+        return Err(err_response(WarkamError::Validation(
+            "Provide exactly one module source.".into(),
+        )));
+    }
     let runner = WasmSandboxRunner::new();
     let fuel_limit = if payload.fuel_limit == 0 {
         DEFAULT_WASM_FUEL

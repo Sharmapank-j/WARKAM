@@ -1,5 +1,16 @@
 # Capability Matrix (v0.2.0-beta.3)
 
+## Source changes after beta.3
+
+| Area | Status | Scope and evidence |
+| --- | --- | --- |
+| BLOOD | Tested | Optional peer feedback for local reviews within a single task. Scoped counters are exposed by the task trace API. Review slots and final answer reservation stay under the observer plan. |
+| Live preview | Tested | Chat and Studio use a shared frame with static updates, optional inline JS, console, scale and stop. See `scripts/check_chat.py`. |
+| Coding and skill selection | Tested | 50 guides, up to four per request. The multilingual routing set has 300 examples. Static checks and the model call budget are tested separately. |
+| Video input | Functional | The user selects still images locally. A compatible vision model receives JPEGs. Audio and video file details are metadata only. |
+| GGUF vision | Experimental | Select a projector for an installed llama.cpp vision runner or choose text only. Auto pairing requires a unique matching candidate. Actual compatibility depends on the files and runner. |
+| WebAssembly | Tested | `POST /api/sandbox/wasm/inspect` reports numeric signatures before a separate execution request. The multi-function fixture checks the exported function's own parameters. |
+
 ## v0.2.0-beta.3
 
 The skill router includes 50 on-demand guides and multilingual matching. Research uses per-message consent. Named backend projects enforce strict privacy and cannot control the shared browser. Browser-side project folders are organizational. API authentication is optional. Estimated spending checks do not enforce provider billing.

@@ -55,7 +55,7 @@ class Fixture(BaseHTTPRequestHandler):
         images = last_user.get("images", [])
         if images:
             seen_images.append(images)
-        if body.get("stream") and ("live-answers" in prompt or images):
+        if body.get("stream") and ("live-answers" in prompt or "preview-fixture" in prompt or images):
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
             self.send_header("Transfer-Encoding", "chunked")
@@ -66,21 +66,51 @@ class Fixture(BaseHTTPRequestHandler):
                 for part in (row[:6], row[6:]):
                     self.wfile.write(("%x\r\n" % len(part)).encode() + part + b"\r\n")
                 self.wfile.flush()
-            emit("Visible Δ", False)
+            if "preview-fixture" in prompt:
+                emit(chr(96)*3 + 'html\n' + """
+                    <style>
+                      body{padding:24px;background:#f0f4ff;color:#112743}
+                      main{margin:auto;max-width:420px;padding:22px;border-radius:20px;background:white}
+                      small{color:#516798}h1{font-size:26px;letter-spacing:-1px;margin:8px 0}
+                      button{background:#2957dc;color:white;border:0;padding:12px 22px;
+                             border-radius:12px;font-weight:bold}
+                    </style>
+                    <main><small>WARKAM / Studio</small><h1>Sandbox demo</h1>
+                    <p>Count <strong id="count">0</strong></p>
+                    <button id="add">Add one</button></main>""", False)
+                time.sleep(1.6)
+                emit("""<script>
+                  const count = document.querySelector('#count');
+                  document.querySelector('#add').onclick = () => {
+                    count.textContent = Number(count.textContent) + 1;
+                    console.log("count", count.textContent);
+                  };
+                  console.log("preview-ready");
+                </script>\n""" + chr(96)*3, True)
+                self.wfile.write(b"0\r\n\r\n")
+                return
+            emit("Visible Δ" if images else "Visible Δ[en", False)
             if images:
                 time.sleep(1.2)
             else:
                 preview_sent.set()
                 finish_preview.wait(12)
-            emit(" final", True)
+            emit(" final" if images else "d of text] final [end of text]", True)
             self.wfile.write(b"0\r\n\r\n")
             return
         if "slow-test" in prompt:
             waiting.set()
             release.wait(12)
         name = body["model"]
+        reply = "fixture reply"
+        if "quality-fixture" in prompt:
+            fence = chr(96) * 3
+            if "Previous draft failed automated" in prompt:
+                reply = fence + "rust\nfn double(n: i32) -> i32 { n * 2 }\n" + fence
+            else:
+                reply = fence + "rust\nfn double(n: i32) -> i32 { todo!() }\n" + fence + "\nAll tests passed."
         self.respond({"model": "other" if name == "wrong" else name,
-                      "message": {"content": "fixture reply"}})
+                      "message": {"content": reply}})
 
 
 def call(path, payload=None, expected=200, project="default"):
@@ -107,6 +137,16 @@ def run_checks():
     call("models/cloud/policy", {"allow_cloud": True, "cost_limit_usd": -1}, 400)
     assert not call("models/cloud")["allow_cloud"]
     print("PASS same-origin API and zero spend")
+    wat = ('(module (func $helper (param i32)) '
+           '(func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))')
+    exports = call("sandbox/wasm/inspect", {"wat": wat})["exports"]
+    assert exports == [{"name":"add", "params":["i32", "i32"], "results":["i32"]}], exports
+    args = list(range(1, len(exports[0]["params"]) + 1))
+    payload = {"wat":wat, "args":args, "export":exports[0]["name"]}
+    assert call("sandbox/wasm", payload)["results"] == [3]
+    call("sandbox/wasm", dict(payload, args=[1,2,3]), 400)
+    call("sandbox/wasm", dict(payload, module_base64=""), 400)
+    print("PASS WAT export inspection, sandbox execution and argument validation")
     assert call("models/local")["models"] == ["first", "second", "wrong"]
     call("models/local", {"name": "absent"}, 404)
     assert call("models/local", {"name": "second"})["model"] == "second"
@@ -136,6 +176,19 @@ def run_checks():
         assert ("Trace changed paths" in prompts[-1]) == ("code-review" in selected)
         assert ("plausible distractors" in prompts[-1]) == ("quiz" in selected)
     print("PASS skill metadata, automatic composition, override, disable and task isolation")
+    quality = dict(single, objective="Write a Rust function to double an integer, quality-fixture", mode="quick")
+    before = len(prompts)
+    flagged = call("tasks", quality)
+    assert len(prompts) == before + 1
+    assert "Verification pending" in flagged["output_text"]
+    assert flagged["proof"]["status"] != "verified_complete"
+    before = len(prompts)
+    repaired = call("tasks", dict(quality, max_inference_calls=2))
+    assert len(prompts) == before + 2
+    assert "previous_draft" in prompts[-1] and "todo!()" in prompts[-1]
+    assert "n * 2" in repaired["output_text"] and "tests passed" not in repaired["output_text"]
+    assert "todo!()" not in json.dumps(call("tasks/" + repaired["task"]["id"] + "/trace"))
+    print("PASS coding evidence warning, guarded correction, clean trace and call budget")
     req = {"objective": "Explain design and psychology", "history": "prior-message",
            "mode": "deep", "preferred_provider": "ollama-local"}
     call("models/specialists", {"models": ["first", "first"]}, 400)
@@ -158,6 +211,19 @@ def run_checks():
     assert "prior-message" in all_turns[-1] and "fixture reply" in prompts[-1]
     assert "prior-message" not in result["task"]["objective"]
     print("PASS model switch, invalid selection, two role calls, synthesis and history")
+    flow = trace["blood"]
+    assert flow["received"] == flow["synthesis_notes"] == 2 and flow["withheld"] == 0
+    assert flow["bytes"] > 0 and flow["peer_transfers"] == int(flow["mode"] == "peer_review")
+    assert "Peer finding" not in prompts[start]
+    assert ("Peer finding" in prompts[start + 1]) == (flow["mode"] == "peer_review")
+    assert "specialist_1" in prompts[start + 2] and "specialist_2" in prompts[start + 2]
+    before = len(prompts)
+    independent = call("tasks", dict(req, peer_feedback=False, max_inference_calls=3))
+    assert len(prompts) == before + 3 and "Peer finding" not in prompts[before + 1]
+    separate = call("tasks/" + independent["task"]["id"] + "/trace")["blood"]
+    assert separate["mode"] == "independent" and separate["peer_transfers"] == 0
+    assert separate["synthesis_notes"] == 2 and "fixture reply" not in json.dumps(separate)
+    print("PASS BLOOD task-scoped peer feedback, independent reviews and content-free counters")
     task = result["task"]
     session = task["session_id"]
     call("tasks", dict(req, session=session, objective="Compare the options"))
@@ -249,7 +315,9 @@ def run_checks():
     generated = call("tasks/" + stream_id)
     assert generated["output_summary"] == "Visible Δ final" and "private reasoning" not in json.dumps(generated)
     call("models/local", {"name":"second"})
-    print("PASS live NDJSON text before completion, reconnect and final answer without reasoning")
+    stored = next(row for row in call("conversations")["messages"] if row["id"] == stream_id)
+    assert stored["answer"] == "Visible Δ final", stored["answer"]
+    print("PASS split marker filtering in live NDJSON, replay, final answer and history")
     call("models/gguf", {"name": "../file.gguf"}, 404)
     call("models/gguf", {"name": "bad.gguf"}, 400)
     assert call("models/gguf", {"name": "fixture.gguf"})["model"] == "fixture.gguf"
@@ -409,7 +477,10 @@ print(json.dumps(dict(text="fixture reply")))
                         selected = [p for p in prompts if "Explain typography" in p and
                                     "Trace changed paths" in p and "Task guidance only." in p]
                         assert len(selected) >= 2, "Both browser sizes should submit selected skills"
-                        assert any(base64.b64decode(image[0]).startswith(bytes([255,216,255])) for image in seen_images)
+                        assert any(len(batch) == 2 and all(
+                            base64.b64decode(image).startswith(bytes([255,216,255])) for image in batch
+                        ) for batch in seen_images), "Expected one video still and one photo, both sent as JPEGs"
+                        assert not any("Rank concrete defects" in prompt and "PulseFlow" in prompt for prompt in prompts)
                         assert waiting.is_set()
                         assert not call("security/emergency-stop")["active"]
                         assert sum("slow-test-browser" in p for p in prompts) == 1

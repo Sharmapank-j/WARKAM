@@ -129,7 +129,7 @@ export function TasksView() {
             <Button
               key={st}
               size="sm"
-              variant={filter === st ? "default" : "secondary"}
+              aria-pressed={filter === st} variant={filter === st ? "default" : "secondary"}
               onClick={() => setFilter(st)}
             >
               {st.replace("_", " ")} <span className="font-mono opacity-80">({count})</span>

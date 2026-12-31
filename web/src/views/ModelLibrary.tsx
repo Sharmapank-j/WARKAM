@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cpu, Download, FileUp, HardDrive, PackageOpen, RefreshCw, Trash2, X } from "lucide-react";
+import { Eye, Cpu, Download, FileUp, HardDrive, PackageOpen, RefreshCw, Trash2, X } from "lucide-react";
 import { create } from "zustand";
 import { Button } from "@/components/ui/button";
 import { project, transferResource, warkamApi, type EngineId } from "@/lib/api";
@@ -40,6 +40,7 @@ export function ModelLibrary() {
   const info = lib.data;
   const {staged, percent, error, cancel, selected} = useTransfer();
   const [runtime, setRuntime] = useState<EngineId>();
+  const [pair, setPair] = useState<{model: string; value: string}>();
   const [message, setMessage] = useState("");
   const {setPreferredProvider, preferredProvider, setActiveView} = useWarkamStore();
   const chosen = info?.engines.find(e => !e.disabled && e.id === runtime)
@@ -51,7 +52,11 @@ export function ModelLibrary() {
     ?? info?.models.find(m => !info.projectors?.includes(m)) ?? info?.models[0];
   const isProjector = Boolean(file && info?.projectors?.includes(file));
   const matchedProjector = file ? info?.projector_pairs?.[file] : undefined;
-  const refresh = () => Promise.all(["gguf","status"].map(key => qc.invalidateQueries({queryKey:[key]})));
+  const pairing = pair && pair.model === file && (pair.value === "off" || info?.projectors?.includes(pair.value))
+    ? pair.value : "auto";
+  const projector = pairing === "auto" ? matchedProjector : pairing === "off" ? undefined : pairing;
+  const visionConfigured = Boolean(info?.mtmd_ready && projector && !isProjector);
+  const refresh = () => Promise.all(["gguf","status","vision"].map(key => qc.invalidateQueries({queryKey:[key]})));
   const action = useMutation({
     mutationFn: (fn: () => Promise<void>) => fn(),
     onMutate: () => {setMessage(""); useTransfer.setState({error:undefined});},
@@ -70,7 +75,12 @@ export function ModelLibrary() {
     try {
       await transfer.done;
       if (engine) { setRuntime(engine); setMessage(titles[engine] + " package verified and installed."); }
-      else { useTransfer.setState({staged:undefined, selected:input.name}); setMessage("File copied. Select an engine and test it."); }
+      else {
+        const companion = /^(?:mmproj[-_])|-mmproj-/i.test(input.name);
+        useTransfer.setState({staged:undefined, selected:companion ? file : input.name});
+        setPair(undefined);
+        setMessage(companion ? "Projector imported. Check the model pairing below." : "File copied. Select an engine and test it.");
+      }
     } catch (e) {
       useTransfer.setState({error:(e as Error).message});
     } finally {
@@ -93,6 +103,17 @@ export function ModelLibrary() {
       <p className="mt-1 text-xs text-muted">Project {project} · {info?.platform ?? "Checking device…"}</p></div>
       <ModelPicker primary />
     </header>
+    <ol aria-label="Local model setup steps" className="flex items-start gap-2 text-xs">
+      {[
+        {label:"Model file", ready:Boolean(file && !isProjector)},
+        {label:"Local engine", ready:Boolean(chosen?.ready)},
+        {label:"Active model", ready:Boolean(file && chosen?.active === file)},
+      ].map(({label,ready}, index) =>
+        <li key={label} className={"flex-1 border-t-2 pt-2 " + (ready ? "border-verified text-verified" : "border-border text-muted")}>
+          <span aria-hidden="true">{ready ? "✓ " : (index + 1) + ". "}</span>
+          {label}<span className="sr-only">{ready ? " ready" : " pending"}</span>
+        </li>)}
+    </ol>
     {staged && <div className="wk-staged flex flex-wrap items-center gap-3 rounded-xl border border-accent/30 bg-accent/5 p-3">
       <HardDrive className="h-5 w-5 text-accent" />
       <div className="min-w-0 flex-1 basis-44"><p className="break-all font-medium">{staged.name}</p>
@@ -117,11 +138,7 @@ export function ModelLibrary() {
       </a>}
       {file && <Button variant="ghost" size="icon" aria-label="Delete model file" disabled={busy} onClick={() => remove("models",file)}><Trash2 className="h-4 w-4"/></Button>}
     </div>
-    {matchedProjector && !isProjector && info?.mtmd_ready && (
-      <p className="text-xs text-verified">
-        Auto-paired with {matchedProjector} for local CPU vision via llama-mtmd-cli.
-      </p>
-    )}
+    {isProjector && <p role="status" className="text-xs text-muted">This is a vision projector. Select its base GGUF to configure images.</p>}
     {!file && !staged && info && <p className="text-sm text-muted">Choose a GGUF model from your files. WARKAM will ask before copying it into this project.</p>}
     <h2 className="text-base font-semibold">Choose an engine</h2>
     <div className="grid gap-3 md:grid-cols-2">
@@ -130,11 +147,11 @@ export function ModelLibrary() {
           disabled={busy || e.disabled} onClick={() => {setRuntime(e.id); action.reset(); setMessage("");}}>
           <Cpu className="h-4 w-4 text-accent"/><strong>{titles[e.id]}</strong>
           <span className="text-xs text-muted">
-            {e.id === "llama-cpp" && (e.vision || (info.mtmd_ready && matchedProjector)) ? "Text + images" : "Text only"}
+            {e.id === "llama-cpp" && visionConfigured ? "Image setup available" : "Text only"}
           </span>
           <span className={"wk-engine-status ml-auto text-xs " + (e.ready ? "text-verified" : "text-muted")}>{e.disabled ? "Disabled by policy" : e.ready ? "Ready" : "Setup required"}</span>
         </button>
-        {e.active && <div className="mt-2 flex items-center gap-1 text-xs"><span className="min-w-0 flex-1 truncate text-verified">{e.active}</span>
+        {e.active && <div className="mt-2 flex items-center gap-1 text-xs"><span className="min-w-0 flex-1 truncate text-verified">{e.active} · {e.vision ? "Vision configured" : "Text"}</span>
           <Button size="sm" disabled={busy} onClick={() => remove("active",e.id)}>Unload</Button></div>}
         {!e.disabled && <div className="mt-3 space-y-2 text-xs leading-relaxed text-muted">
           {e.installed ? <Button size="sm" variant="danger" disabled={busy || !!e.active} onClick={() => remove("runtimes",e.id)}>Remove package</Button>
@@ -150,14 +167,33 @@ export function ModelLibrary() {
         </div>}
       </div>)}
     </div>
+    {chosen?.id === "llama-cpp" && file && !isProjector && info &&
+      <section aria-label="Image setup" className="space-y-2 rounded-xl border border-border bg-bg/50 p-3">
+        <label htmlFor="wk-projector" className="flex items-center gap-2 text-sm font-medium">
+          <Eye className="h-4 w-4 text-accent"/>Image input
+        </label>
+        <select id="wk-projector" value={pairing} disabled={busy}
+          onChange={e => {setPair({model:file, value:e.target.value}); setMessage(""); action.reset();}}
+          className="h-10 w-full min-w-0 truncate rounded-xl border border-border bg-surface px-3 text-sm">
+          <option value="auto">Auto · {matchedProjector ?? "No unique match"}</option>
+          <option value="off">Text only</option>
+          {info.projectors?.map(name => <option key={name} value={name}>{name}</option>)}
+        </select>
+        <p role="status" className="break-words text-xs leading-relaxed text-muted">
+          {pairing === "off" ? "The next load will skip the projector." :
+            !info.mtmd_ready ? "Text only. Image input needs llama-mtmd-cli beside the text runner, or a local Ollama vision model." :
+            !projector ? "Use Load model file to import the matching mmproj GGUF, then select it here." :
+            "Selected " + projector + ". A text test does not verify image quality. Try an image in chat after loading."}
+        </p>
+      </section>}
     <div className="wk-model-action flex flex-wrap items-center gap-3">
       <Button variant="default" disabled={busy || !file || isProjector || !chosen?.ready} onClick={() => {
         if (!file || isProjector || !chosen) return;
         action.mutate(async () => {
-          const res = await warkamApi.loadGGUF(file, chosen.id, chosen.id === "llama-cpp" ? matchedProjector : undefined);
+          const res = await warkamApi.loadGGUF(file, chosen.id, chosen.id === "llama-cpp" && visionConfigured ? projector : undefined, !visionConfigured);
           setPreferredProvider(chosen.id);
           setMessage(
-            file + " passed the test with " + titles[chosen.id] +
+            file + " passed the text test with " + titles[chosen.id] +
             (res.vision && res.mmproj ? ` (vision paired: ${res.mmproj}).` : ".")
           );
         });

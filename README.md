@@ -15,7 +15,7 @@
   <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/docs.yml"><img alt="Docs" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/docs.yml/badge.svg" /></a>
   <a href="https://github.com/Sharmapank-j/WARKAM/actions/workflows/release.yml"><img alt="Release" src="https://github.com/Sharmapank-j/WARKAM/actions/workflows/release.yml/badge.svg" /></a>
   <img alt="Version" src="https://img.shields.io/badge/version-v0.2.0--beta.3-A5BAFF?style=flat" />
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.82%2B-orange?style=flat" />
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.88%2B-orange?style=flat" />
   <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-73CBA0?style=flat" />
 </p>
 
@@ -40,7 +40,26 @@ Choose the [package for your platform](releases/v0.2.0-beta.3.md). Back up your 
 
 In Chat, skills are automatic by default. To inspect what ran, select the skill names below a response. Use the Skills menu for manual selection or to switch guidance off. The [routing regression](BENCHMARKS.md) covers English, Hindi and Hinglish prompts.
 
+## BLOOD and chat controls in the current source
+
+Choose the sliders beside Send to set response depth, provider, output format, model calls and appearance. Web search, device preview and **BLOOD · Peer feedback** have separate switches. In chat, **More** reveals the actions for a specific reply.
+
+BLOOD routes short, unverified specialist findings within one task. Deep or Max can use two eligible local reviews and one synthesis call when the task spans disciplines and the call and context budgets allow. A second reviewer can challenge the first finding. Turn peer feedback off to keep the reviews independent. Supervised reviews always stay independent. Reviewers still send their individual findings to synthesis. BLOOD starts no background workers and never increases the call limit.
+
+Open **Observer → Execution trace** to inspect the route, counts, bytes and per-review token allowance. The counters omit reviewer text. In the task API set `peer_feedback` to `false` for independent reviews.
+
+## Live preview and coding in the current source
+
+1. Ask for a self-contained HTML page. Watch the static preview as the response streams. Choose **Code** to inspect it, then **Run JS** to enable inline JavaScript for this revision. **Stop JS** restores the static preview.
+2. Use **Open in Studio editor** for side-by-side editing. Try the **Responsive Landing** starter, switch between Fit, Tablet and Phone, and inspect console output. Editing the source stops scripts. Use trusted code and keep secrets out of previews.
+3. **Check Code** runs static checks. **Review code**, **Fix issues** and **Write tests** open an editable chat draft with a copy of up to 6,000 characters. Review the attachment and provider before sending. WARKAM does not execute generated project tests.
+4. Leave **Skills** on Auto for task-specific combinations. See the [coding workflows](skills/README.md#coding-workflows) and [preview limits](SECURITY.md#live-preview).
+
 ## Live answers and images
+
+The current source adds **Choose video frames** to the attachment menu. Scrub the local clip, choose **Add frame** and select **Done**. Review the stills before sending. The vision provider receives only the selected images. **Audio or video details** reads metadata. For spoken content, attach a transcript or subtitle file.
+
+For llama.cpp vision, install a compatible local vision runner and import the matching projector GGUF. In Models, select a text model and its projector or choose **Text only**. Ambiguous automatic pairing needs an explicit choice.
 
 In **Models**, choose an installed local Ollama model and select **Load and test**. Check for **Text + images**. In Chat, attach or paste up to three images, or use **Attach frame** on a supported camera or screen preview. Review the thumbnails before sending. The app resizes images and sends them to the local model for this turn. Reattach an image to ask about it again. Text and answers can remain in project history.
 
@@ -88,7 +107,7 @@ sha256sum -c SHA256SUMS.txt
 
 ## Quick Start (Build from Source)
 
-**Requirements:** Rust `1.82+` (`Cargo.lock` committed) and Node.js `22+` (optional, for the primary `web/` UI; legacy embedded `frontend/` serves automatically if `web/dist/` is absent).
+**Requirements:** Rust `1.88+` (`Cargo.lock` committed) and Node.js `22+` (optional, for the primary `web/` UI; legacy embedded `frontend/` serves automatically if `web/dist/` is absent).
 
 ```powershell
 # 1. Build the React/TS workspace UI

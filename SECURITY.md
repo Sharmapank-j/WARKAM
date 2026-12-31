@@ -6,6 +6,14 @@ Upgrade v0.2.0-beta.1 to v0.2.0-beta.2 before running WebAssembly. Beta.1 includ
 
 WARKAM enforces security **independently of model-generated instructions**.
 
+## Live preview
+
+Chat and Studio render a separate iframe without same-origin access. Static mode removes script elements. Explicit execution allows inline scripts for the current source and accepts only bounded console text from the active frame. Preview messages never grant tools, change settings or approve browser actions.
+
+The frame policy disables connection requests, external scripts, nested frames, workers and form submission. A browser iframe cannot guarantee network isolation or a CPU or memory quota. Review generated code before selecting **Run JS**. Do not enter credentials, personal records or project secrets. Keep the local API on loopback.
+
+WebAssembly inspection and execution are separate from this browser preview. The inspection endpoint reads export types without calling them.
+
 ## Core Security Guarantees in v0.1.0
 
 1. **Zero `unsafe` Rust:** Workspace-wide `[workspace.lints.rust] unsafe_code = "forbid"`.

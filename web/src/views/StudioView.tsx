@@ -1,6 +1,9 @@
+import { LivePreview } from "@/components/shared/LivePreview";
+import { previewKind } from "@/lib/livePreview";
 import { useEffect, useState } from "react";
+import { useStore } from "zustand";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Code2, Download, Eye, Image as ImageIcon, Monitor, Play, ShieldCheck, Smartphone, Tablet, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, Image as ImageIcon, ShieldCheck, Trash2 } from "lucide-react";
 import { warkamApi } from "@/lib/api";
 import { useWarkamStore } from "@/store/useWarkamStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/controls";
 import {
-  buildSafePreviewDoc,
   CapabilityTag,
   downloadFilenameForLang,
   PageHeading,
@@ -70,7 +72,7 @@ const STUDIO_TEMPLATES: Record<string, { label: string; lang: string; code: stri
     <section class="grid">
       <div class="card"><h3>Offline First</h3><p>No external fonts, trackers, or third-party scripts.</p></div>
       <div class="card"><h3>Responsive Grid</h3><p>Collapses cleanly below 720px for phones.</p></div>
-      <div class="card"><h3>Interactive JS</h3><p>Enable Run Interactive to test live countdown controls.</p></div>
+      <div class="card"><h3>Interactive JS</h3><p>Choose Run JS to test live countdown controls.</p></div>
     </section>
   </div>
   <script>
@@ -153,7 +155,26 @@ export function StudioView() {
     studioMarkdown,
     setStudioMarkdown,
     pythonSyntaxCheck,
+    draft,
+    addAttachment,
+    attachments,
+    setActiveView,
   } = useWarkamStore();
+
+  const hasDraft = useStore(draft, state => !!state.text.trim());
+  const blocked = hasDraft || attachments.length ? "Finish or clear your chat draft first." :
+    !studioCode.trim() ? "Add code to the editor first." :
+    studioCode.length > 6000 ? "Use a snippet of up to 6,000 characters for chat." : "";
+  const prepareDraft = (request: string) => {
+    if (blocked) return;
+    const name = downloadFilenameForLang(studioLanguage, studioCode);
+    addAttachment({
+      id: "studio-" + Date.now(), kind: "text", name, size: new Blob([studioCode]).size,
+      textContent: studioCode, detail: "Studio snapshot",
+    });
+    draft.setState({text: request});
+    setActiveView("chat");
+  };
 
   const [cells, setCells] = useState<string[][]>([
     ["Component", "Power (mW)", "Status"],
@@ -200,25 +221,17 @@ export function StudioView() {
       setIngestError(e.message);
     },
   });
-  const [previewMode, setPreviewMode] = useState<"edit" | "static" | "interactive">("edit");
-  const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
+  const [previewMode, setPreviewMode] = useState<"edit" | "split" | "preview">("split");
   const codeCheckMut = useMutation({
-    mutationFn: () =>
-      warkamApi.checkCode({
-        code: studioCode,
-        language: studioLanguage === "xml" && /<svg[\s>]/i.test(studioCode) ? "svg" : studioLanguage,
-        python_ast: pythonSyntaxCheck && studioLanguage === "python",
-      }),
+    mutationFn: (input: {code: string; language: string; python_ast: boolean}) =>
+      warkamApi.checkCode(input),
   });
-  const isHtml = studioLanguage === "html";
-  const canPreviewCode =
-    isHtml || (studioLanguage === "xml" && /<svg[\s>]/i.test(studioCode));
-  const viewportWidthClass =
-    viewport === "mobile"
-      ? "mx-auto w-[390px] max-w-full"
-      : viewport === "tablet"
-        ? "mx-auto w-[768px] max-w-full"
-        : "w-full";
+  const checkLanguage = studioLanguage === "xml" && /<svg[\s>]/i.test(studioCode) ? "svg" : studioLanguage;
+  const checkAst = pythonSyntaxCheck && studioLanguage === "python";
+  const checked = codeCheckMut.variables;
+  const currentCheck = checked?.code === studioCode && checked.language === checkLanguage && checked.python_ast === checkAst;
+  const canPreviewCode = !!previewKind(studioLanguage, studioCode);
+  const layout = canPreviewCode ? previewMode : "edit";
 
   useEffect(() => {
     return () => {
@@ -232,27 +245,29 @@ export function StudioView() {
   };
 
   return (
-    <div className="mx-auto max-w-6xl p-4 sm:p-6">
-      <PageHeading
-        title="Studio & Artifacts"
-        description="Local client-side authoring for code (Monaco), documents, spreadsheets, presentation outlines, and multimedia inspection."
-        badge={<CapabilityTag kind="local" text="Client-Side Editor" />}
-      />
+    <div className="mx-auto min-w-0 max-w-6xl p-3 sm:p-6">
+      <div className="max-sm:sr-only">
+        <PageHeading
+          title="Studio"
+          description="Edit your work locally and preview changes as you type."
+          badge={<CapabilityTag kind="local" text="On device" />}
+        />
+      </div>
 
       <Tabs defaultValue="code" className="space-y-4">
-        <TabsList>
+        <TabsList aria-label="Studio tools" className="wk-studio-tools">
           <TabsTrigger value="code">Code</TabsTrigger>
-          <TabsTrigger value="doc">Document</TabsTrigger>
-          <TabsTrigger value="sheet">Spreadsheet</TabsTrigger>
-          <TabsTrigger value="slides">Presentation</TabsTrigger>
-          <TabsTrigger value="media">Multimedia</TabsTrigger>
+          <TabsTrigger value="doc">Docs</TabsTrigger>
+          <TabsTrigger value="sheet">Sheets</TabsTrigger>
+          <TabsTrigger value="slides">Slides</TabsTrigger>
+          <TabsTrigger value="media">Media</TabsTrigger>
         </TabsList>
 
         <TabsContent value="code">
           <Card>
-            <CardHeader>
-              <CardTitle>Code Editor (Monaco)</CardTitle>
-              <div className="flex flex-wrap items-center gap-2">
+            <CardHeader className="max-lg:flex-col max-sm:p-2.5">
+              <CardTitle className="whitespace-nowrap max-lg:sr-only">Code editor</CardTitle>
+              <div className="wk-studio-controls flex flex-wrap items-center gap-2">
                 <NativeSelect
                   value=""
                   aria-label="Load starter template"
@@ -262,7 +277,7 @@ export function StudioView() {
                     setStudioLanguage(tpl.lang);
                     setStudioCode(tpl.code);
                     codeCheckMut.reset();
-                    setPreviewMode(tpl.lang === "html" || tpl.lang === "xml" ? "static" : "edit");
+                    setPreviewMode("split");
                   }}
                   className="h-7 w-auto text-xs"
                 >
@@ -273,44 +288,32 @@ export function StudioView() {
                 </NativeSelect>
                 <NativeSelect
                   value={studioLanguage}
+                  aria-label="Code language"
                   onChange={(e) => {
                     setStudioLanguage(e.target.value);
-                    setPreviewMode("edit");
+                    setPreviewMode("split");
                   }}
                   className="h-7 text-xs"
                 >
-                  {["typescript", "javascript", "rust", "python", "json", "markdown", "html", "xml", "css"].map((l) => (
+                  {["typescript", "javascript", "rust", "python", "json", "markdown", "html", "xml", "css", "kotlin", "java", "go", "sql", "plaintext"].map((l) => (
                     <option key={l} value={l}>{l === "xml" ? "xml / svg" : l}</option>
                   ))}
                 </NativeSelect>
                 {canPreviewCode && (
-                  <Button
-                    size="sm"
-                    variant={previewMode === "static" ? "default" : "secondary"}
-                    onClick={() => setPreviewMode((m) => (m === "static" ? "edit" : "static"))}
-                  >
-                    {previewMode === "static" ? <Code2 className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    {previewMode === "static" ? "Editor" : "Static"}
-                  </Button>
-                )}
-                {isHtml && (
-                  <Button
-                    size="sm"
-                    variant={previewMode === "interactive" ? "verified" : "secondary"}
-                    onClick={() =>
-                      setPreviewMode((m) => (m === "interactive" ? "static" : "interactive"))
-                    }
-                    title="Opt-in isolated script sandbox (no network, cookies, or storage)"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    {previewMode === "interactive" ? "Stop JS" : "Run Interactive"}
-                  </Button>
+                  <div className="flex rounded-xl border border-border bg-bg p-1" role="group" aria-label="Studio layout">
+                    {(["edit", "split", "preview"] as const).map(mode =>
+                      <button key={mode} type="button" aria-pressed={layout === mode}
+                        className={"min-h-9 rounded-lg px-3 text-xs " + (layout === mode ? "bg-elevated text-accent" : "text-muted")}
+                        onClick={() => setPreviewMode(mode)}>
+                        {mode === "edit" ? "Code" : mode === "split" ? "Split" : "Preview"}
+                      </button>)}
+                  </div>
                 )}
                 <Button
                   size="sm"
                   variant="secondary"
                   disabled={codeCheckMut.isPending || !studioCode.trim()}
-                  onClick={() => codeCheckMut.mutate()}
+                  onClick={() => codeCheckMut.mutate({code: studioCode, language: checkLanguage, python_ast: checkAst})}
                   title="Run zero-execution static checks via WARKAM Observer (plus isolated Python AST parse when enabled in Settings)"
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
@@ -329,13 +332,24 @@ export function StudioView() {
                 </Button>
               </div>
             </CardHeader>
-            <CardContent className="space-y-3">
-              {codeCheckMut.isError && (
+            <CardContent className="space-y-3 max-sm:p-2.5">
+              <div className="wk-studio-requests flex flex-wrap items-center gap-2" role="group" aria-label="Prepare a coding request">
+                {[
+                  ["Review code", "Review this code. Rank concrete defects and explain how to reproduce each one."],
+                  ["Fix issues", "Fix this code. Preserve public behavior, explain the cause and provide a focused regression test."],
+                  ["Write tests", "Write tests for this code using the existing stack. Include expected results, edge cases and how to run them."],
+                ].map(([label, request]) =>
+                  <Button key={label} size="sm" variant="secondary" disabled={!!blocked}
+                    onClick={() => prepareDraft(request)}>{label}</Button>
+                )}
+                <span className="text-xs text-muted">{blocked || "Review the code attachment in chat before sending."}</span>
+              </div>
+              {currentCheck && codeCheckMut.isError && (
                 <div role="alert" className="rounded-control border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
                   Code check failed: {(codeCheckMut.error as Error).message}
                 </div>
               )}
-              {codeCheckMut.data && (
+              {currentCheck && codeCheckMut.data && (
                 <div
                   role="status"
                   className={`space-y-1.5 rounded-control border px-3 py-2 text-xs ${
@@ -352,7 +366,7 @@ export function StudioView() {
                     )}
                     <span>
                       {codeCheckMut.data.ok
-                        ? "Static check passed — zero issues detected"
+                        ? "No static warnings. Tests were not run."
                         : `Observer flagged ${codeCheckMut.data.warnings.length} issue(s)`}
                     </span>
                     <span className="ml-auto font-mono text-[10.5px] opacity-80">
@@ -369,61 +383,17 @@ export function StudioView() {
                   )}
                 </div>
               )}
-              {canPreviewCode && previewMode !== "edit" ? (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <div className="inline-flex items-center gap-1 rounded-control border border-border bg-bg p-0.5">
-                      {([
-                        { id: "desktop", label: "Desktop", icon: Monitor },
-                        { id: "tablet", label: "Tablet (768px)", icon: Tablet },
-                        { id: "mobile", label: "Mobile (390px)", icon: Smartphone },
-                      ] as const).map(({ id, label, icon: Icon }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => setViewport(id)}
-                          aria-pressed={viewport === id}
-                          className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                            viewport === id
-                              ? "bg-elevated text-accent"
-                              : "text-muted hover:text-text"
-                          }`}
-                        >
-                          <Icon className="h-3 w-3" />
-                          <span>{label}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <span className={previewMode === "interactive" ? "text-verified" : "text-muted"}>
-                      {previewMode === "interactive"
-                        ? "Interactive isolated sandbox · JS allowed, network/cookies/storage blocked"
-                        : "Static sandbox · scripts, network & storage disabled"}
-                    </span>
-                  </div>
-                  <div className="overflow-x-auto rounded-control border border-border bg-bg/60 p-2">
-                    <iframe
-                      key={`${previewMode}-${viewport}`}
-                      title={`Sandboxed Studio ${previewMode} preview`}
-                      sandbox={previewMode === "interactive" ? "allow-scripts" : ""}
-                      referrerPolicy="no-referrer"
-                      srcDoc={buildSafePreviewDoc(
-                        studioLanguage === "xml" ? "svg" : "html",
-                        studioCode,
-                        previewMode === "interactive",
-                        false
-                      )}
-                      className={`block h-[460px] rounded border border-border bg-[#101114] ${viewportWidthClass}`}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <CodeArtifactEditor
-                  value={studioCode}
-                  language={studioLanguage}
-                  onChange={setStudioCode}
-                  height="440px"
-                />
-              )}
+              <div className={"wk-studio-panes grid min-w-0 items-start gap-3 " + (layout === "split" ? "lg:grid-cols-2" : "")}>
+                {layout !== "preview" && <div className="min-w-0 overflow-hidden rounded-xl border border-border" key="editor">
+                  <CodeArtifactEditor
+                    value={studioCode}
+                    language={studioLanguage}
+                    onChange={setStudioCode}
+                    height={layout === "split" ? "var(--wk-editor-height, 478px)" : "58dvh"}
+                  />
+                </div>}
+                {layout !== "edit" && <LivePreview key={studioLanguage} studio language={studioLanguage} code={studioCode}/>}
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

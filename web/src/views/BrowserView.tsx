@@ -821,7 +821,7 @@ export function BrowserView() {
                     {isFullscreen && (
                       <Button
                         size="sm"
-                        variant={showFsElements ? "secondary" : "ghost"}
+                        aria-pressed={showFsElements} variant={showFsElements ? "secondary" : "ghost"}
                         className="h-7 px-2 text-[11px]"
                         onClick={() => setShowFsElements((v) => !v)}
                       >
@@ -1323,7 +1323,7 @@ export function BrowserView() {
                     <Button
                       key={preset}
                       size="sm"
-                      variant={activeLocalUrl === preset ? "secondary" : "ghost"}
+                      aria-pressed={activeLocalUrl === preset} variant={activeLocalUrl === preset ? "secondary" : "ghost"}
                       className="h-7 font-mono text-[11px]"
                       onClick={() => loadLocal(preset)}
                     >
