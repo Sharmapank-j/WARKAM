@@ -211,6 +211,19 @@ def run_checks():
     assert "prior-message" in all_turns[-1] and "fixture reply" in prompts[-1]
     assert "prior-message" not in result["task"]["objective"]
     print("PASS model switch, invalid selection, two role calls, synthesis and history")
+    flow = trace["blood"]
+    assert flow["received"] == flow["synthesis_notes"] == 2 and flow["withheld"] == 0
+    assert flow["bytes"] > 0 and flow["peer_transfers"] == int(flow["mode"] == "peer_review")
+    assert "Peer finding" not in prompts[start]
+    assert ("Peer finding" in prompts[start + 1]) == (flow["mode"] == "peer_review")
+    assert "specialist_1" in prompts[start + 2] and "specialist_2" in prompts[start + 2]
+    before = len(prompts)
+    independent = call("tasks", dict(req, peer_feedback=False, max_inference_calls=3))
+    assert len(prompts) == before + 3 and "Peer finding" not in prompts[before + 1]
+    separate = call("tasks/" + independent["task"]["id"] + "/trace")["blood"]
+    assert separate["mode"] == "independent" and separate["peer_transfers"] == 0
+    assert separate["synthesis_notes"] == 2 and "fixture reply" not in json.dumps(separate)
+    print("PASS BLOOD task-scoped peer feedback, independent reviews and content-free counters")
     task = result["task"]
     session = task["session_id"]
     call("tasks", dict(req, session=session, objective="Compare the options"))

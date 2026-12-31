@@ -378,3 +378,24 @@
   .wk-preview-bar { justify-content: center; gap: 6px; }
   .wk-preview-status { padding-inline: 6px; font-size: 10px; }
 }
+
+/* Keep a complete row of editor modes reachable above the mobile keyboard. */
+.wk-studio-tools [role=tab], .wk-studio-requests button, .wk-studio-controls > :is(button, select) {
+  min-height: 34px; font-size: 12px;
+}
+.wk-studio-panes .is-studio .wk-preview-stage { height: 386px; }
+.wk-studio-panes .is-studio.is-expanded .wk-preview-stage { height: 76dvh; }
+@media (max-width: 1023px) {
+  .wk-studio-panes { --wk-editor-height: clamp(188px, 30dvh, 300px); }
+  .wk-studio-tools, .wk-studio-controls, .wk-studio-requests {
+    display: grid; width: 100%; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wk-studio-tools { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+  .wk-studio-requests { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wk-studio-requests span, .wk-studio-controls [role=group] { grid-column: 1 / -1; }
+  .wk-studio-controls [role=group] button { flex: 1; min-height: 38px; font-size: 13px; }
+  .wk-studio-tools [role=tab], .wk-studio-controls > :is(button, select), .wk-studio-requests button {
+    min-height: 42px; width: 100%; min-width: 0; padding-inline: 4px; font-size: 12px;
+  }
+  .wk-studio-controls select { padding-left: 8px; }
+}

@@ -60,6 +60,7 @@ pub struct PlannedToolCall {
 pub struct TaskRequest {
     /// None selects automatically. An empty list disables skill guidance for this task.
     pub skills: Option<Vec<String>>,
+    pub peer_feedback: bool,
     pub generation: warkam_inference::Generation,
     pub history: String,
     /// Structured multi-turn conversation messages passed natively to chat-capable providers.
@@ -91,6 +92,7 @@ impl TaskRequest {
     pub fn simple(objective: impl Into<String>, workspace_root: PathBuf) -> Self {
         Self {
             skills: None,
+            peer_feedback: true,
             generation: Default::default(),
             objective: objective.into(),
             history: String::new(),
@@ -2474,18 +2476,25 @@ impl WarkamKernel {
                 blocked,
                 visual,
             );
-            let mut notes = Vec::new();
             let local = routing_ctx.require_local_only
                 && route.selected_provider_id != "deterministic-local";
+            let headroom = effective_context_budget
+                .saturating_sub(infer_req.prompt.len())
+                .saturating_sub(skills.bytes);
             let plan = warkam_observer::ReviewPlan::allocate(
                 &task.budget,
                 task.relevant_disciplines.len(),
                 deep,
                 local,
                 safety_gate_passed && blocked_reason.is_none(),
-                effective_context_budget
-                    .saturating_sub(infer_req.prompt.len())
-                    .saturating_sub(skills.bytes),
+                headroom,
+            );
+            let mut blood = crate::blood::Blood::new(
+                effective_profile,
+                plan.reviewers,
+                request.peer_feedback,
+                supervised || compiled.risk.level >= warkam_core::RiskLevel::High,
+                headroom,
             );
             self.emit(ExecutionEvent::new(
                 Some(task.id.clone()),
@@ -2493,7 +2502,7 @@ impl WarkamKernel {
                 EventKind::ReasoningSelected,
                 "warkam-observer",
                 format!("Planned {} specialist reviews", plan.reviewers),
-                json!({"review_plan": plan, "skill_plan": skills}),
+                json!({"review_plan": plan, "skill_plan": skills, "blood": blood.flow}),
             ))?;
             if plan.reviewers > 0 {
                 let reviewers = task.relevant_disciplines.clone();
@@ -2514,6 +2523,7 @@ impl WarkamKernel {
                         ctx.prompt.push('\n');
                         ctx.prompt.push_str(&focus.line());
                     }
+                    blood.feedback(&mut ctx.prompt, effective_context_budget);
                     if let HookDecision::Deny(reason) = self.hooks.run_pre_model(&mut ctx) {
                         return Err(WarkamError::PolicyViolation(reason));
                     }
@@ -2522,7 +2532,7 @@ impl WarkamKernel {
                     }
                     pass.prompt = ctx.prompt;
                     pass.disciplines = vec![domain.clone()];
-                    pass.max_tokens = 128;
+                    pass.max_tokens = blood.flow.review_tokens;
                     CognitiveBudgetOptimizer::check_inference_budget(&mut task.budget)?;
                     let model = match &self.specialists {
                         Some(pair) if route.selected_provider_id == "ollama-local" => {
@@ -2541,30 +2551,21 @@ impl WarkamKernel {
                     if reply.output_text.trim().is_empty() {
                         return Err(WarkamError::VerificationFailed("Empty review".into()));
                     }
-                    let summary: String = reply.output_text.chars().take(140).collect();
-                    let content = PromptBoundaryGuard::wrap_untrusted(
-                        domain,
-                        &summary,
-                        DataTrustLevel::ExternalUntrusted,
-                    );
-                    notes.push(format!("{domain} — {}", content.bounded_content));
+                    blood.receive(&reply.output_text);
                     self.emit(ExecutionEvent::new(
                         Some(task.id.clone()),
                         EventSeverity::Info,
                         EventKind::InferenceCompleted,
                         "warkam-kernel",
                         format!("Provisional review from {domain}"),
-                        json!({"provider": reply.provider_id, "model": reply.model_name}),
+                        json!({"provider": reply.provider_id, "model": reply.model_name, "blood": blood.flow}),
                     ))?;
                 }
             }
-            if !notes.is_empty() || !skills.steps.is_empty() {
-                let mut prompt = if !notes.is_empty() {
-                    let note_budget = effective_context_budget.saturating_sub(skills.bytes);
-                    append_bounded_notes(&infer_req.prompt, &notes, note_budget)
-                } else {
-                    std::mem::take(&mut infer_req.prompt)
-                };
+            if plan.reviewers > 0 || !skills.steps.is_empty() {
+                let mut prompt = std::mem::take(&mut infer_req.prompt);
+                let note_budget = effective_context_budget.saturating_sub(skills.bytes);
+                blood.synthesize(&mut prompt, note_budget);
                 skills.apply(&mut prompt);
                 let mut ctx = PreModelHookContext {
                     task_id: task.id.clone(),
@@ -2592,6 +2593,16 @@ impl WarkamKernel {
                 || compiled.risk.level >= warkam_core::RiskLevel::High
             {
                 infer_req.generation.preview = None;
+            }
+            if plan.reviewers > 0 {
+                self.emit(ExecutionEvent::new(
+                    Some(task.id.clone()),
+                    EventSeverity::Info,
+                    EventKind::ReasoningSelected,
+                    "warkam-kernel",
+                    "BLOOD routed task-local findings to synthesis",
+                    json!({"blood": blood.flow}),
+                ))?;
             }
             self.record_call(&mut task, "Synthesis", &route.selected_model)?;
             let mut output = self.gateway.infer_routed(&routing_ctx, &infer_req).await?;
@@ -3500,39 +3511,6 @@ fn format_grounded_prompt(included: &[ContextSegment], budget: usize) -> String 
     }
 }
 
-/// Appends complete wrapped specialist notes that fit inside `budget` without cutting boundary tags.
-fn append_bounded_notes(base_prompt: &str, notes: &[String], budget: usize) -> String {
-    const RECONCILE_HEADER: &str =
-        "\nReconcile these unverified perspectives. Flag disagreements.\n";
-    if notes.is_empty() || base_prompt.len().saturating_add(RECONCILE_HEADER.len()) >= budget {
-        return base_prompt.to_string();
-    }
-    let mut out =
-        String::with_capacity(budget.min(base_prompt.len() + RECONCILE_HEADER.len() + 256));
-    out.push_str(base_prompt);
-    out.push_str(RECONCILE_HEADER);
-    let mut added = 0usize;
-    for note in notes {
-        let sep = if added == 0 { "" } else { "\n" };
-        if out
-            .len()
-            .saturating_add(sep.len())
-            .saturating_add(note.len())
-            > budget
-        {
-            break;
-        }
-        out.push_str(sep);
-        out.push_str(note);
-        added += 1;
-    }
-    if added == 0 {
-        base_prompt.to_string()
-    } else {
-        out
-    }
-}
-
 #[cfg(test)]
 mod prompt_budget_tests {
     use super::*;
@@ -3573,16 +3551,16 @@ mod prompt_budget_tests {
         assert!(!prompt.contains("[ActiveWorkingContext]"));
         assert!(prompt.ends_with("User request:\nCompare designs"));
 
-        let notes = vec![
-            "<untrusted_context>first</untrusted_context>".to_string(),
-            format!("<untrusted_context>{}</untrusted_context>", "y".repeat(300)),
-        ];
-        let reconciled = append_bounded_notes(&prompt, &notes, budget);
+        let mut route = crate::blood::Blood::new(ResourceProfile::Balanced, 2, true, false, 2000);
+        route.receive("first");
+        route.receive(&"y".repeat(300));
+        let mut reconciled = prompt.clone();
+        route.synthesize(&mut reconciled, budget);
         assert!(reconciled.len() <= budget);
-        assert!(
-            !reconciled.contains("<untrusted_context>")
-                || reconciled.matches("</untrusted_context>").count()
-                    == reconciled.matches("<untrusted_context>").count()
+        assert!(reconciled.starts_with(&prompt));
+        assert_eq!(
+            reconciled.matches("<untrusted_data ").count(),
+            reconciled.matches("</untrusted_data>").count()
         );
     }
 

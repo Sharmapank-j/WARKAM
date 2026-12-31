@@ -192,6 +192,7 @@ struct RunTaskPayload {
     output_format: Option<String>,
     #[serde(default)]
     syntax_check: Option<bool>,
+    peer_feedback: Option<bool>,
     #[serde(default)]
     web_research: bool,
     #[serde(default)]
@@ -762,6 +763,7 @@ async fn api_task_trace(Extension(kernel): Extension<Live>, Path(id): Path<Strin
         .iter()
         .rev()
         .find_map(|e| e.payload.get("review_plan"));
+    let blood = events.iter().rev().find_map(|e| e.payload.get("blood"));
     let skills = events
         .iter()
         .rev()
@@ -785,6 +787,7 @@ async fn api_task_trace(Extension(kernel): Extension<Live>, Path(id): Path<Strin
             "limit": task.budget.max_inference_calls,
             "plan": plan,
             "skills": skills,
+            "blood": blood,
             "total": total,
             "steps": steps,
         })),
@@ -847,6 +850,7 @@ async fn api_run_task(
     let mut req = TaskRequest::simple(objective, kernel.config.workspace_root.clone());
     req.output_format = output_format;
     req.syntax_check = payload.syntax_check;
+    req.peer_feedback = payload.peer_feedback.unwrap_or(true);
     req.skills = payload.skills;
     req.web_research = payload.web_research;
     req.search_provider = payload.search_provider;

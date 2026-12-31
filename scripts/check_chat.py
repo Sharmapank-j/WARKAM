@@ -300,6 +300,8 @@ def check_chat(url):
                 wait("""const f = document.querySelector('.wk-live-preview.is-studio iframe');
                     return f && f.srcdoc.includes('PulseFlow') && !f.sandbox.length &&
                       !document.querySelector('.wk-preview-log') && !document.querySelector("main").innerText.includes("No static warnings")""")
+                wait("""return document.documentElement.scrollWidth <= innerWidth &&
+                    [...document.querySelectorAll('.wk-studio-requests button')].every(b => b.offsetHeight >= (innerWidth < 600 ? 40 : 32))""")
                 Path(f"ci-artifacts/studio-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
                 button("Review code")
                 wait("""return document.querySelector('textarea[aria-label="Objective composer"]')?.value.startsWith('Review this code')

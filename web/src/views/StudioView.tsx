@@ -245,27 +245,29 @@ export function StudioView() {
   };
 
   return (
-    <div className="mx-auto max-w-6xl p-4 sm:p-6">
-      <PageHeading
-        title="Studio & Artifacts"
-        description="Local client-side authoring for code (Monaco), documents, spreadsheets, presentation outlines, and multimedia inspection."
-        badge={<CapabilityTag kind="local" text="Client-Side Editor" />}
-      />
+    <div className="mx-auto min-w-0 max-w-6xl p-3 sm:p-6">
+      <div className="max-sm:sr-only">
+        <PageHeading
+          title="Studio"
+          description="Edit your work locally and preview changes as you type."
+          badge={<CapabilityTag kind="local" text="On device" />}
+        />
+      </div>
 
       <Tabs defaultValue="code" className="space-y-4">
-        <TabsList>
+        <TabsList aria-label="Studio tools" className="wk-studio-tools">
           <TabsTrigger value="code">Code</TabsTrigger>
-          <TabsTrigger value="doc">Document</TabsTrigger>
-          <TabsTrigger value="sheet">Spreadsheet</TabsTrigger>
-          <TabsTrigger value="slides">Presentation</TabsTrigger>
-          <TabsTrigger value="media">Multimedia</TabsTrigger>
+          <TabsTrigger value="doc">Docs</TabsTrigger>
+          <TabsTrigger value="sheet">Sheets</TabsTrigger>
+          <TabsTrigger value="slides">Slides</TabsTrigger>
+          <TabsTrigger value="media">Media</TabsTrigger>
         </TabsList>
 
         <TabsContent value="code">
           <Card>
-            <CardHeader>
-              <CardTitle>Code Editor (Monaco)</CardTitle>
-              <div className="flex flex-wrap items-center gap-2">
+            <CardHeader className="max-lg:flex-col max-sm:p-2.5">
+              <CardTitle className="whitespace-nowrap max-lg:sr-only">Code editor</CardTitle>
+              <div className="wk-studio-controls flex flex-wrap items-center gap-2">
                 <NativeSelect
                   value=""
                   aria-label="Load starter template"
@@ -286,6 +288,7 @@ export function StudioView() {
                 </NativeSelect>
                 <NativeSelect
                   value={studioLanguage}
+                  aria-label="Code language"
                   onChange={(e) => {
                     setStudioLanguage(e.target.value);
                     setPreviewMode("split");
@@ -329,8 +332,8 @@ export function StudioView() {
                 </Button>
               </div>
             </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Prepare a coding request">
+            <CardContent className="space-y-3 max-sm:p-2.5">
+              <div className="wk-studio-requests flex flex-wrap items-center gap-2" role="group" aria-label="Prepare a coding request">
                 {[
                   ["Review code", "Review this code. Rank concrete defects and explain how to reproduce each one."],
                   ["Fix issues", "Fix this code. Preserve public behavior, explain the cause and provide a focused regression test."],
@@ -339,7 +342,7 @@ export function StudioView() {
                   <Button key={label} size="sm" variant="secondary" disabled={!!blocked}
                     onClick={() => prepareDraft(request)}>{label}</Button>
                 )}
-                <span className="text-xs text-muted">{blocked || "Opens a chat draft with a copy of this code. Review before sending."}</span>
+                <span className="text-xs text-muted">{blocked || "Review the code attachment in chat before sending."}</span>
               </div>
               {currentCheck && codeCheckMut.isError && (
                 <div role="alert" className="rounded-control border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
@@ -380,13 +383,13 @@ export function StudioView() {
                   )}
                 </div>
               )}
-              <div className={"grid min-w-0 items-start gap-3 " + (layout === "split" ? "lg:grid-cols-2" : "")}>
+              <div className={"wk-studio-panes grid min-w-0 items-start gap-3 " + (layout === "split" ? "lg:grid-cols-2" : "")}>
                 {layout !== "preview" && <div className="min-w-0 overflow-hidden rounded-xl border border-border" key="editor">
                   <CodeArtifactEditor
                     value={studioCode}
                     language={studioLanguage}
                     onChange={setStudioCode}
-                    height={layout === "split" ? "clamp(220px, 42dvh, 480px)" : "58dvh"}
+                    height={layout === "split" ? "var(--wk-editor-height, 478px)" : "58dvh"}
                   />
                 </div>}
                 {layout !== "edit" && <LivePreview key={studioLanguage} studio language={studioLanguage} code={studioCode}/>}
