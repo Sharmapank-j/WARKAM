@@ -614,7 +614,7 @@ export function SafeProse({
     cursor = closeIdx + 3;
   }
   return (
-    <div className="space-y-2 text-sm leading-relaxed text-text">
+    <div className="wk-prose space-y-2 text-sm leading-relaxed text-text">
       {blocks.map((b, idx) => {
         if (b.kind === "code") {
           const lc = (b.lang ?? "").toLowerCase();
@@ -763,7 +763,7 @@ export function SafeProse({
                     ? "mt-2 text-[13px] font-semibold text-accent/95"
                     : "mt-1.5 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted";
             nodes.push(
-              <div key={`${idx}-${lIdx}`} className={cls}>
+              <div key={`${idx}-${lIdx}`} role="heading" aria-level={level + 1} className={cls}>
                 {renderInlineMarkdown(headingMatch[2])}
               </div>
             );

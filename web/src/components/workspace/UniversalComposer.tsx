@@ -547,132 +547,134 @@ export function UniversalComposer({
               <DialogTitle>Response settings</DialogTitle>
               <DialogDescription>Choose how WARKAM handles your message.</DialogDescription>
             </DialogHeader>
-            <div className="wk-depth">
-              <div className="mb-2 text-sm font-medium">Response depth</div>
-              <div role="group" aria-label="Intelligence depth" className="wk-segments">
-                {DEPTH_LEVELS.map(level =>
-                  <button key={level} type="button" aria-pressed={intelligenceDepth === level}
-                    onClick={() => setIntelligenceDepth(level)}>
-                    {level === "maximum" ? "Max" : level === "adaptive" ? "Auto" : level}
-                  </button>
-                )}
+            <div className="wk-response-options" role="region" aria-label="Response options" tabIndex={0}>
+              <div className="wk-depth">
+                <div className="mb-2 text-sm font-medium">Response depth</div>
+                <div role="group" aria-label="Intelligence depth" className="wk-segments">
+                  {DEPTH_LEVELS.map(level =>
+                    <button key={level} type="button" aria-pressed={intelligenceDepth === level}
+                      onClick={() => setIntelligenceDepth(level)}>
+                      {level === "maximum" ? "Max" : level === "adaptive" ? "Auto" : level}
+                    </button>
+                  )}
+                </div>
+                <p className="mt-2 text-xs text-muted" role="status">
+                  {intelligenceDepth === "instant" ? "Prioritize a short answer." :
+                   intelligenceDepth === "quick" ? "Keep the answer focused and use a smaller response budget." :
+                   intelligenceDepth === "adaptive" ? "WARKAM adjusts effort to the task and available resources." :
+                   "Allow specialist reviews when the task, model and call budget support them."}
+                </p>
               </div>
-              <p className="mt-2 text-xs text-muted" role="status">
-                {intelligenceDepth === "instant" ? "Prioritize a short answer." :
-                 intelligenceDepth === "quick" ? "Keep the answer focused and use a smaller response budget." :
-                 intelligenceDepth === "adaptive" ? "WARKAM adjusts effort to the task and available resources." :
-                 "Allow specialist reviews when the task, model and call budget support them."}
-              </p>
-            </div>
-            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <label htmlFor="provider-route" className="text-[11px] text-muted">
-                Inference routing
-              </label>
-              <NativeSelect
-                id="provider-route"
-                value={preferredProvider}
-                onChange={(e) => setPreferredProvider(e.target.value)}
-                className="h-8 w-full text-xs"
-              >
-                <option value="auto">Auto (adaptive routing)</option>
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id} disabled={!p.available}>
-                    {p.display_name} ({p.local ? "local" : "cloud"} · {p.available ? "ready" : p.status})
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="output-fmt" className="text-[11px] text-muted">
-                Output format
-              </label>
-              <NativeSelect
-                id="output-fmt"
-                value={outputFormat}
-                onChange={(e) => setOutputFormat(e.target.value as OutputFormat)}
-                className="h-8 w-full text-xs"
-              >
-                <option value="auto">Auto</option>
-                <option value="markdown">Markdown</option>
-                <option value="structured_report">Structured Report</option>
-                <option value="json">JSON</option>
-                <option value="code">Code</option>
-                <option value="summary">Concise Summary</option>
-              </NativeSelect>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 sm:col-span-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <label htmlFor="call-limit" className="text-[11px] text-muted">
-                  Model calls per task
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label htmlFor="provider-route" className="text-[11px] text-muted">
+                  Inference routing
                 </label>
                 <NativeSelect
-                  id="call-limit"
-                  className="h-8 w-auto py-0 text-xs"
-                  value={callLimit}
-                  onChange={e => setCallLimit(Number(e.target.value))}
+                  id="provider-route"
+                  value={preferredProvider}
+                  onChange={(e) => setPreferredProvider(e.target.value)}
+                  className="h-8 w-full text-xs"
                 >
-                  <option value={0}>Runtime default</option>
-                  <option value={1}>1 · Answer only</option>
-                  <option value={2}>2 · Up to one review</option>
-                  <option value={3}>3 · Up to two reviews</option>
+                  <option value="auto">Auto (adaptive routing)</option>
+                  {providers.map((p) => (
+                    <option key={p.id} value={p.id} disabled={!p.available}>
+                      {p.display_name} ({p.local ? "local" : "cloud"} · {p.available ? "ready" : p.status})
+                    </option>
+                  ))}
                 </NativeSelect>
               </div>
-            </div>
-            </div>
-            <div className="wk-tool-rows">
-              <label>
-                <span><strong>BLOOD · Peer feedback</strong>
-                  <small>{!peerFeedback ? "Reviewers work independently." :
-                    !reviewEligible ? "Available in Deep or Max for eligible local tasks." :
-                    callLimit > 0 && callLimit < 3 ? "Peer feedback needs two reviews and one final call." :
-                    "Let a second specialist check a short finding. Supervised reviews stay independent."}</small>
-                </span>
-                <Switch checked={peerFeedback} onCheckedChange={setPeerFeedback} aria-label="BLOOD peer feedback"/>
-              </label>
-              <label>
-                <span><strong>Web search</strong><small>{offline || offlineOnly ? "Unavailable in offline mode." :
-                    "Allow a search for this message."}</small></span>
-                <Switch checked={webResearchRequested} disabled={!webResearchRequested && (offline || offlineOnly)}
-                  aria-label="Web search" onCheckedChange={setWebResearchRequested}/>
-              </label>
-              <label>
-                <span><strong>Device preview</strong><small>Preview the requested device action.</small></span>
-                <Switch checked={deviceActionPreview} onCheckedChange={setDeviceActionPreview} aria-label="Device preview"/>
-              </label>
-              <label className="wk-appearance">
-                <span><strong>Appearance</strong></span>
-                <NativeSelect value={theme} aria-label="Appearance" onChange={e => setTheme(e.target.value as typeof theme)}>
-                  <option value="system">System</option><option value="light">Light</option>
-                  <option value="dark">Dark</option><option value="midnight">Midnight</option>
-                  <option value="amoled">AMOLED</option>
+
+              <div className="space-y-1">
+                <label htmlFor="output-fmt" className="text-[11px] text-muted">
+                  Output format
+                </label>
+                <NativeSelect
+                  id="output-fmt"
+                  value={outputFormat}
+                  onChange={(e) => setOutputFormat(e.target.value as OutputFormat)}
+                  className="h-8 w-full text-xs"
+                >
+                  <option value="auto">Auto</option>
+                  <option value="markdown">Markdown</option>
+                  <option value="structured_report">Structured Report</option>
+                  <option value="json">JSON</option>
+                  <option value="code">Code</option>
+                  <option value="summary">Concise Summary</option>
                 </NativeSelect>
-              </label>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {typeof navigator.mediaDevices?.getUserMedia === "function" && !/; wv\)/.test(navigator.userAgent) ?
-                <Button onClick={() => { setShowControls(false); void openMediaCapture("camera"); }}>
-                  <Camera className="h-4 w-4"/>Camera preview
-                </Button> :
-                <Button onClick={() => { setShowControls(false); if (fileRef.current) { fileRef.current.accept = "image/*"; fileRef.current.click(); } }}>
-                  <Camera className="h-4 w-4"/>Attach photo
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 sm:col-span-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <label htmlFor="call-limit" className="text-[11px] text-muted">
+                    Model calls per task
+                  </label>
+                  <NativeSelect
+                    id="call-limit"
+                    className="h-8 w-auto py-0 text-xs"
+                    value={callLimit}
+                    onChange={e => setCallLimit(Number(e.target.value))}
+                  >
+                    <option value={0}>Runtime default</option>
+                    <option value={1}>1 · Answer only</option>
+                    <option value={2}>2 · Up to one review</option>
+                    <option value={3}>3 · Up to two reviews</option>
+                  </NativeSelect>
+                </div>
+              </div>
+              </div>
+              <div className="wk-tool-rows">
+                <label>
+                  <span><strong>BLOOD · Peer feedback</strong>
+                    <small>{!peerFeedback ? "Reviewers work independently." :
+                      !reviewEligible ? "Available in Deep or Max for eligible local tasks." :
+                      callLimit > 0 && callLimit < 3 ? "Peer feedback needs two reviews and one final call." :
+                      "Let a second specialist check a short finding. Supervised reviews stay independent."}</small>
+                  </span>
+                  <Switch checked={peerFeedback} onCheckedChange={setPeerFeedback} aria-label="BLOOD peer feedback"/>
+                </label>
+                <label>
+                  <span><strong>Web search</strong><small>{offline || offlineOnly ? "Unavailable in offline mode." :
+                      "Allow a search for this message."}</small></span>
+                  <Switch checked={webResearchRequested} disabled={!webResearchRequested && (offline || offlineOnly)}
+                    aria-label="Web search" onCheckedChange={setWebResearchRequested}/>
+                </label>
+                <label>
+                  <span><strong>Device preview</strong><small>Preview the requested device action.</small></span>
+                  <Switch checked={deviceActionPreview} onCheckedChange={setDeviceActionPreview} aria-label="Device preview"/>
+                </label>
+                <label className="wk-appearance">
+                  <span><strong>Appearance</strong></span>
+                  <NativeSelect value={theme} aria-label="Appearance" onChange={e => setTheme(e.target.value as typeof theme)}>
+                    <option value="system">System</option><option value="light">Light</option>
+                    <option value="dark">Dark</option><option value="midnight">Midnight</option>
+                    <option value="amoled">AMOLED</option>
+                  </NativeSelect>
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {typeof navigator.mediaDevices?.getUserMedia === "function" && !/; wv\)/.test(navigator.userAgent) ?
+                  <Button onClick={() => { setShowControls(false); void openMediaCapture("camera"); }}>
+                    <Camera className="h-4 w-4"/>Camera preview
+                  </Button> :
+                  <Button onClick={() => { setShowControls(false); if (fileRef.current) { fileRef.current.accept = "image/*"; fileRef.current.click(); } }}>
+                    <Camera className="h-4 w-4"/>Attach photo
+                  </Button>}
+                {speechSupported && <Button className="min-[377px]:hidden" onClick={() => {
+                  setShowControls(false);
+                  handleVoice();
+                }}>
+                  <Mic className="h-4 w-4"/>Dictate
                 </Button>}
-              {speechSupported && <Button className="min-[377px]:hidden" onClick={() => {
-                setShowControls(false);
-                handleVoice();
-              }}>
-                <Mic className="h-4 w-4"/>Dictate
-              </Button>}
-              {typeof navigator.mediaDevices?.getDisplayMedia === "function" &&
-                <Button onClick={() => { setShowControls(false); void openMediaCapture("screen"); }}>
-                  <MonitorUp className="h-4 w-4"/>Share screen
-                </Button>}
-              <Button onClick={() => {setShowControls(false); setActiveView("automation");}}>
-                <Clock className="h-4 w-4"/>Schedule
-              </Button>
+                {typeof navigator.mediaDevices?.getDisplayMedia === "function" &&
+                  <Button onClick={() => { setShowControls(false); void openMediaCapture("screen"); }}>
+                    <MonitorUp className="h-4 w-4"/>Share screen
+                  </Button>}
+                <Button onClick={() => {setShowControls(false); setActiveView("automation");}}>
+                  <Clock className="h-4 w-4"/>Schedule
+                </Button>
+              </div>
             </div>
-            <Button className="mt-3 w-full" variant="default" onClick={() => setShowControls(false)}>Done</Button>
+            <Button className="wk-controls-done w-full shrink-0" variant="default" onClick={() => setShowControls(false)}>Done</Button>
           </DialogContent>
         </Dialog>
 

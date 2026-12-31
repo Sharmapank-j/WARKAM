@@ -51,6 +51,17 @@
   font-size: .92rem; font-weight: 500; border-radius: 11px; text-transform: capitalize;
 }
 .wk-segments button:hover { color: var(--wk-text); }
+.wk-dialog.wk-tools-panel {
+  display: flex; flex-direction: column; overflow: hidden;
+  gap: 12px; max-height: min(90dvh, 850px);
+}
+.wk-tools-panel > :first-child { margin-bottom: 0; flex: none; }
+.wk-response-options {
+  display: grid; gap: 14px; min-height: 0; overflow: auto; padding: 3px 6px 6px 3px;
+  overscroll-behavior: contain; scrollbar-width: thin; scroll-padding-block: 8px;
+}
+.wk-response-options > * { min-width: 0; }
+.wk-tools-panel .wk-controls-done { border-radius: 14px; }
 .wk-tool-rows { border-block: 1px solid var(--wk-border); }
 .wk-tool-rows label {
   display: flex; align-items: center; justify-content: space-between; padding: 9px 0; min-height: 58px;
@@ -87,6 +98,12 @@
   box-shadow: none; padding: .8rem 1.15rem; line-height: 1.58; user-select: text;
 }
 .wk-answer { line-height: 1.69; font-size: 1.105rem; letter-spacing: -.008em; }
+.wk-answer > .wk-prose, [data-live-answer] > .wk-prose { font-size: inherit; line-height: inherit; }
+.wk-answer > .wk-prose [role=heading][aria-level="2"] { font-size: 1.31em; }
+.wk-answer > .wk-prose [role=heading][aria-level="3"] { font-size: 1.15em; }
+.wk-answer > .wk-prose [role=heading][aria-level="4"] { font-size: 1.02em; }
+.wk-answer > .wk-prose [role=heading][aria-level="5"] { font-size: .88em; }
+.wk-answer > .wk-prose :is(li, p) { line-height: 1.68; }
 .wk-assistant-turn > img { width: 27px; height: 27px; margin-top: 0; }
 .wk-assistant-turn [aria-label="Applied skills"] { font-size: .9rem; padding-block: 6px; }
 .wk-reply-tools { gap: 4px; }
@@ -151,6 +168,9 @@
 @media (max-width: 767px) {
   .wk-topbar .wk-load-model, .wk-model-route { min-height: 44px; }
   .wk-tools-panel select { font-size: 16px; }
+  .wk-dialog.wk-tools-panel { max-height: calc(100dvh - 28px); }
+  .wk-tools-panel .wk-response-options { gap: 10px; }
+  .wk-tools-panel .wk-response-options > div:last-child > button:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .wk-chat .wk-toolbar .wk-skills { font-size: 12px; }
   .wk-settings .wk-button[aria-pressed], .wk-tab { min-height: 42px; }
   .wk-tool-rows label small, .wk-tools-panel label { font-size: 13px; }
@@ -159,7 +179,7 @@
   .wk-greeting .wk-model-route { background: transparent; border-color: transparent; margin-top: 10px; }
   .wk-feed { padding-inline: 12px; }
   .wk-user-turn > div { max-width: 90%; }
-  .wk-answer { font-size: 16px; line-height: 1.63; }
+  .wk-answer, .wk-feed [data-live-answer] { font-size: max(16px, 1.08rem); line-height: 1.63; }
   .wk-assistant-turn > img { width: 22px; height: 22px; }
   .wk-assistant-turn > div { min-width: 0; }
   .wk-tools-panel .wk-segments button { font-size: 12px; padding-inline: 1px; }
@@ -169,6 +189,8 @@
 @media (max-height: 520px) {
   .wk-shortcuts { display: none; }
   .wk-skill-sheet { overflow-y: auto; }
+  .wk-dialog.wk-tools-panel { max-height: calc(100dvh - 12px); padding-block: 10px; gap: 8px; }
+  .wk-tools-panel > :first-child p { display: none; }
   .wk-skill-sheet > * { flex-shrink: 0; }
 }
 @media (forced-colors: active) {

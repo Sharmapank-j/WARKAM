@@ -112,9 +112,12 @@ def check_chat(url):
                     b => b.offsetHeight >= 44 && b.offsetWidth >= 44 && b.getAttribute('aria-label'))""")
             wait("""const s = document.querySelector('select[aria-label="Appearance"]');
                 if (!s) return false; s.value = 'light';
-                s.dispatchEvent(new Event('change', {bubbles:true})); s.closest('[role=dialog]').scrollTop = 0; return true""")
+                s.dispatchEvent(new Event('change', {bubbles:true})); s.closest('.wk-response-options').scrollTop = 0; return true""")
             wait("""return document.documentElement.dataset.theme === 'light'""")
             time.sleep(.3)
+            wait("""const done = document.querySelector('.wk-controls-done');
+                const rect = done?.getBoundingClientRect();
+                return rect && rect.bottom <= innerHeight && done.contains(document.elementFromPoint(rect.x + 30, rect.y + 20))""")
             Path("ci-artifacts/controls-light.png").write_bytes(base64.b64decode(wd("/screenshot")))
             wait("""const depth = document.querySelectorAll('.wk-depth button');
                 depth[2].click(); return true""")
@@ -226,6 +229,8 @@ def check_chat(url):
                 wd("/element/" + next(iter(el.values())) + "/value", {"text": "My app keeps crashing\ue007"})
                 wait("""return document.querySelector('button[aria-label="Applied skills"]')
                      ?.innerText.includes('Debugging')""")
+                wait("""const paragraph = document.querySelector('.wk-answer .wk-prose p');
+                    return paragraph && parseFloat(getComputedStyle(paragraph).fontSize) >= (innerWidth < 600 ? 16 : 15)""")
                 wait("""const more = document.querySelector('.wk-reply-extra summary');
                     if (!more) return false; more.click(); return true""")
                 wait("""return document.querySelector('.wk-reply-extra[open]')?.innerText.includes('Checklist')
