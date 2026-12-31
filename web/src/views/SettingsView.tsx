@@ -296,7 +296,7 @@ export function SettingsView() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
+    <div className="wk-settings mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
       <PageHeading
         title="Settings & Personalization"
         description="Personal identity, themes, custom accents, geometry, typography, starter prompts, backup/restore, and navigation visibility."
@@ -393,7 +393,7 @@ export function SettingsView() {
                 <Input
                   value={userDisplayName}
                   onChange={(e) => setUserDisplayName(e.target.value)}
-                  placeholder="e.g. Pankaj"
+                  placeholder="Your preferred name"
                   className="text-xs"
                 />
               </div>
@@ -643,7 +643,7 @@ export function SettingsView() {
                   <Button
                     key={t.id}
                     size="sm"
-                    variant={theme === t.id ? "default" : "secondary"}
+                    aria-pressed={theme === t.id} variant={theme === t.id ? "default" : "secondary"}
                     onClick={() => setTheme(t.id)}
                   >
                     <span
@@ -670,7 +670,7 @@ export function SettingsView() {
                     <Button
                       key={a.id}
                       size="sm"
-                      variant={active ? "default" : "secondary"}
+                      aria-pressed={active} variant={active ? "default" : "secondary"}
                       onClick={() => {
                         setAccent(a.id);
                         setHexDraft(a.swatch);
@@ -739,7 +739,7 @@ export function SettingsView() {
                 id="wk-display-name"
                 value={userDisplayName}
                 onChange={(e) => setUserDisplayName(e.target.value)}
-                placeholder="e.g. Pankaj"
+                placeholder="Your preferred name"
                 className="text-xs"
               />
             </div>
@@ -828,7 +828,7 @@ export function SettingsView() {
               <div className="text-muted">Density</div>
               <div className="flex flex-wrap gap-1.5">
                 {(["compact", "comfortable", "spacious"] as DensityMode[]).map((d) => (
-                  <Button key={d} size="sm" variant={density === d ? "default" : "secondary"} onClick={() => setDensity(d)} className="capitalize">
+                  <Button key={d} size="sm" aria-pressed={density === d} variant={density === d ? "default" : "secondary"} onClick={() => setDensity(d)} className="capitalize">
                     {d}
                   </Button>
                 ))}
@@ -838,7 +838,7 @@ export function SettingsView() {
               <div className="text-muted">Corner radius</div>
               <div className="flex flex-wrap gap-1.5">
                 {(["sharp", "balanced", "rounded"] as RadiusPreset[]).map((r) => (
-                  <Button key={r} size="sm" variant={radiusPreset === r ? "default" : "secondary"} onClick={() => setRadiusPreset(r)} className="capitalize">
+                  <Button key={r} size="sm" aria-pressed={radiusPreset === r} variant={radiusPreset === r ? "default" : "secondary"} onClick={() => setRadiusPreset(r)} className="capitalize">
                     {r}
                   </Button>
                 ))}
@@ -848,7 +848,7 @@ export function SettingsView() {
               <div className="text-muted">Chat content width</div>
               <div className="flex flex-wrap gap-1.5">
                 {(["focused", "wide", "full"] as ContentWidth[]).map((w) => (
-                  <Button key={w} size="sm" variant={contentWidth === w ? "default" : "secondary"} onClick={() => setContentWidth(w)} className="capitalize">
+                  <Button key={w} size="sm" aria-pressed={contentWidth === w} variant={contentWidth === w ? "default" : "secondary"} onClick={() => setContentWidth(w)} className="capitalize">
                     {w}
                   </Button>
                 ))}
@@ -867,7 +867,7 @@ export function SettingsView() {
                 <div className="text-muted">Font family</div>
                 <div className="flex gap-1.5">
                   {(["inter", "system", "mono"] as FontChoice[]).map((f) => (
-                    <Button key={f} size="sm" variant={font === f ? "default" : "secondary"} onClick={() => setFont(f)} className="capitalize">
+                    <Button key={f} size="sm" aria-pressed={font === f} variant={font === f ? "default" : "secondary"} onClick={() => setFont(f)} className="capitalize">
                       {f}
                     </Button>
                   ))}
@@ -877,7 +877,7 @@ export function SettingsView() {
                 <div className="text-muted">Scale</div>
                 <div className="flex gap-1.5">
                   {(["sm", "md", "lg"] as TextSize[]).map((s) => (
-                    <Button key={s} size="sm" variant={textSize === s ? "default" : "secondary"} onClick={() => setTextSize(s)} className="uppercase">
+                    <Button key={s} size="sm" aria-pressed={textSize === s} variant={textSize === s ? "default" : "secondary"} onClick={() => setTextSize(s)} className="uppercase">
                       {s}
                     </Button>
                   ))}
@@ -888,7 +888,7 @@ export function SettingsView() {
               <div className="text-muted">Default workspace layout</div>
               <div className="flex flex-wrap gap-1.5">
                 {(["conversational", "professional", "advanced"] as WorkspaceLayout[]).map((l) => (
-                  <Button key={l} size="sm" variant={workspaceLayout === l ? "default" : "secondary"} onClick={() => setWorkspaceLayout(l)} className="capitalize">
+                  <Button key={l} size="sm" aria-pressed={workspaceLayout === l} variant={workspaceLayout === l ? "default" : "secondary"} onClick={() => setWorkspaceLayout(l)} className="capitalize">
                     {l}
                   </Button>
                 ))}

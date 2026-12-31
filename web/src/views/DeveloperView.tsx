@@ -220,7 +220,7 @@ export function DeveloperView() {
             {availableStatuses.map((f) => {
               const cnt = f === "all" ? allSubs.length : allSubs.filter((s) => s.status === f).length;
               return (
-                <Button key={f} size="sm" variant={subFilter === f ? "default" : "secondary"} onClick={() => setSubFilter(f)}>
+                <Button key={f} size="sm" aria-pressed={subFilter === f} variant={subFilter === f ? "default" : "secondary"} onClick={() => setSubFilter(f)}>
                   {f} <span className="font-mono opacity-80">({cnt})</span>
                 </Button>
               );

@@ -165,6 +165,8 @@ interface WarkamState {
   workspaceLayout: WorkspaceLayout;
   autoWorkspace: boolean;
   requireApprovalForWrite: boolean;
+  peerFeedback: boolean;
+  setPeerFeedback: (enabled: boolean) => void;
   pythonSyntaxCheck: boolean;
   voiceSettings: VoiceSettings;
   browserPanelOpen: boolean;
@@ -348,6 +350,8 @@ export const useWarkamStore = create<WarkamState>()(
       workspaceLayout: "conversational",
       autoWorkspace: true,
       requireApprovalForWrite: true,
+      peerFeedback: true,
+      setPeerFeedback: (peerFeedback) => set({peerFeedback}),
       pythonSyntaxCheck: false,
       voiceSettings: DEFAULT_VOICE_SETTINGS,
       browserPanelOpen: false,
@@ -854,6 +858,7 @@ export const useWarkamStore = create<WarkamState>()(
         showAllNav: s.showAllNav,
         sidebarCollapsed: s.sidebarCollapsed,
         requireApprovalForWrite: s.requireApprovalForWrite,
+        peerFeedback: s.peerFeedback,
         pythonSyntaxCheck: s.pythonSyntaxCheck,
         voiceSettings: s.voiceSettings,
         intelligenceDepth: s.intelligenceDepth,

@@ -2,6 +2,9 @@
 
 ## Unreleased (develop)
 
+- Added task-local BLOOD routing between eligible local specialists. Device resources bound review tokens and note size. A separate switch preserves independent review, and Observer shows content-free routing counts.
+- Revised the chat composer, home shortcuts, reply actions, skills panel, shared switches and selected states. Added a theme picker and five response depth choices inside chat.
+
 - Added streaming previews in Chat and split editing in Studio, opt-in JavaScript, responsive viewports and a text console. Studio can prepare review, repair and test requests.
 - Extended automatic coding workflows and multilingual regression coverage within the existing 50 guides. Added multi-file output checks, guarded local repair and a warning for unverified test claims.
 - Added video still selection, clearer metadata labels, explicit vision projector choice and multiple-file handling on Android.

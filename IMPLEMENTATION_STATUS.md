@@ -2,6 +2,8 @@
 
 ## Source changes after beta.3
 
+BLOOD routes bounded findings within a single eligible review plan. A local reviewer can challenge the previous finding. Untrusted content is screened, wrapped and subject to pre-model hooks. Independent or supervised reviews have no peer context. The task trace exposes only counts, bytes, mode and allowance for this feature. No cross-task learning or additional inference calls are involved.
+
 The chat renderer and Studio share a browser preview. Static HTML and SVG update during generation. Running scripts takes a separate action. The optional console accepts text from the active frame. Replacing the source invalidates script approval.
 
 The inference path handles split control markers, preserves adjacent answer text and rejects empty final answers. The coding observer flags missing or incomplete implementations, invalid JSON and some unsupported test claims. A local model can make one corrective pass within the original call and context limits. Its guarded excerpt is bounded to 1,200 characters. These checks do not run project tests.

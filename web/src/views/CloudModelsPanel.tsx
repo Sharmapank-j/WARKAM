@@ -428,7 +428,7 @@ export function CloudModelsPanel({ emergencyStopActive }: { emergencyStopActive?
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <Button
                         size="sm"
-                        variant={selected ? "default" : "secondary"}
+                        aria-pressed={selected} variant={selected ? "default" : "secondary"}
                         disabled={!p.available && !selected}
                         onClick={() => {
                           setPreferredProvider(selected ? "auto" : p.id);

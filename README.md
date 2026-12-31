@@ -40,6 +40,14 @@ Choose the [package for your platform](releases/v0.2.0-beta.3.md). Back up your 
 
 In Chat, skills are automatic by default. To inspect what ran, select the skill names below a response. Use the Skills menu for manual selection or to switch guidance off. The [routing regression](BENCHMARKS.md) covers English, Hindi and Hinglish prompts.
 
+## BLOOD and chat controls in the current source
+
+Choose the sliders beside Send to set response depth, provider, output format, model calls and appearance. Web search, device preview and **BLOOD · Peer feedback** have separate switches. In chat, **More** reveals the actions for a specific reply.
+
+BLOOD routes short, unverified specialist findings within one task. Deep or Max can use two eligible local reviews and one synthesis call when the task spans disciplines and the call and context budgets allow. A second reviewer can challenge the first finding. Turn peer feedback off to keep the reviews independent. Supervised reviews always stay independent. Reviewers still send their individual findings to synthesis. BLOOD starts no background workers and never increases the call limit.
+
+Open **Observer → Execution trace** to inspect the route, counts, bytes and per-review token allowance. The counters omit reviewer text. In the task API set `peer_feedback` to `false` for independent reviews.
+
 ## Live preview and coding in the current source
 
 1. Ask for a self-contained HTML page. Watch the static preview as the response streams. Choose **Code** to inspect it, then **Run JS** to enable inline JavaScript for this revision. **Stop JS** restores the static preview.

@@ -745,6 +745,7 @@ export function ChatView({
       {
         objective: `${promptText}${svgHint}`,
         skills: skills?.map(s => s.id),
+        peer_feedback: useWarkamStore.getState().peerFeedback,
         images: images.length ? images : undefined,
         intelligence_depth: intelligenceDepth,
         max_inference_calls: callLimit || undefined,
@@ -1006,7 +1007,7 @@ export function ChatView({
             </div>
           ) : (
             <>
-              {showStarterCards && <div className="wk-shortcuts hidden" aria-label="Draft a prompt">
+              {showStarterCards && <div className="wk-shortcuts" aria-label="Draft a prompt">
                 {[
                   { label: "Study", icon: GraduationCap, prompt: "Explain this step by step and quiz me on the key ideas: " },
                   { label: "Write", icon: PencilLine, prompt: "Help me write a clear draft about " },
@@ -1054,7 +1055,7 @@ export function ChatView({
             .map((turn) => {
             if (turn.role === "user") {
               return (
-                <div key={turn.id} className="wk-enter flex justify-end">
+                <div key={turn.id} className="wk-user-turn wk-enter flex justify-end" aria-label="You" role="group">
                   <div className="max-w-[82%] rounded-2xl border border-border/70 bg-elevated/90 px-4 py-2.5 text-[14.5px] leading-relaxed text-text shadow-[var(--wk-shadow-card)]">
                     <div className="whitespace-pre-wrap break-words">{turn.text}</div>
                     {turn.attachments && turn.attachments.length > 0 && (
@@ -1323,7 +1324,7 @@ export function ChatView({
             const showElevatedStatus = Boolean(o && statusVal);
 
             return (
-              <div key={turn.id} className="wk-enter group flex items-start gap-3">
+              <div key={turn.id} className="wk-assistant-turn wk-enter group flex items-start gap-3" aria-label="WARKAM" role="group">
                 <img
                   src="/logo.svg"
                   alt=""
@@ -1356,7 +1357,7 @@ export function ChatView({
                       </div>
                     </div>
                   ) : (
-                    <div className="text-[14.5px] leading-[1.68] text-text">
+                    <div className="wk-answer text-text">
                       <SafeProse
                         content={turn.text}
                         onOpenInStudio={(code, lang) => {
@@ -1615,7 +1616,7 @@ export function ChatView({
                     </div>
                   )}
                   {o && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <div className="wk-reply-tools flex flex-wrap items-center gap-1.5 pt-0.5" role="group" aria-label="Reply actions">
                       {showElevatedStatus && (
                         <Badge variant={statusBadgeVariant(o.proof.status)}>
                           {isVerified ? <CheckCircle2 className="h-3 w-3" /> : null}
@@ -1626,6 +1627,7 @@ export function ChatView({
                         type="button"
                         onClick={() => handleCopy(turn.id, turn.text)}
                         className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text"
+                        aria-label={copiedTurnId === turn.id ? "Copied" : "Copy reply"}
                         title="Copy reply"
                       >
                         {copiedTurnId === turn.id ? (
@@ -1650,6 +1652,8 @@ export function ChatView({
                             }
                           }}
                           className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text"
+                          aria-label={speakingTurnId === turn.id ? "Stop reading" : "Read aloud"}
+                          aria-pressed={speakingTurnId === turn.id}
                           title="Read aloud using free local speech synthesis"
                         >
                           {speakingTurnId === turn.id ? (
@@ -1682,12 +1686,16 @@ export function ChatView({
                             setExpandedStepsTurnId(expandedStepsTurnId === turn.id ? null : turn.id)
                           }
                           className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted transition-colors hover:bg-elevated/80 hover:text-text"
+                          aria-expanded={expandedStepsTurnId === turn.id}
                           title="Show progressive numbered execution steps"
                         >
                           <ListChecks className="h-3.5 w-3.5" />
                           <span>Steps ({turn.steps.length})</span>
                         </button>
                       )}
+                      <details className="wk-reply-extra">
+                        <summary><ChevronDown aria-hidden="true" className="h-4 w-4"/>More</summary>
+                        <div role="group" aria-label="More reply actions">
                       <button
                         type="button"
                         onClick={() =>
@@ -1699,7 +1707,7 @@ export function ChatView({
                         title="Visualize as interactive mindmap"
                       >
                         <Network className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Mindmap</span>
+                        <span>Mindmap</span>
                       </button>
                       <button
                         type="button"
@@ -1712,7 +1720,7 @@ export function ChatView({
                         title="Visualize as interactive flowchart"
                       >
                         <GitBranch className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Flowchart</span>
+                        <span>Flowchart</span>
                       </button>
                       <button
                         type="button"
@@ -1725,7 +1733,7 @@ export function ChatView({
                         title="Convert to interactive action checklist"
                       >
                         <ListChecks className="h-3.5 w-3.5" />
-                        <span className="hidden md:inline">Actions</span>
+                        <span>Checklist</span>
                       </button>
                       <button
                         type="button"
@@ -1751,7 +1759,7 @@ export function ChatView({
                         title="Save this reply to local memory"
                       >
                         <Save className="h-3.5 w-3.5" />
-                        <span className="hidden md:inline">
+                        <span>
                           {savedTurnId === turn.id ? "Saved" : "Save"}
                         </span>
                       </button>
@@ -1767,6 +1775,8 @@ export function ChatView({
                           <span>Rollback</span>
                         </button>
                       )}
+                        </div>
+                      </details>
                       <span className="ml-auto font-mono text-[10.5px] text-muted/60">
                         {o.inference_model}
                       </span>

@@ -118,7 +118,7 @@ export function ModelsView() {
             </Button>
             <Button
               size="sm"
-              variant={preferredProvider === "auto" ? "default" : "secondary"}
+              aria-pressed={preferredProvider === "auto"} variant={preferredProvider === "auto" ? "default" : "secondary"}
               onClick={() => setPreferredProvider("auto")}
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -165,7 +165,7 @@ export function ModelsView() {
               <Button
                 key={f.id}
                 size="sm"
-                variant={filter === f.id ? "default" : "secondary"}
+                aria-pressed={filter === f.id} variant={filter === f.id ? "default" : "secondary"}
                 onClick={() => setFilter(f.id)}
               >
                 {f.label} <span className="font-mono opacity-80">({f.count})</span>
@@ -227,7 +227,7 @@ export function ModelsView() {
                         <span className="font-mono text-[11px] text-muted">{p.id}</span>
                         <Button
                           size="sm"
-                          variant={selected ? "default" : "secondary"}
+                          aria-pressed={selected} variant={selected ? "default" : "secondary"}
                           disabled={!p.available && !selected}
                           onClick={() => setPreferredProvider(selected ? "auto" : p.id)}
                         >

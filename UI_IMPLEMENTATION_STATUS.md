@@ -2,6 +2,8 @@
 
 ## Source changes after beta.3
 
+The chat settings panel includes five depth choices, keyboard-accessible toggles and a theme selector. **BLOOD · Peer feedback** can be switched off independently. Observer shows counts for eligible reviews. Chat keeps extra reply transformations in **More**.
+
 Use **Open in Studio editor** on a chat block to continue with Code, Split or Preview. Edit the source to stop an interactive preview. Check results apply only to the exact source, language and Python syntax option checked. Review, fix and test actions prepare an editable chat draft with a removable source snapshot. An existing draft or attachment is preserved.
 
 **Add to chat** separates images, documents, video frames and file details. The video player uses a temporary local URL. Android handles multiple selections and mixed MIME types through its system picker. Browser capture options depend on the host.

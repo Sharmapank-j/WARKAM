@@ -106,6 +106,7 @@ export function TopBar({
             return (
               <button
                 key={l.id}
+                aria-pressed={active}
                 type="button"
                 onClick={() => {
                   setWorkspaceLayout(l.id);

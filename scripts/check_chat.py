@@ -97,6 +97,38 @@ def check_chat(url):
                 if (!more) return false;
                 more.click(); return true""")
             wait("""return !!document.querySelector('[role="dialog"] #provider-route')""")
+            wait("""const depth = document.querySelectorAll('.wk-depth button');
+                if (depth.length !== 5) return false;
+                depth[3].click(); return true""")
+            wait("""return document.querySelector('.wk-depth [aria-pressed=true]')?.textContent === 'deep'""")
+            control = wd("/element", {"using": "css selector", "value": '[role="switch"][aria-label="BLOOD peer feedback"]'})
+            action = "/element/" + next(iter(control.values())) + "/value"
+            wd(action, {"text": "\ue00d"})
+            wait("""return document.querySelector('[aria-label="BLOOD peer feedback"]')?.getAttribute('aria-checked') === 'false'""")
+            wd(action, {"text": "\ue00d"})
+            wait("""const panel = document.querySelector('.wk-tools-panel');
+                return panel && panel.querySelector('[aria-label="BLOOD peer feedback"]')?.getAttribute('aria-checked') === 'true'
+                  && panel.scrollWidth <= panel.clientWidth && [...panel.querySelectorAll('[role=switch]')].every(
+                    b => b.offsetHeight >= 44 && b.offsetWidth >= 44 && b.getAttribute('aria-label'))""")
+            wait("""const s = document.querySelector('select[aria-label="Appearance"]');
+                if (!s) return false; s.value = 'light';
+                s.dispatchEvent(new Event('change', {bubbles:true})); s.closest('[role=dialog]').scrollTop = 0; return true""")
+            wait("""return document.documentElement.dataset.theme === 'light'""")
+            time.sleep(.3)
+            Path("ci-artifacts/controls-light.png").write_bytes(base64.b64decode(wd("/screenshot")))
+            wait("""const depth = document.querySelectorAll('.wk-depth button');
+                depth[2].click(); return true""")
+            back()
+            wait("""return !document.querySelector('[role="dialog"]') &&
+                document.querySelector('textarea')?.value.startsWith('Explain this step by step')""")
+            Path("ci-artifacts/chat-light.png").write_bytes(base64.b64decode(wd("/screenshot")))
+            wait("""const more = document.querySelector('[aria-label="More tools and response settings"]');
+                if (!more) return false; more.click(); return true""")
+            wait("""const s = document.querySelector('select[aria-label="Appearance"]');
+                if (!s) return false; s.value = 'dark';
+                s.dispatchEvent(new Event('change', {bubbles:true})); return true""")
+            wait("""return document.documentElement.dataset.theme === 'dark'""")
+            print("PASS keyboard-operated BLOOD switch, depth, appearance and draft preservation")
             back()
             wait("""return !document.querySelector('[role="dialog"]')""")
             open_nav_if_closed()
@@ -194,6 +226,11 @@ def check_chat(url):
                 wd("/element/" + next(iter(el.values())) + "/value", {"text": "My app keeps crashing\ue007"})
                 wait("""return document.querySelector('button[aria-label="Applied skills"]')
                      ?.innerText.includes('Debugging')""")
+                wait("""const more = document.querySelector('.wk-reply-extra summary');
+                    if (!more) return false; more.click(); return true""")
+                wait("""return document.querySelector('.wk-reply-extra[open]')?.innerText.includes('Checklist')
+                     && document.documentElement.scrollWidth <= innerWidth""")
+                Path(f"ci-artifacts/conversation-{width}.png").write_bytes(base64.b64decode(wd("/screenshot")))
                 print(f"PASS {width}px automatic text skill without opening the picker")
                 new_chat()
                 wait("return !!document.querySelector('main')?.innerText.includes('What would you like to work on?')")

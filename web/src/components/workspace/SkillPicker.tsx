@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, Layers3, Plus, Search, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { type Skill, warkamApi } from "@/lib/api";
@@ -15,11 +15,14 @@ type Props = {
 const stages = ["Plan", "Analyze", "Create", "Verify"];
 const bundles = [
   { label: "Fix a bug", ids: ["code-review", "debug", "test-design"] },
+  { label: "Build a feature", ids: ["coding", "code-review", "test-design"] },
+  { label: "Design a page", ids: ["ui-design", "coding", "accessibility"] },
   { label: "Research brief", ids: ["literature", "synthesis", "report", "fact-check"] },
   { label: "Study from images", ids: ["ocr", "study-notes", "quiz"] },
 ];
 
 export function SkillPicker({ value, onChange, disabled, ready }: Props) {
+  const searchBox = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const catalog = useQuery({
@@ -45,7 +48,7 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <Button type="button" variant={selected.length ? "secondary" : "ghost"} size="sm"
-        disabled={disabled} aria-label="Choose skills" aria-haspopup="dialog"
+        disabled={disabled} aria-label="Choose skills" aria-haspopup="dialog" aria-expanded={open}
         className="wk-skills h-9 rounded-full px-2 text-xs" onClick={() => { setSearch(""); setOpen(true); }}>
         <Layers3 className="h-4 w-4" /> Skills<span> · {status}</span>
       </Button>
@@ -53,15 +56,16 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
         <DialogHeader className="mb-0">
           <DialogTitle>Skills for this message</DialogTitle>
           <DialogDescription>
-            WARKAM automatically applies relevant skills. You can override Auto for one message
-            by choosing up to {limit} guides or switching them off.
+            Let WARKAM choose automatically or select up to {limit} for this reply.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button size="sm" aria-pressed={!value} variant={!value ? "default" : "secondary"}
-            onClick={() => onChange(undefined)}>Auto</Button>
-          <Button size="sm" aria-pressed={value?.length === 0} variant={value?.length === 0 ? "default" : "secondary"}
-            onClick={() => onChange([])}>Off</Button>
+        <div role="group" aria-label="Skill selection" className="wk-segments">
+          <button type="button" aria-pressed={!value} onClick={() => onChange(undefined)}>Auto</button>
+          <button type="button" aria-pressed={selected.length > 0}
+            onClick={() => searchBox.current?.focus()}>Choose · {selected.length}/{limit}</button>
+          <button type="button" aria-pressed={value?.length === 0} onClick={() => onChange([])}>Off</button>
+        </div>
+        <div className="wk-selected-skills flex flex-wrap items-center gap-1.5 empty:hidden">
           {selected.map(skill => (
             <Button key={skill.id} size="sm" variant="secondary" className="border-accent/40 bg-accent/10 text-accent" aria-label={`Remove ${skill.name}`}
               onClick={() => toggle(skill)}>{skill.name}<X className="h-3 w-3" /></Button>
@@ -69,7 +73,7 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
         </div>
         <label className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-bg px-3 py-2">
           <Search className="h-4 w-4 shrink-0 text-muted" />
-          <input type="search" value={search} aria-label="Search skills"
+          <input ref={searchBox} type="search" value={search} aria-label="Search skills"
             placeholder={data ? `Search ${data.skills.length} skills` : "Search skills"}
             onChange={e => setSearch(e.target.value)} className="w-full bg-transparent text-base outline-none" />
         </label>
@@ -81,6 +85,7 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
                   const items = bundle.ids.flatMap(id => data.skills.filter(s => s.id === id));
                   return items.length === bundle.ids.length && items.length <= limit &&
                     <Button key={bundle.label} size="sm" className="rounded-full"
+                      aria-pressed={items.length === selected.length && items.every(i => selected.some(s => s.id === i.id))}
                       onClick={() => onChange(items)}>{bundle.label}</Button>;
                 })}
               </div>}
@@ -108,7 +113,7 @@ export function SkillPicker({ value, onChange, disabled, ready }: Props) {
         <div className="flex items-center gap-3 border-t border-border pt-3">
           <p className="flex-1 text-xs text-muted" role="status">
             {!ready ? "Select a language model in Models to use skills." :
-              "Guides share the current model. Memory and context limits may reduce the selection. See Observer for details."}
+              "Observer shows which skills fit the available context."}
           </p>
           <Button variant="default" onClick={() => setOpen(false)}>Done</Button>
         </div>

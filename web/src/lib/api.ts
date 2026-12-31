@@ -108,6 +108,7 @@ type RunInput = {
     max_inference_calls?: number;
     output_format?: OutputFormat;
     syntax_check?: boolean;
+    peer_feedback?: boolean;
     web_research?: boolean;
     search_provider?: string;
 };
@@ -375,6 +376,15 @@ export const warkamApi = {
     calls: number;
     limit: number;
     skills?: { mode: string; reason: string; steps: Skill[]; bytes: number } | null;
+    blood?: {
+      mode: "idle" | "independent" | "synthesis_only" | "peer_review";
+      review_tokens: number;
+      received: number;
+      withheld: number;
+      peer_transfers: number;
+      synthesis_notes: number;
+      bytes: number;
+    } | null;
     plan: { reviewers: number; reason: string } | null;
     total: number;
     steps: Array<{ sequence: number; source: string; kind: string; severity: string; timestamp: string }>;

@@ -14,7 +14,6 @@ import {
   MonitorUp,
   Paperclip,
   SlidersHorizontal,
-  Smartphone,
   X,
 } from "lucide-react";
 import { isSttSupported } from "@/lib/voice";
@@ -22,7 +21,7 @@ import { useWarkamStore } from "@/store/useWarkamStore";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { NativeSelect } from "@/components/ui/input";
-import { Slider } from "@/components/ui/controls";
+import { Switch } from "@/components/ui/controls";
 import {
   Dialog,
   DialogContent,
@@ -59,6 +58,8 @@ export function UniversalComposer({
   const {
     intelligenceDepth,
     setIntelligenceDepth,
+    peerFeedback, setPeerFeedback,
+    theme, setTheme,
     preferredProvider,
     setPreferredProvider,
     outputFormat,
@@ -103,7 +104,7 @@ export function UniversalComposer({
   }, [draft, activeSessionId]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const depthIdx = Math.max(0, DEPTH_LEVELS.indexOf(intelligenceDepth));
+  const reviewEligible = intelligenceDepth === "deep" || intelligenceDepth === "maximum";
   const speechSupported = isSttSupported();
 
   const captureEpoch = useRef(0);
@@ -534,41 +535,36 @@ export function UniversalComposer({
           }}
           enterKeyHint="send"
           rows={1}
-          placeholder="Ask anything…"
+          placeholder="Message WARKAM…"
           aria-label="Objective composer"
           className="max-h-[180px] min-h-[54px] w-full resize-none bg-transparent px-1 py-0.5 text-[16px] leading-relaxed text-text placeholder:text-muted focus:outline-none"
         />
 
         {/* Progressive Advanced Routing & Intelligence Controls */}
         <Dialog open={showControls} onOpenChange={setShowControls}>
-          <DialogContent className="wk-tools-panel">
+          <DialogContent className="wk-tools-panel max-w-[590px]">
             <DialogHeader>
               <DialogTitle>Response settings</DialogTitle>
               <DialogDescription>Choose how WARKAM handles your message.</DialogDescription>
             </DialogHeader>
-            <div className="mb-3 mt-2 grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-muted">Intelligence depth</span>
-                <span className="font-mono font-medium capitalize text-accent">
-                  {intelligenceDepth}
-                </span>
+            <div className="wk-depth">
+              <div className="mb-2 text-sm font-medium">Response depth</div>
+              <div role="group" aria-label="Intelligence depth" className="wk-segments">
+                {DEPTH_LEVELS.map(level =>
+                  <button key={level} type="button" aria-pressed={intelligenceDepth === level}
+                    onClick={() => setIntelligenceDepth(level)}>
+                    {level === "maximum" ? "Max" : level === "adaptive" ? "Auto" : level}
+                  </button>
+                )}
               </div>
-              <Slider
-                min={0}
-                max={4}
-                step={1}
-                value={[depthIdx]}
-                onValueChange={([v]) => setIntelligenceDepth(DEPTH_LEVELS[v] ?? "adaptive")}
-                aria-label="Intelligence depth"
-              />
-              <div className="flex justify-between font-mono text-[9px] text-muted/70">
-                <span>Instant</span>
-                <span>Adaptive</span>
-                <span>Max</span>
-              </div>
+              <p className="mt-2 text-xs text-muted" role="status">
+                {intelligenceDepth === "instant" ? "Prioritize a short answer." :
+                 intelligenceDepth === "quick" ? "Keep the answer focused and use a smaller response budget." :
+                 intelligenceDepth === "adaptive" ? "WARKAM adjusts effort to the task and available resources." :
+                 "Allow specialist reviews when the task, model and call budget support them."}
+              </p>
             </div>
-
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <label htmlFor="provider-route" className="text-[11px] text-muted">
                 Inference routing
@@ -606,7 +602,7 @@ export function UniversalComposer({
                 <option value="summary">Concise Summary</option>
               </NativeSelect>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 sm:col-span-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 sm:col-span-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <label htmlFor="call-limit" className="text-[11px] text-muted">
                   Model calls per task
@@ -623,21 +619,38 @@ export function UniversalComposer({
                   <option value={3}>3 · Up to two reviews</option>
                 </NativeSelect>
               </div>
-              <span className="text-[11px] text-muted/85">
-                Reviews apply in Deep / Maximum mode on eligible local models.
-              </span>
             </div>
             </div>
-            <div className="grid grid-cols-2 gap-2 border-t border-border pt-3">
-              <Button variant={webResearchRequested ? "verified" : "secondary"}
-                aria-pressed={webResearchRequested} disabled={!webResearchRequested && (offline || offlineOnly)}
-                onClick={() => setWebResearchRequested(!webResearchRequested)}>
-                <Globe className="h-4 w-4"/>Web search
-              </Button>
-              <Button variant={deviceActionPreview ? "verified" : "secondary"} aria-pressed={deviceActionPreview}
-                onClick={() => setDeviceActionPreview(!deviceActionPreview)}>
-                <Smartphone className="h-4 w-4"/>Device preview
-              </Button>
+            <div className="wk-tool-rows">
+              <label>
+                <span><strong>BLOOD · Peer feedback</strong>
+                  <small>{!peerFeedback ? "Reviewers work independently." :
+                    !reviewEligible ? "Available in Deep or Max for eligible local tasks." :
+                    callLimit > 0 && callLimit < 3 ? "Peer feedback needs two reviews and one final call." :
+                    "Let a second specialist check a short finding. Supervised reviews stay independent."}</small>
+                </span>
+                <Switch checked={peerFeedback} onCheckedChange={setPeerFeedback} aria-label="BLOOD peer feedback"/>
+              </label>
+              <label>
+                <span><strong>Web search</strong><small>{offline || offlineOnly ? "Unavailable in offline mode." :
+                    "Allow a search for this message."}</small></span>
+                <Switch checked={webResearchRequested} disabled={!webResearchRequested && (offline || offlineOnly)}
+                  aria-label="Web search" onCheckedChange={setWebResearchRequested}/>
+              </label>
+              <label>
+                <span><strong>Device preview</strong><small>Preview the requested device action.</small></span>
+                <Switch checked={deviceActionPreview} onCheckedChange={setDeviceActionPreview} aria-label="Device preview"/>
+              </label>
+              <label className="wk-appearance">
+                <span><strong>Appearance</strong></span>
+                <NativeSelect value={theme} aria-label="Appearance" onChange={e => setTheme(e.target.value as typeof theme)}>
+                  <option value="system">System</option><option value="light">Light</option>
+                  <option value="dark">Dark</option><option value="midnight">Midnight</option>
+                  <option value="amoled">AMOLED</option>
+                </NativeSelect>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
               {typeof navigator.mediaDevices?.getUserMedia === "function" && !/; wv\)/.test(navigator.userAgent) ?
                 <Button onClick={() => { setShowControls(false); void openMediaCapture("camera"); }}>
                   <Camera className="h-4 w-4"/>Camera preview
@@ -681,6 +694,7 @@ export function UniversalComposer({
               variant="ghost"
               size="icon"
               aria-label="Attach file"
+              aria-expanded={attachmentMenu}
               title="Add images, documents, video frames or media details"
               aria-haspopup="dialog"
               disabled={busy}

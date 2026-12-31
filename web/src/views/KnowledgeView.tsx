@@ -276,7 +276,7 @@ export function KnowledgeView() {
                     </NativeSelect>
                     <Button
                       type="button"
-                      variant={memPinned ? "default" : "secondary"}
+                      aria-pressed={memPinned} variant={memPinned ? "default" : "secondary"}
                       onClick={() => setMemPinned((v) => !v)}
                     >
                       <Pin className="h-3.5 w-3.5" /> {memPinned ? "Pinned" : "Pin"}

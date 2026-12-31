@@ -2,6 +2,7 @@
 
 ## Source changes after beta.3
 
+- BLOOD coordinates at most two local specialist reviews and a synthesis call. Model agreement is not independent verification. Measure correlated errors and disagreement rates on real models.
 - Live preview is a browser iframe. Inline scripts can consume CPU and memory. Use trusted snippets and avoid sensitive input. A dedicated killable execution process remains open work.
 - Coding checks are heuristics. Synthetic fixtures exercise orchestration and repair. Evaluate real models on unfamiliar projects before claiming a quality improvement rate.
 - Selected video frames require a local image-capable model. Full video reasoning, audio transcription and device-specific projector validation remain separate work.
